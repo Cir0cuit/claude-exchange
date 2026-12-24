@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/Cir0cuit/claude-exchange/internal/core"
 )
 
 // mountEntry is one line of /proc/self/mounts.
@@ -80,6 +82,16 @@ func fstabSuggestion(shareRoot, mountsText, fstabText string, uuidOf func(string
 		fstype = "ntfs-3g"
 	}
 	return m.dir, fmt.Sprintf("%s %s %s %s 0 0", spec, escapeOctal(m.dir), fstype, opts)
+}
+
+// closeMount says how to keep other accounts out of a partition that the
+// options of its fstab line do not close: ntfs3 gives the top folder mode 0777
+// whatever umask says, and keeps a mode that was set.
+func closeMount(dir, line string) string {
+	if !strings.Contains(line, " ntfs3 ") {
+		return ""
+	}
+	return "\n           When it is mounted by that line, keep other accounts out: chmod 700 " + core.ShellWord(dir)
 }
 
 // uuidFromDisk looks the device up in /dev/disk/by-uuid (read only).

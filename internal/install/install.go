@@ -697,6 +697,6 @@ func (in *installer) checkFstab() {
 	case line == "":
 		in.step("fstab", "%s is mounted from /etc/fstab", dir)
 	default:
-		in.step("fstab", "%s is not in /etc/fstab, so it may not be mounted after a reboot. Set that up now, not later: ask the user once, then add the mount to /etc/fstab yourself. The line for where it is mounted now:\n           %s", dir, line)
+		in.step("fstab", "%s is not in /etc/fstab, so it may not be mounted after a reboot. Set that up now, not later: ask the user once, then add the mount to /etc/fstab yourself. The line for where it is mounted now:\n           %s%s", dir, line, closeMount(dir, line))
 	}
 }

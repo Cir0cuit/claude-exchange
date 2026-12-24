@@ -490,6 +490,15 @@ func TestInstallFromLocalCopyFindsShare(t *testing.T) {
 	}
 }
 
+func TestCloseMount(t *testing.T) {
+	if got := closeMount("/mnt/My Disk", "UUID=x /mnt/My\\040Disk ntfs3 umask=077 0 0"); !strings.HasSuffix(got, "chmod 700 '/mnt/My Disk'") {
+		t.Errorf("ntfs3: %q", got)
+	}
+	if got := closeMount("/mnt/x", "UUID=x /mnt/x exfat umask=077 0 0"); got != "" {
+		t.Errorf("exfat: %q", got)
+	}
+}
+
 func TestFstabSuggestion(t *testing.T) {
 	mounts := "/dev/sda1 / btrfs rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n/dev/sda3 /mnt/exchange ntfs3 rw,uid=1000 0 0\n/dev/sdb1 /media/My\\040Disk exfat rw 0 0\n" +
 		"//nas/data /mnt/smb cifs rw 0 0\nnas:/data /mnt/nfs nfs4 rw 0 0\nalex@nas:/data /mnt/ssh fuse.sshfs rw 0 0\n"

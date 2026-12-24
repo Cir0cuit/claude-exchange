@@ -244,7 +244,7 @@ func TestHostFolderIsALink(t *testing.T) {
 			one.sync(a)
 			for range 2 {
 				res, err := Sync(t.Context(), b, Options{Runner: s}) // no mirror run, which would write into its own folder
-				if err != nil || !strings.Contains(strings.Join(res.Notes, "\n"), link+" on this side is a link") {
+				if err != nil || !strings.Contains(strings.Join(res.Notes, "\n"), link+" on this computer is a link") {
 					t.Errorf("sync with %s: %+v, %v", link, res, err)
 				}
 			}

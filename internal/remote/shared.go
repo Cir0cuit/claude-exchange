@@ -160,7 +160,7 @@ func (r *session) record(plan SharedPlan, here side, v *seen) {
 	for _, l := range plan.Links {
 		where := "on the server"
 		if l.Here {
-			where = "on this side"
+			where = "on this computer"
 		}
 		r.lasting("%s is a link %s; what it stands for is neither synced nor deleted; put the file or folder itself there", l.Path, where)
 	}
@@ -296,7 +296,7 @@ func (r *session) syncShared(ctx context.Context) (err error) {
 		return err
 	}
 	if n := len(r.problems); n > 0 {
-		return r.fault("%s could not be written on this side: %v", plural(n, "shared file", "shared files"), r.problems[0])
+		return r.fault("%s could not be written on this computer: %v", plural(n, "shared file", "shared files"), r.problems[0])
 	}
 	return nil
 }
@@ -612,7 +612,7 @@ func (r *session) changeHere(part []Change, dead []bool, staged []string, base, 
 	}
 	for _, p := range problems {
 		if core.IsNoSpace(p) {
-			return &Error{Kind: KindFull, Target: r.srv.target, Detail: "the exchange on this side is full"}
+			return &Error{Kind: KindFull, Target: r.srv.target, Detail: "the exchange on this computer is full"}
 		}
 	}
 	// One file that cannot be written does not hold up the others.

@@ -229,7 +229,7 @@ func (in *installer) createWithServer() error {
 			return noRelease
 		}
 		in.step("server", "would create an exchange in %s, or join the one that is there; a dry run does not contact the server", in.env.Remote.Target)
-		in.step("exchange", "would use %s on this side", in.env.ShareRoot)
+		in.step("exchange", "would use %s on this computer", in.env.ShareRoot)
 		return nil
 	}
 

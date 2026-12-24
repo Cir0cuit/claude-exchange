@@ -41,7 +41,7 @@ Setup and plumbing:
   install [--share PATH] [--remote SERVER:PATH] [--method auto|rsync|scp]
        [--host NAME] [--no-scheduler] [--dry-run]
              join an exchange that exists; --remote none ends the use of a
-             server and keeps the exchange on this side
+             server; this host goes on with its folder or local copy
   deploy [--from DIR]
              put the release in DIR (default: the folder of this program) on
              the exchange; every host then updates itself

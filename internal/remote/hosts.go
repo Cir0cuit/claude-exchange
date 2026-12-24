@@ -67,7 +67,7 @@ func (r *session) planHost(host string, there Mirror, before bool) HostPlan {
 	for _, d := range []string{"hosts", "hosts/" + host} {
 		if st, err := os.Lstat(r.path(d)); err == nil && isLink(st.Mode()) {
 			return HostPlan{Host: host, Act: HostRefuse,
-				Why: fmt.Sprintf("%s on this side is a link, so the host %s is not synced; put the folder itself there", d, host)}
+				Why: fmt.Sprintf("%s on this computer is a link, so the host %s is not synced; put the folder itself there", d, host)}
 		}
 	}
 	here, _, _ := r.localMirror(host)

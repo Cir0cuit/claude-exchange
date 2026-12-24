@@ -75,7 +75,7 @@ func buildRegistry() []*tool {
 				"Use it after saving something the user wants on another host right away, and to fetch what another computer has just sent; it also runs on a timer and at session start and end.",
 			params: []param{
 				boolean("verify", "compare against the files on the exchange instead of trusting the local manifest (slower; use when the mirror looks wrong)"),
-				boolean("local", "leave the server out and only mirror to the exchange on this side"),
+				boolean("local", "leave the server out and only mirror to the exchange on this computer"),
 			},
 			run:    runSync,
 			narrow: "the details list every error; fix the first ones and sync again",

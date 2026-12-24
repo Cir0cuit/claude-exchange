@@ -829,7 +829,7 @@ func (r *session) room(need int64, here bool) error {
 	const reserve = 16 << 20
 	free, where := r.free, "server "+r.srv.target.Host
 	if here {
-		where = "the exchange on this side"
+		where = "the exchange on this computer"
 		n, err := core.DiskFree(r.env.ShareRoot)
 		if err != nil {
 			return nil
