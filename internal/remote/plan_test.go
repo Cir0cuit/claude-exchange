@@ -430,13 +430,38 @@ func TestFoldNames(t *testing.T) {
 	here := Listing{"memory/Foo.md": f(1, 1), "memory/renamed.md": f(1, 1)}
 	there := Listing{"memory/Foo.md": f(1, 1), "memory/foo.md": f(1, 1), "memory/Renamed.md": f(1, 1),
 		"memory/B.md": f(1, 1), "memory/b.md": f(1, 1)}
-	left := foldNames(here, there)
+	left := foldNames(here, there, false)
 	sort.Strings(left)
 	if !reflect.DeepEqual(left, []string{"memory/b.md", "memory/foo.md"}) {
 		t.Errorf("left out = %v", left)
 	}
 	if !reflect.DeepEqual(sortedKeys(there), []string{"memory/B.md", "memory/Foo.md", "memory/Renamed.md"}) {
 		t.Errorf("kept = %v", sortedKeys(there))
+	}
+}
+
+// Two folders whose names differ only in letter case are one on such a file
+// system.
+func TestFoldNamesOfFolders(t *testing.T) {
+	list := func() Listing {
+		return Listing{"tools/A/x": f(1, 1), "tools/a/y": f(1, 1), "tools/B/x": f(1, 1), "tools/b/y": f(1, 1), "tools/new/z": f(1, 1)}
+	}
+	here := Listing{"tools/b/y": f(1, 1), "tools/New/z": f(1, 1)}
+	for dirs, want := range map[bool][]string{false: nil, true: {"tools/B/x", "tools/a/y"}} {
+		if left := foldNames(here, list(), dirs); !reflect.DeepEqual(left, want) {
+			t.Errorf("folders %v: left out = %v", dirs, left)
+		}
+	}
+}
+
+func TestLikeHere(t *testing.T) {
+	for range 20 { // maps have no order
+		here := Listing{"claude/projects/w/a": f(1, 1), "claude/projects/W/a": f(2, 2), "claude/projects/w/b": f(3, 3), "claude/skills/s": f(4, 4)}
+		there := Listing{"claude/projects/w/a": f(1, 1), "claude/projects/W/b": f(3, 3), "claude/skills/S": f(4, 4)}
+		likeHere(here, there)
+		if got := sortedKeys(there); !reflect.DeepEqual(got, []string{"claude/projects/w/a", "claude/projects/w/b", "claude/skills/S"}) {
+			t.Fatalf("there = %v", got)
+		}
 	}
 }
 

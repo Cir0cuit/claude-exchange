@@ -1553,7 +1553,9 @@ executable tools 0700.
   it leaves the decision to the host itself. Two installs with one host name are
   refused, on every host that sees both.
 - On a file system that does not keep letter case apart (Windows, and exFAT or FAT
-  under Linux), names that differ only in case are left out and reported.
+  under Linux), names that differ only in case are left out and reported, on
+  whichever side it is; the server says whether it finds `.CX-ROOT`. In the shared
+  areas that includes the files of two folders with such names.
 - *Program and skill*: the higher dotted version, in the order of a deploy.
   Every file is sent, also one of the same size and time: two builds of one
   commit have such files.

@@ -137,7 +137,14 @@ func (r *session) learns(plan SharedPlan) bool {
 // planShared makes the plan for the shared areas from one look at the server.
 func (r *session) planShared(v *seen, here side, same map[string]bool) SharedPlan {
 	if r.folds() {
-		r.leftOut(foldNames(here.files, v.Shared))
+		r.leftOut(foldNames(here.files, v.Shared, true))
+	}
+	if v.Folds {
+		left := foldNames(v.Shared, here.files, true)
+		r.leftOut(left)
+		for _, p := range left {
+			r.unsent[p] = true
+		}
 	}
 	return PlanShared(SharedInput{
 		Host: r.env.Host, Here: here.files, There: v.Shared, OddHere: here.odd, OddThere: v.Odd,

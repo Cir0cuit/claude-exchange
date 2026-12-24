@@ -8,7 +8,6 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -216,38 +215,68 @@ func statFile(p string) (File, bool) {
 }
 
 // foldNames removes from there the names that differ from another one only in
-// letter case, for a host whose file system does not keep them apart. The
-// name this side has wins, then the first one. Without that, one file here
-// would stand for two on the server, and the missing one would count as
-// deleted.
-func foldNames(here, there Listing) (left []string) {
-	keep := map[string]string{}
-	for p := range here {
-		keep[strings.ToLower(p)] = p
-	}
-	var names []string
-	for p := range there {
-		names = append(names, p)
-	}
-	sort.Strings(names)
-	taken := map[string]bool{}
-	for _, p := range names {
-		low := strings.ToLower(p)
-		if h, ok := keep[low]; ok {
-			if _, both := there[h]; both && h != p {
-				delete(there, p)
-				left = append(left, p)
-			}
-			continue
+// letter case, for a file system on the side of here that does not keep them
+// apart. The name that is in here wins, then the first one. Without that, one
+// file would stand for two of the other side, and the missing one would count
+// as deleted. With dirs, the names of folders count too: files of two such
+// folders would end up in one.
+func foldNames(here, there Listing, dirs bool) (left []string) {
+	// names calls f for the path and, with dirs, every folder above it.
+	names := func(p string, f func(string)) {
+		f(p)
+		for d := path.Dir(p); dirs && d != "."; d = path.Dir(d) {
+			f(d)
 		}
-		if taken[low] {
+	}
+	keep, theirs := map[string]string{}, map[string]bool{}
+	for p := range here {
+		names(p, func(n string) { keep[strings.ToLower(n)] = n })
+	}
+	for p := range there {
+		names(p, func(n string) { theirs[n] = true })
+	}
+	for low, n := range keep {
+		if !theirs[n] {
+			delete(keep, low) // renamed there
+		}
+	}
+	for _, p := range sortedKeys(there) {
+		other := false
+		names(p, func(n string) {
+			k, ok := keep[strings.ToLower(n)]
+			other = other || (ok && k != n)
+		})
+		if other {
 			delete(there, p)
 			left = append(left, p)
 			continue
 		}
-		taken[low] = true
+		names(p, func(n string) { keep[strings.ToLower(n)] = n })
 	}
 	return left
+}
+
+// likeHere gives the archived files in there, the listing of a file system that
+// does not keep letter case apart, the names they have in here. Files of two
+// folders are in one there, under the name of the first.
+func likeHere(here, there Listing) {
+	low := map[string]string{}
+	for p := range here {
+		if archive(p) {
+			low[strings.ToLower(p)] = p
+		}
+	}
+	for _, p := range sortedKeys(there) {
+		if _, same := here[p]; same {
+			continue
+		}
+		if h, ok := low[strings.ToLower(p)]; ok {
+			if _, taken := there[h]; !taken {
+				there[h] = there[p]
+				delete(there, p)
+			}
+		}
+	}
 }
 
 // archive reports whether a path below hosts/<host>/ is in a zone from which

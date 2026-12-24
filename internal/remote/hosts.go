@@ -170,7 +170,11 @@ func (r *session) pushHost(ctx context.Context, host string) (err error) {
 		return err
 	}
 	if r.folds() {
-		r.leftOut(foldNames(here, v.Files))
+		r.leftOut(foldNames(here, v.Files, false))
+	}
+	if v.Folds {
+		likeHere(here, v.Files)
+		r.leftOut(foldNames(v.Files, here, false))
 	}
 	if plan.Union {
 		skip := plan.Skip
@@ -295,7 +299,7 @@ func (r *session) fetchHost(ctx context.Context, host string, before bool) error
 		return err
 	}
 	if r.folds() {
-		r.leftOut(foldNames(here, v.Files))
+		r.leftOut(foldNames(here, v.Files, false))
 	}
 	k := r.st.host(host)
 	if host != r.env.Host || r.joining {

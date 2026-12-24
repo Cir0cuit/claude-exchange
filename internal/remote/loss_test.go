@@ -811,6 +811,47 @@ func TestNamesThatDifferInCase(t *testing.T) {
 	}
 }
 
+// The folder on the server is on a file system that does not keep letter case
+// apart. Here that is only said, by a file that such a system finds.
+func TestServerFoldsNames(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		write(t, filepath.Join(s.root, ".CX-ROOT"), "1", 0)
+		one, two := newComputer(t, s), newComputer(t, s)
+		a, b := one.host("debian"), two.host("fedora")
+		log := func(dir string) string { return filepath.Join(a.ClaudeDir, "projects", dir, "a.jsonl") }
+		write(t, one.file("memory/Foo.md"), "Foo", 1)
+		one.sync(a)
+		write(t, one.file("memory/foo.md"), "another foo", 3)
+		write(t, one.file("tools/T/run"), "run", 3)
+		write(t, one.file("tools/t/walk"), "walk", 3)
+		write(t, log("-home-Work"), "Work", 1)
+		write(t, log("-home-work"), "work, longer", 2)
+		for range 2 {
+			res := one.sync(a)
+			if !strings.Contains(strings.Join(res.Notes, "\n"), "names do not work on every system") || len(res.Late) != 0 {
+				t.Errorf("sync: %+v", res)
+			}
+		}
+		two.sync(b)
+		for _, root := range []string{s.root, two.share} {
+			wantFile(t, filepath.Join(root, "memory/Foo.md"), "Foo")
+			wantFile(t, filepath.Join(root, "tools/T/run"), "run")
+			wantFile(t, filepath.Join(root, "hosts/debian/claude/projects/-home-Work/a.jsonl"), "Work")
+			wantGone(t, filepath.Join(root, "memory/foo.md"))
+			wantGone(t, filepath.Join(root, "tools/t/walk"))
+			wantGone(t, filepath.Join(root, "hosts/debian/claude/projects/-home-work/a.jsonl"))
+		}
+		wantFile(t, one.file("memory/foo.md"), "another foo")
+		wantFile(t, one.file("tools/t/walk"), "walk")
+		// When the other one goes, its name is free.
+		remove(t, one.file("memory/Foo.md"))
+		one.sync(a)
+		one.sync(a)
+		two.sync(b)
+		wantFile(t, two.file("memory/foo.md"), "another foo")
+	})
+}
+
 // The state file can be written by others; its client id is part of a path
 // that is removed on the server.
 func TestStateFileWithABadClient(t *testing.T) {

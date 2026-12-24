@@ -122,6 +122,7 @@ type session struct {
 	unlock  func()           // gives it back
 	stopped func() bool      // the user or the system ended this run
 	settled map[string]bool  // hosts that are not to be sent
+	unsent  map[string]bool  // shared files whose names do not work on the server
 	done    bool             // the transfer ran to its end
 	trashed string           // see trashPath
 	own     *core.OwnMirrors // see mine
@@ -292,7 +293,7 @@ func syncAll(ctx context.Context, env *core.Env, opts Options, joining bool) (re
 	}
 	srv.owner = env.Host + "-" + st.Client + " " + strings.TrimPrefix(srv.stage, ".cx-stage-")
 	srv.stage = ".cx-stage-" + env.Host + "-" + st.Client
-	r := &session{env: env, opts: opts, srv: srv, st: st, res: &res, joining: joining, cancel: cancel, free: -1, settled: map[string]bool{}}
+	r := &session{env: env, opts: opts, srv: srv, st: st, res: &res, joining: joining, cancel: cancel, free: -1, settled: map[string]bool{}, unsent: map[string]bool{}}
 	defer r.unlockShare()
 
 	r.stopped = func() bool { return errors.Is(sig.Err(), context.Canceled) }
@@ -765,6 +766,9 @@ func (r *session) waiting() int {
 	n := 0
 	links := SharedInput{OddHere: here.odd}
 	for p, f := range here.files {
+		if r.unsent[p] {
+			continue
+		}
 		if b, ok := r.st.Files[p]; !ok || !f.still(untriple(b)) {
 			n++
 		}

@@ -192,6 +192,9 @@ type seen struct {
 	LeftOut  []string
 	// Busy names who holds the lock, when it was asked for and not free.
 	Busy string
+	// Folds is true when the file system there takes two names that differ only
+	// in letter case for one.
+	Folds bool
 	// Holder is the owner of the lock.
 	Holder string
 	// Left is true when our staging folder is there.
@@ -224,6 +227,7 @@ say "now $(now)"
 o=; [ -f "$L/owner" ] && IFS= read -r o <"$L/owner"
 say "holder $o"
 [ ! -e "$STG" ] || say left
+[ ! -e .CX-ROOT ] || say folds
 say free
 df -Pk . 2>/dev/null
 say "end 0"
@@ -312,6 +316,7 @@ func (s *server) look(ctx context.Context, st *state, lock bool, wait time.Durat
 	}
 	v.Holder, _ = a.find("holder")
 	_, v.Left = a.find("left")
+	_, v.Folds = a.find("folds")
 	_, v.HasRsync = a.find("rsync")
 	_, v.Open = a.find("open")
 	_, v.Known = a.find("known")
@@ -421,6 +426,7 @@ type hostSeen struct {
 	JSON   []byte // host.json
 	Files  Listing
 	Left   []string
+	Folds  bool // see seen
 	Busy   string
 }
 
@@ -433,6 +439,7 @@ if [ -n "$W" ]; then
 	touch "$STG"
 fi
 d=hosts/$H
+[ ! -e .CX-ROOT ] || say folds
 if [ -d "$d" ]; then
 	say exists
 	v=; [ -f "$d/.mirror-id" ] && IFS= read -r v <"$d/.mirror-id"
@@ -468,6 +475,7 @@ func (s *server) lookHost(ctx context.Context, host string, lock, clear bool) (*
 		return v, nil
 	}
 	_, v.Mirror.Exists = a.find("exists")
+	_, v.Folds = a.find("folds")
 	v.IDLine, _ = a.find("id")
 	v.Mirror.ID, v.Mirror.Gen = core.ParseMirrorID(v.IDLine)
 	if lines, code, ok := a.block("json"); ok && code == 0 {
