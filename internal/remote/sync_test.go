@@ -161,9 +161,14 @@ func (c *computer) sync(env *core.Env) Result {
 	return res
 }
 
-func (c *computer) try(env *core.Env) (Result, error) {
-	return Sync(context.Background(), env, Options{Runner: c.srv, Mirror: func() error {
-		_, err := mirror.Run(env, mirror.Options{})
+func (c *computer) try(env *core.Env) (Result, error) { return c.run(env, false) }
+
+// take is the sync of "cx install --host NAME".
+func (c *computer) take(env *core.Env) (Result, error) { return c.run(env, true) }
+
+func (c *computer) run(env *core.Env, takeOver bool) (Result, error) {
+	return Sync(context.Background(), env, Options{Runner: c.srv, TakeOver: takeOver, Mirror: func() error {
+		_, err := mirror.Run(env, mirror.Options{TakeOver: takeOver})
 		return err
 	}})
 }

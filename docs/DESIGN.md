@@ -1546,7 +1546,11 @@ executable tools 0700.
   generation than this folder last knew of: the folder went back in time or is new, so archived files
   that only the server has are fetched first. Under another id nothing is deleted
   there. The own mirror goes over one with another id only when that is an earlier
-  one of this install (`earlier_ids`, §2). Two installs with one host name are
+  one of this install (`earlier_ids`, §2). When the name is taken over on the
+  server, the own mirror gets a new id first (`mirror.Renew`), so an id that the
+  former owner knows never comes back. Another host that uses the folder sends a
+  mirror over one with another id only when this folder sent that one; otherwise
+  it leaves the decision to the host itself. Two installs with one host name are
   refused, on every host that sees both.
 - On a file system that does not keep letter case apart (Windows, and exFAT or FAT
   under Linux), names that differ only in case are left out and reported.

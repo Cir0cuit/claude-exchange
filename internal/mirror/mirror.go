@@ -73,6 +73,8 @@ const (
 	// when the manifest is trusted, to repair a share damaged behind cx's
 	// back (chkdsk after an unclean shutdown).
 	verifyEvery = 24 * time.Hour
+	// renewWait is how long Renew waits for a mirror run to end.
+	renewWait = 10 * time.Second
 	// lockRefresh is how often a long run renews its lock file's mtime.
 	lockRefresh = 30 * time.Second
 	// tempMinAge protects a temp file that is still being written.
@@ -110,8 +112,8 @@ type run struct {
 	// foreign is the id of a mirror that this install cannot prove to be its
 	// own and takes over; id is a new one then.
 	foreign string
-	// copied is true when the foreign mirror has an id of this install, which
-	// another computer uses too.
+	// copied is true when the foreign mirror has the present id of this install:
+	// another computer uses it too.
 	copied bool
 	theirs *core.HostInfo // host.json at the start of the run, nil without one
 	// behind is true when the share went back in time: it has an earlier
@@ -291,7 +293,7 @@ func (r *run) loadManifest() error {
 	switch {
 	case m.own().Has(shareID) && !m.own().Wrote(shareID, gen, lastSync):
 		// Another computer has the same state dir, so the id proves nothing.
-		r.foreign, r.copied = shareID, true
+		r.foreign, r.copied = shareID, shareID == m.MirrorID
 	case shareID != "" && shareID == m.MirrorID:
 		// Our own mirror: the manifest tells which files we wrote. A
 		// generation that differs means the share went back in time
@@ -337,19 +339,61 @@ func (r *run) takeOver() error {
 	return r.writeMirrorID(r.gen)
 }
 
+// Renew gives the mirror of this host a new id. A sync that takes the name over
+// on a server calls it after the mirror run: whoever wrote the server's mirror
+// may have taken over the present id before, and would go on with it. theirs is
+// the id on the server and lastSync the time in its host.json; both count as
+// taken over, so that a sync that is stopped goes on next time.
+func Renew(env *core.Env, theirs string, lastSync time.Time) error {
+	deadline := time.Now().Add(renewWait)
+	unlock, err := core.Lock(env.StateDir, lockName)
+	for errors.Is(err, core.ErrLocked) && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+		unlock, err = core.Lock(env.StateDir, lockName)
+	}
+	if err != nil {
+		return fmt.Errorf("cannot take the name %s over on the server: %w", env.Host, err)
+	}
+	defer unlock()
+	path, dir := filepath.Join(env.StateDir, core.ManifestFile), env.HostDir(env.Host)
+	m, err := readManifest(path)
+	if err != nil {
+		return err
+	}
+	present, gen := core.ReadMirrorID(dir)
+	if present == "" || present != m.MirrorID {
+		return fmt.Errorf("cannot take the name %s over on the server: %s is not the mirror of this host", env.Host, dir)
+	}
+	if m.MirrorID, err = newMirrorID(); err != nil {
+		return err
+	}
+	m.Earlier = earlierIDs(m.MirrorID, append([]string{theirs, present}, m.Earlier...))
+	m.Written = m.written(lastSync)
+	if err := writeManifest(path, m); err != nil {
+		return err
+	}
+	return writeMirrorID(dir, m.MirrorID, gen)
+}
+
 // earlier are the ids for the manifest besides the present one.
 func (r *run) earlier() []string {
+	return earlierIDs(r.id, append([]string{r.foreign, r.loaded.MirrorID}, r.loaded.Earlier...))
+}
+
+func earlierIDs(present string, ids []string) []string {
 	var out []string
-	for _, id := range append([]string{r.foreign, r.loaded.MirrorID}, r.loaded.Earlier...) {
-		if id != "" && id != r.id && !slices.Contains(out, id) && len(out) < maxEarlier {
+	for _, id := range ids {
+		if id != "" && id != present && !slices.Contains(out, id) && len(out) < maxEarlier {
 			out = append(out, id)
 		}
 	}
 	return out
 }
 
-func (r *run) writeMirrorID(gen int64) error {
-	err := core.AtomicWrite(filepath.Join(r.hostDir, mirrorIDFile), []byte(fmt.Sprintf("%s %d\n", r.id, gen)), 0o666)
+func (r *run) writeMirrorID(gen int64) error { return writeMirrorID(r.hostDir, r.id, gen) }
+
+func writeMirrorID(dir, id string, gen int64) error {
+	err := core.AtomicWrite(filepath.Join(dir, mirrorIDFile), []byte(fmt.Sprintf("%s %d\n", id, gen)), 0o666)
 	switch {
 	case core.IsNoSpace(err):
 		return fullError(err)

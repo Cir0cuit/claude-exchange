@@ -606,17 +606,110 @@ func TestTwoComputersOneName(t *testing.T) {
 	wantFile(t, server, "rules of the second computer")
 }
 
+// A name goes to the second computer and back again. Whoever had it before the
+// last time stays out, also with the ids it knows from then.
+func TestNameTakenBack(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one, two := newComputer(t, s), newComputer(t, s)
+		a, b := one.host("fedora"), two.host("fedora")
+		server := filepath.Join(s.root, "hosts/fedora/claude/CLAUDE.md")
+		write(t, filepath.Join(a.ClaudeDir, "CLAUDE.md"), "rules of one", 0)
+		write(t, filepath.Join(b.ClaudeDir, "CLAUDE.md"), "rules of the second computer", 0)
+		one.sync(a)
+		for i := range 2 {
+			for _, c := range []struct {
+				*computer
+				env   *core.Env
+				rules string
+				rival *computer
+				renv  *core.Env
+			}{{two, b, "rules of the second computer", one, a}, {one, a, "rules of one", two, b}} {
+				res, err := c.take(c.env)
+				if err != nil || res.Err != nil {
+					t.Fatalf("take %d: %+v, %v", i, res, err)
+				}
+				wantFile(t, server, c.rules)
+				for range 2 {
+					write(t, filepath.Join(c.renv.ClaudeDir, "agents", "a.md"), fmt.Sprint("new ", i, c.rules), 0)
+					res, err := c.rival.try(c.renv)
+					if err != nil || res.Err != nil || !strings.Contains(strings.Join(res.Notes, "\n"), "cx install --host NAME") {
+						t.Errorf("the former owner is not told: %+v, %v", res, err)
+					}
+					wantFile(t, server, c.rules)
+					c.sync(c.env)
+				}
+			}
+		}
+	})
+}
+
+// The computer whose name was taken has a second host in its folder. That one
+// does not send the refused mirror.
+func TestRefusedMirrorIsNotSentByAnotherHost(t *testing.T) {
+	s := newFakeServer(t, false)
+	one, two := newComputer(t, s), newComputer(t, s)
+	a, other, b := one.host("fedora"), one.host("debian"), two.host("fedora")
+	write(t, filepath.Join(b.ClaudeDir, "CLAUDE.md"), "rules of the second computer", 0)
+	s.noNet = true
+	one.try(a)
+	s.noNet = false
+	two.sync(b)
+	res := one.sync(other)
+	if !strings.Contains(strings.Join(res.Notes, "\n"), "the next sync of that host itself settles it") {
+		t.Errorf("notes = %q", res.Notes)
+	}
+	one.try(a)
+	one.sync(other)
+	wantFile(t, filepath.Join(s.root, "hosts/fedora/claude/CLAUDE.md"), "rules of the second computer")
+	if res, err := one.take(a); err != nil || res.Err != nil {
+		t.Fatalf("take: %+v, %v", res, err)
+	}
+	one.sync(other)
+	two.try(b)
+	wantFile(t, filepath.Join(s.root, "hosts/fedora/claude/CLAUDE.md"), "rules of fedora")
+}
+
+// A take-over that did not get to the server goes on with the next sync.
+func TestTakeOverInterrupted(t *testing.T) {
+	s := newFakeServer(t, false)
+	one, two := newComputer(t, s), newComputer(t, s)
+	a, b := one.host("fedora"), two.host("fedora")
+	one.sync(a)
+	two.sync(b) // it cannot tell the two apart yet
+	s.calls = nil
+	s.hook = func(n int, _ Command, _ bool) error {
+		if n > 1 {
+			return os.ErrClosed
+		}
+		return nil
+	}
+	if res, _ := one.take(a); res.Err == nil {
+		t.Error("the line did not break")
+	}
+	s.hook = nil
+	write(t, filepath.Join(a.ClaudeDir, "CLAUDE.md"), "rules of the first computer", 0)
+	one.sync(a)
+	wantFile(t, filepath.Join(s.root, "hosts/fedora/claude/CLAUDE.md"), "rules of the first computer")
+}
+
+// copiedHome is a host with its exchange, and a second computer that got a copy
+// of both.
+func copiedHome(t *testing.T, s *fakeServer) (one, two *computer, a, b *core.Env) {
+	one, two = newComputer(t, s), newComputer(t, s)
+	a = one.host("fedora")
+	one.sync(a)
+	b = s.env("fedora", two.share)
+	os.RemoveAll(two.share)
+	copyTree(t, one.share, two.share)
+	copyTree(t, a.Home, b.Home)
+	return one, two, a, b
+}
+
 // The home folder of a computer was copied to a second one, or its disk was
 // cloned, and both stay in use: the same name, state and mirror id.
 func TestCopiedHome(t *testing.T) {
 	eachMethod(t, func(t *testing.T, s *fakeServer) {
-		one, two := newComputer(t, s), newComputer(t, s)
-		a := one.host("fedora")
-		one.sync(a)
-		b := s.env("fedora", two.share)
-		os.RemoveAll(two.share)
-		copyTree(t, one.share, two.share)
-		copyTree(t, a.Home, b.Home)
+		one, two, a, b := copiedHome(t, s)
 		rules := func(env *core.Env, text string) { write(t, filepath.Join(env.ClaudeDir, "CLAUDE.md"), text, 0) }
 		server := filepath.Join(s.root, "hosts/fedora/claude/CLAUDE.md")
 		tick := func() { time.Sleep(1100 * time.Millisecond) } // host.json has seconds
@@ -639,7 +732,7 @@ func TestCopiedHome(t *testing.T) {
 		sync(one, a, false)
 		tick()
 		for i := range 3 { // also when its own generation is higher by now
-			rules(b, fmt.Sprint("rules of the copy ", i))
+			rules(b, fmt.Sprint("rules of the copied computer ", i))
 			sync(two, b, true)
 			wantFile(t, server, "rules of one")
 		}
@@ -660,7 +753,38 @@ func TestCopiedHome(t *testing.T) {
 		sync(one, a, false)
 		for _, dir := range []string{s.root, one.share, two.share} {
 			wantFile(t, filepath.Join(dir, "hosts/fedora/claude/CLAUDE.md"), "rules of one, still later")
-			wantFile(t, filepath.Join(dir, "hosts/laptop/claude/CLAUDE.md"), "rules of the copy 2")
+			wantFile(t, filepath.Join(dir, "hosts/laptop/claude/CLAUDE.md"), "rules of the copied computer 2")
+		}
+	})
+}
+
+// The copy takes the name, and the first computer takes it back.
+func TestCopiedHomeTakesTheName(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one, two, a, b := copiedHome(t, s)
+		server := filepath.Join(s.root, "hosts/fedora/claude/CLAUDE.md")
+		tick := func() { time.Sleep(1100 * time.Millisecond) } // host.json has seconds
+		tick()
+		write(t, filepath.Join(a.ClaudeDir, "CLAUDE.md"), "rules of one", 0)
+		one.sync(a)
+		write(t, filepath.Join(b.ClaudeDir, "CLAUDE.md"), "rules of the copied computer", 0)
+		for i, c := range []*computer{two, one} {
+			env, other, oenv := b, one, a
+			if i == 1 {
+				env, other, oenv = a, two, b
+			}
+			tick()
+			if res, err := c.take(env); err != nil || res.Err != nil {
+				t.Fatalf("take: %+v, %v", res, err)
+			}
+			tick()
+			other.try(oenv)
+			c.sync(env)
+			want, err := os.ReadFile(filepath.Join(env.ClaudeDir, "CLAUDE.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantFile(t, server, string(want))
 		}
 	})
 }

@@ -446,8 +446,11 @@ func PlanHost(in HostInput) HostPlan {
 			return plan // no mirror run yet
 		case !t.complete():
 			return push(false)
-		case copied && (!in.TakeOver || h.ID == t.ID):
+		case copied && t.ID == in.Mine.IDs[0]:
 			return refuse(core.CopiedMirror("the server's folder hosts/"+in.Host, in.Host))
+		case copied && !in.TakeOver:
+			// An earlier one, for example from a take-over that was stopped.
+			reason = "another computer goes on with it"
 		case h.ID != "" && h.ID == t.ID:
 			if h.Gen > t.Gen || (h.Gen == 0 && t.Gen == 0 && later(h, t)) {
 				return push(h.Gen > t.Gen)
@@ -513,13 +516,17 @@ func PlanHost(in HostInput) HostPlan {
 	if t.ID != "" && t.ID == in.Known.ID {
 		return push(false) // the host that uses this folder made its mirror new
 	}
+	if t.ID == "" {
+		return push(false)
+	}
 	if h.HasInfo && t.HasInfo {
 		if ok, _ := core.SameInstall(t.Info, h.Info); !ok || h.ID == in.Known.ID {
 			return refuse(fmt.Sprintf("two installs use the host name %s: here %s, on the server %s; neither copy is changed; "+
 				"give one of them another name with cx install --host NAME", in.Host, h.Info.Describe(), t.Info.Describe()))
 		}
 	}
-	return push(false)
+	// They look the same. Only the host itself knows whether both are its own.
+	return refuse(fmt.Sprintf("the server has another mirror of the host %s than the exchange here; the next sync of that host itself settles it", in.Host))
 }
 
 // later reports whether a was synced after b, by host.json.
