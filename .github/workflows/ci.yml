@@ -50,6 +50,9 @@ jobs:
       - name: End-to-end test
         if: runner.os == 'Linux'
         run: test/e2e.sh
+      - name: Server exchange in containers
+        if: matrix.name == 'Linux'
+        run: test/remote/run.sh
       - name: Release build
         if: matrix.name == 'Linux'
         run: ./build.sh

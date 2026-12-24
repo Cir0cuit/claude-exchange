@@ -35,9 +35,7 @@ func TestRealServer(t *testing.T) {
 			real.sh(`mkdir -p "$1"`, filepath.Dir(real.folder))
 			t.Run("errors", func(t *testing.T) { real.errors(t, method) })
 			t.Run("sync", func(t *testing.T) { real.sync(t, method) })
-			if method == methods[len(methods)-1] && os.Getenv("CX_REMOTE_TEST_BREAK") != "no" {
-				t.Run("interrupted", func(t *testing.T) { real.interrupted(t, method) })
-			}
+			t.Run("interrupted", func(t *testing.T) { real.interrupted(t, method) })
 		})
 	}
 }
@@ -212,10 +210,12 @@ func (s *realServer) sync(t *testing.T, method string) {
 func (s *realServer) interrupted(t *testing.T, method string) {
 	one := filepath.Join(t.TempDir(), "exchange")
 	a := s.env(t, "nas", "debian", one, method)
+	blobs := 0
 	blob := func(path string, mb int) []byte {
 		data := make([]byte, mb<<20)
 		_, _ = rand.Read(data)
-		write(t, path, string(data), 1)
+		blobs++
+		write(t, path, string(data), blobs)
 		return data
 	}
 	big := blob(filepath.Join(one, "inbox", "windows", "big.bin"), 48)
@@ -240,7 +240,7 @@ func (s *realServer) interrupted(t *testing.T, method string) {
 			if i%2 == 0 {
 				// As soon as the transfer runs on the server, end it there.
 				kill := exec.Command("ssh", "-F", s.config, "-o", "BatchMode=yes", "nas", "sh", "-s")
-				kill.Stdin = strings.NewReader("n=0; while [ $n -lt 40 ]; do for p in rsync scp sftp-server internal-sftp; do pkill -9 -f \"$p\" && k=1; done; [ -z \"$k\" ] || exit 0; sleep 0.1; n=$((n+1)); done\n")
+				kill.Stdin = strings.NewReader("n=0; while [ $n -lt 200 ]; do for p in rsync scp sftp-server internal-sftp; do pkill -9 -f \"$p\" && k=1; done; [ -z \"$k\" ] || exit 0; sleep 0.02; n=$((n+1)); done\n")
 				_ = kill.Run()
 				return
 			}
@@ -255,6 +255,11 @@ func (s *realServer) interrupted(t *testing.T, method string) {
 			t.Logf("broken %d: %v, %v", i, res.Err, err)
 		}
 		whole(fmt.Sprintf("after break %d", i))
+		if err == nil && res.Err == nil {
+			// Faster than the break: something new to send.
+			big = blob(filepath.Join(one, "inbox", "windows", "big.bin"), 48)
+			log = blob(filepath.Join(a.ClaudeDir, "projects", "big", "s.jsonl"), 48)
+		}
 	}
 	if broke == 0 {
 		t.Error("no transfer was broken")

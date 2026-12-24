@@ -6,6 +6,9 @@ set -e
 	echo "HostKey /etc/ssh/host_key"
 	echo "PasswordAuthentication no"
 	echo "Banner /etc/issue"
+	# The tests with a wrong key come from the same address as all the others.
+	echo "PerSourcePenalties no"
+	echo "MaxStartups 100"
 } >/etc/ssh/test_config
 sftp="Subsystem sftp internal-sftp"
 for what; do

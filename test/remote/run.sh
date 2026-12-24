@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Tests internal/remote against real SSH servers: rootless podman containers
-# with busybox tools and sshd. Four kinds of server: with rsync, without
-# rsync, without SFTP (the old protocol of scp), and with fish as the login
-# shell. Nothing is read from or written to ~/.ssh, and no real server is
+# Tests the server exchange against real SSH servers: rootless podman
+# containers with busybox tools and sshd. Four kinds of server: with rsync,
+# without rsync, without SFTP (the old protocol of scp), and with fish as the
+# login shell. Each gets the tests of internal/remote; the first two also run
+# story.sh, the whole program with several computers. Nothing is read from or written to ~/.ssh, and no real server is
 # touched. Containers, image and keys are removed at the end.
 #
 # Usage: test/remote/run.sh [VARIANT...]     rsync scp oldscp fish (default: all)
@@ -35,8 +36,22 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-echo "building the test program and the image"
+echo "building the programs and the image"
 (cd "$REPO" && "$GO" test -c -o "$TMP/remote.test" ./internal/remote)
+# release NAME VERSION: an unpacked release with a real program for this
+# computer only.
+release() {
+	local dir=$TMP/releases/$1 p
+	mkdir -p "$dir/skill"
+	for p in cx-linux-amd64 cx-linux-arm64 cx-windows-amd64.exe cxw-windows-amd64.exe; do echo "$p $2" >"$dir/$p"; done
+	rm "$dir/cx-linux-$("$GO" env GOARCH)"
+	(cd "$REPO" && CGO_ENABLED=0 "$GO" build -ldflags "-X github.com/Cir0cuit/claude-exchange/internal/core.Version=$2" \
+		-o "$dir/cx-linux-$("$GO" env GOARCH)" ./cmd/cx)
+	cp -R "$REPO/skill/exchange" "$dir/skill/"
+	echo "$2" >"$dir/VERSION"
+}
+release old 9.1.0
+release new 9.2.0
 mkdir "$TMP/image" "$TMP/ssh files"
 for k in key wrong_key; do ssh-keygen -q -t ed25519 -N '' -C test -f "$TMP/ssh files/$k"; done
 ssh-keygen -q -t ed25519 -N '' -C test -f "$TMP/image/host_key"
@@ -84,7 +99,7 @@ start() {
 }
 
 test_variant() {
-	local v=$1 path='claude-exchange' methods=scp break=yes args=()
+	local v=$1 path='claude-exchange' methods=scp break=yes args=() story=0
 	case $v in
 	rsync) methods=rsync ;;
 	scp) args=(norsync) ;;
@@ -95,9 +110,25 @@ test_variant() {
 	*) echo "unknown variant $v" >&2; return 2 ;;
 	esac
 	start "$v" "${args[@]}"
-	(cd "$REPO/internal/remote" && CX_SSH_CONFIG="$TMP/ssh files/$v/config" CX_REMOTE_TEST="$path" CX_REMOTE_TEST_METHODS="$methods" \
-		CX_REMOTE_TEST_BREAK=$break \
-		TMPDIR="$TMP" "$TMP/remote.test" -test.run '^TestRealServer$' -test.v -test.timeout 5m) >"$TMP/$v.log" 2>&1
+	case $v in rsync | scp)
+		mkdir "$TMP/story-$v"
+		"$HERE/story.sh" "$v" "$TMP/ssh files/$v/config" "$TMP/releases" "$TMP/story-$v" >"$TMP/$v.story" 2>&1 &
+		story=$!
+		;;
+	esac
+	local failed=0
+	unit() {
+		(cd "$REPO/internal/remote" && CX_SSH_CONFIG="$TMP/ssh files/$v/config" CX_REMOTE_TEST="$path" CX_REMOTE_TEST_METHODS="$methods" \
+			TMPDIR="$TMP" "$TMP/remote.test" -test.run "^TestRealServer\$/./$1" -test.v -test.timeout 5m) >>"$TMP/$v.log" 2>&1 || failed=1
+	}
+	unit '^(errors|sync)$'
+	if [ $story != 0 ]; then
+		wait $story || failed=1
+		cat "$TMP/$v.story" >>"$TMP/$v.log"
+	fi
+	# It kills every transfer on the server, so nothing else may run there.
+	[ $break = no ] || unit '^interrupted$'
+	return $failed
 }
 
 # Two servers at a time.
