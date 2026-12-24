@@ -1444,8 +1444,9 @@ there, so a run that was stopped is finished by the next one:
 
 1. The program is copied to its present path and must answer `version`. If it
    does not, nothing else is done.
-2. The hooks in `settings.json`: only the name of the program in the command
-   changes. Backup and formatting as in install.
+2. The hooks in `settings.json` and `settings.local.json`, and the permission
+   rules there for commands that begin with the path of the program: only its
+   name changes. Backup and formatting as in install.
 3. The program in our services, then `daemon-reload`; when that fails the
    services are put back. Whether a unit is enabled does not change. On Windows
    the scheduled task is made again for `claude-exchangew.exe`; one that was
@@ -1474,7 +1475,9 @@ says once, in one line, what the names are now and what is left; `compact` and
 
 The former program stays for 7 days after the last part was moved, and longer
 while something is left, because sessions that were open have it in their hooks
-and as their MCP server. It runs the present program in its place (`exec`; on
+and as their MCP server. It also stays while a hook, another setting or an MCP
+entry of the user has its path in it (`installer.uses`): that is named, and not
+changed, because a script may need more than another path. It runs the present program in its place (`exec`; on
 Windows as a child with the same input, output and exit code). Then the next
 sync deletes it.
 

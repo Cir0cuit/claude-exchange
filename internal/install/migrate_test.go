@@ -520,6 +520,16 @@ func TestFormerRule(t *testing.T) {
 	}
 }
 
+// compact is a JSON file without its white space.
+func (h *earlierHost) compact(t *testing.T, path string) string {
+	t.Helper()
+	root, err := ojson.ParseObject([]byte(h.read(path)))
+	must(t, err)
+	out, err := ojson.MarshalCompact(root)
+	must(t, err)
+	return string(out)
+}
+
 // rules are the entries of a permission list in settings.json.
 func (h *earlierHost) rules(t *testing.T, list string) string {
 	t.Helper()
@@ -613,4 +623,41 @@ func TestRenameHooksBesidePresentOnes(t *testing.T) {
 	if out, _ := ojson.MarshalCompact(s); string(out) != want {
 		t.Errorf("hooks are\n%s\nwant\n%s", out, want)
 	}
+}
+
+// A hook of ours in settings.local.json moves too. What the user runs himself
+// is named, and the former program stays until that is changed.
+func TestFormerProgramStaysWhileItIsUsed(t *testing.T) {
+	bothSystems(t, func(t *testing.T, goos string) {
+		h := newEarlierHost(t, goos)
+		former, local := filepath.ToSlash(h.env.FormerBins[0]), filepath.Join(h.claudeDir, "settings.local.json")
+		settings := func(program, own string) string {
+			return `{"permissions":{"allow":["Bash(` + program + ` diff:*)","Bash(` + program + `)","Bash(cx diff)"]},` +
+				`"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"` + program + ` hook session-start"}]}],` +
+				`"Stop":[{"hooks":[{"type":"command","command":"sh -c '` + own + ` status >/dev/null'"}]}]}}`
+		}
+		writeFile(t, local, settings(former, former))
+		after := func(days int) string {
+			t.Helper()
+			t.Setenv("CLAUDE_EXCHANGE_NOW", testNow.AddDate(0, 0, days).Format(time.RFC3339))
+			env := h.load(t)
+			env.LocalBin, env.LocalBinW, env.FormerBins = h.env.LocalBin, h.env.LocalBinW, h.env.FormerBins
+			h.env = env
+			lines, _ := h.sync()
+			return strings.Join(lines, "\n")
+		}
+		present := filepath.ToSlash(h.env.LocalBin)
+		if out := after(0); !strings.Contains(out, "hooks.Stop in "+local) || h.compact(t, local) != settings(present, former) {
+			t.Errorf("%s\n%s", out, h.read(local))
+		}
+		var doc bytes.Buffer
+		_ = doctor(h.env, &doc, h.run, goos)
+		if out := after(8); !fileExists(h.env.FormerBins[0]) || !strings.Contains(out+doc.String(), "hooks.Stop in "+local) {
+			t.Errorf("after 8 days: %s\ndoctor:\n%s", out, doc.String())
+		}
+		writeFile(t, local, settings(present, present))
+		if out := after(9); fileExists(h.env.FormerBins[0]) || !strings.Contains(out, "Deleted the program") {
+			t.Errorf("nothing uses it: %s", out)
+		}
+	})
 }

@@ -171,6 +171,7 @@ func (m *mover) parts() []func() bool {
 		part(m.moveScheduler),
 		part(m.moveSkill),
 		part(m.moveServer),
+		part(m.findUses),
 	}
 }
 
@@ -220,17 +221,26 @@ func (m *mover) moveProgram() bool {
 	return true
 }
 
+// moveHooks changes the program in our hooks and in the permission rules for
+// commands that run it.
 func (m *mover) moveHooks() {
-	path := filepath.Join(m.env.ClaudeDir, "settings.json")
-	res, err := editSettings(path, m.env.Now(), false, false, func(s *ojson.Object) error {
+	changed, err := m.editUserSettings(func(s *ojson.Object) {
 		renameHooks(s, m.env.FormerBins)
-		return nil
+		presentProgramRules(s, m.env.FormerBins)
 	})
-	switch {
-	case err != nil:
+	if err != nil {
 		m.keep("the hooks: %v", err)
-	case res.Changed:
-		m.moved("the hooks in %s", path)
+	}
+	for _, path := range changed {
+		m.moved("the program in the hooks and permission rules of %s", path)
+	}
+}
+
+// findUses keeps the former program for as long as something of the user runs
+// it.
+func (m *mover) findUses() {
+	for _, u := range m.uses() {
+		m.keep("the program %s: %s runs it; write %s there", m.env.FormerBins[0], u, m.env.LocalBin)
 	}
 }
 
@@ -584,7 +594,7 @@ func (m *mover) dropFormer() {
 		_ = os.Remove(bin)
 	}
 	if !m.hasFormer() {
-		m.done = append(m.done, "Deleted the program with the former name; nothing uses it any more.")
+		m.done = append(m.done, "Deleted the program with the former name.")
 	}
 }
 

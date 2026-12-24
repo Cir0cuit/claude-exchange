@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Cir0cuit/claude-exchange/internal/core"
 	"github.com/Cir0cuit/claude-exchange/internal/core/ojson"
 	"github.com/Cir0cuit/claude-exchange/internal/ours"
 )
@@ -123,4 +124,88 @@ func (in *installer) editUserSettings(edit func(*ojson.Object)) (changed []strin
 		}
 	}
 	return changed, err
+}
+
+// presentProgramRules gives the program its present name in the permission
+// rules for a command that runs it.
+func presentProgramRules(settings *ojson.Object, known []string) {
+	eachRule(settings, func(rule string) []string {
+		for _, tool := range []string{"Bash(", "PowerShell("} {
+			line, ok := strings.CutPrefix(rule, tool)
+			if !ok {
+				continue
+			}
+			program, quoted := strings.CutPrefix(line, `"`)
+			if quoted {
+				program, _, _ = strings.Cut(program, `"`)
+			} else {
+				program = strings.TrimSuffix(program, ")")
+				program, _, _ = strings.Cut(program, " ")
+				program = strings.TrimSuffix(strings.TrimSuffix(program, "*"), ":")
+			}
+			if present, ok := ours.RenamedProgram(program, known...); ok {
+				return []string{strings.Replace(rule, program, present, 1)}
+			}
+		}
+		return []string{rule}
+	})
+}
+
+// uses names the settings that have the path of the former program in them, and
+// the files. Those of the user are not changed: a script or a command line can
+// need more than another path.
+func (in *installer) uses() []string {
+	var out []string
+	look := func(path string, find func(root *ojson.Object) []string) {
+		data, err := core.ReadFileShared(path)
+		if err != nil {
+			return
+		}
+		root, err := ojson.ParseObject(data)
+		if err != nil {
+			return
+		}
+		if places := find(root); len(places) > 0 {
+			out = append(out, strings.Join(places, ", ")+" in "+path)
+		}
+	}
+	// below names the members of o that have it.
+	below := func(o *ojson.Object, prefix string, except ...string) (places []string) {
+		for _, key := range o.Keys() {
+			if v, _ := o.Get(key); !slices.Contains(except, key) && namesFormerProgram(v) {
+				places = append(places, prefix+key)
+			}
+		}
+		return places
+	}
+	for _, path := range in.userSettings() {
+		look(path, func(root *ojson.Object) []string {
+			// A permission rule does not need the program.
+			return append(below(root, "", "permissions", "hooks"), below(root.Object("hooks"), "hooks.")...)
+		})
+	}
+	look(in.env.ClaudeJSON, func(root *ojson.Object) []string {
+		places := below(root.Object("mcpServers"), "mcpServers.", formerMCPName)
+		projects := root.Object("projects")
+		for _, p := range projects.Keys() {
+			places = append(places, below(projects.Object(p).Object("mcpServers"), "projects."+p+".mcpServers.")...)
+		}
+		return places
+	})
+	return out
+}
+
+func namesFormerProgram(v any) bool {
+	switch v := v.(type) {
+	case string:
+		return ours.NamesFormerProgram(v)
+	case []any:
+		return slices.ContainsFunc(v, namesFormerProgram)
+	case *ojson.Object:
+		return slices.ContainsFunc(v.Keys(), func(key string) bool {
+			e, _ := v.Get(key)
+			return namesFormerProgram(e)
+		})
+	}
+	return false
 }

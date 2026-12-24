@@ -122,3 +122,22 @@ func TestRenamed(t *testing.T) {
 		}
 	}
 }
+
+func TestNamesFormerProgram(t *testing.T) {
+	for text, want := range map[string]bool{
+		"/home/alex/.local/share/claude-exchange/cx":                                 true,
+		`bash -c "~/.local/share/claude-exchange/cx status | head"`:                  true,
+		"$HOME/.local/share/claude-exchange/cx;true":                                 true,
+		`C:\Users\alex\AppData\Local\claude-exchange\cxw.exe sync`:                   true,
+		`%LOCALAPPDATA%\claude-exchange\cx.exe`:                                      true,
+		"${env:LOCALAPPDATA}/claude-exchange/cx status":                              true,
+		"/home/alex/.local/share/claude-exchange/claude-exchange hook session-start": false,
+		"/mnt/data/claude-exchange/bin/cx-linux-amd64":                               false,
+		"/home/alex/.local/share/claude-exchange/cx.old":                             false,
+		"/usr/bin/cx status": false,
+	} {
+		if got := NamesFormerProgram(text); got != want {
+			t.Errorf("NamesFormerProgram(%q) = %v", text, got)
+		}
+	}
+}

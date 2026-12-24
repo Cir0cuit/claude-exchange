@@ -6,6 +6,7 @@
 package ours
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 
@@ -111,6 +112,14 @@ func RenamedProgram(path string, known ...string) (string, bool) {
 	}
 	return path[:i] + present + ext, true
 }
+
+// formerPath matches the program under its former name in a text with / between
+// folders. ~, $HOME or %LOCALAPPDATA% can stand for the first ones.
+var formerPath = regexp.MustCompile(`(?i)(?:/\.local/share|/appdata/local|localappdata[%}]?)/claude-exchange/cxw?(?:\.exe)?(?:$|[^\w.-])`)
+
+// NamesFormerProgram reports whether text, for example a command of the user,
+// has the path of our program under its former name in it.
+func NamesFormerProgram(text string) bool { return formerPath.MatchString(slashed(text)) }
 
 // HookCommand reports whether cmd is a session hook of ours.
 func HookCommand(cmd string, known ...string) bool {
