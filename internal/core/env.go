@@ -28,6 +28,8 @@ type Config struct {
 	ClaudeDir   string   `json:"claude_dir"`
 	ClaudeJSON  string   `json:"claude_json"`
 	ScratchDirs []string `json:"scratch_dirs"`
+	// Remote is the server this host syncs with, nil without one.
+	Remote *RemoteConfig `json:"remote,omitempty"`
 }
 
 // Env is the resolved environment of one cx invocation.
@@ -52,6 +54,10 @@ type Env struct {
 	ShareErr error
 	// Config is the config file as read (or as it will be saved).
 	Config Config
+	// Remote is the server in use; HasRemote reports whether there is one.
+	Remote Remote
+	// RemoteErr says why the configured server cannot be used.
+	RemoteErr error
 	// ClaudeFromVar is true when ClaudeDir (and the default ClaudeJSON) came
 	// from CLAUDE_CONFIG_DIR. Only processes started from a shell that sets
 	// it see it, so install records the paths in the config.
@@ -144,8 +150,30 @@ func LoadWithin(wait time.Duration) (*Env, error) {
 		e.fixedNow = t
 	}
 
-	e.ShareRoot, e.ShareErr = FindShare(os.Getenv("CX_SHARE"), cfg.ShareRoot, !e.Isolated, wait)
+	e.ResolveRemote()
+	e.findShare(wait)
 	return e, nil
+}
+
+// findShare fills ShareRoot and ShareErr.
+func (e *Env) findShare(wait time.Duration) {
+	configured, scan := e.Config.ShareRoot, !e.Isolated
+	if e.usesLocalCopy() {
+		configured, scan = e.LocalCopy(), false
+	}
+	override := os.Getenv("CX_SHARE")
+	e.ShareRoot, e.ShareErr = FindShare(override, configured, scan, wait)
+	if e.ShareRoot == "" || override != "" || !e.HasRemote() || e.ShareRoot == absClean(configured) {
+		return
+	}
+	// The scan found another folder than the configured one: the same
+	// partition under a new name, or another exchange. Only a folder that was
+	// synced with this server before may be synced with it, or two exchanges
+	// would be merged.
+	if !Exists(RemoteStatePath(e.ShareRoot, e.Remote.Target)) {
+		e.ShareErr = &ShareError{Reason: fmt.Sprintf("%s is not mounted; the exchange in %s was never synced with %s, so it is not used", configured, e.ShareRoot, e.Remote.Target)}
+		e.ShareRoot = ""
+	}
 }
 
 func firstNonEmpty(vals ...string) string {
@@ -181,13 +209,14 @@ func readConfig(path string) (Config, error) {
 // filled from e.Host and e.ShareRoot so a fresh install records what it
 // resolved. Empty claude_dir / claude_json are filled too when they came
 // from CLAUDE_CONFIG_DIR, which timers and scheduled tasks do not see; the
-// other empty fields stay empty and keep meaning "default".
+// other empty fields stay empty and keep meaning "default", and so does
+// share_root when the exchange is the local copy of a server.
 func (e *Env) SaveConfig() error {
 	cfg := e.Config
 	if cfg.Host == "" {
 		cfg.Host = e.Host
 	}
-	if cfg.ShareRoot == "" {
+	if cfg.ShareRoot == "" && !(cfg.Remote != nil && e.ShareRoot == absClean(e.LocalCopy())) {
 		cfg.ShareRoot = e.ShareRoot
 	}
 	if e.ClaudeFromVar {
