@@ -109,3 +109,22 @@ func TestExpandHome(t *testing.T) {
 		t.Errorf("ExpandHome = %q", got)
 	}
 }
+
+func TestHostCandidates(t *testing.T) {
+	tests := []struct {
+		system, computer string
+		want             string
+	}{
+		{"fedora", "workstation", "fedora fedora-workstation workstation"},
+		{"debian-root", "Work Station.example.org", "debian-root debian-root-work-station work-station"},
+		{"fedora", "fedora", "fedora fedora-fedora"},
+		{"windows", "", "windows"},
+		{"windows", "---", "windows"},
+		{"fedora", strings.Repeat("x", 60), "fedora " + strings.Repeat("x", 60)},
+	}
+	for _, tt := range tests {
+		if got := strings.Join(hostCandidates(tt.system, tt.computer), " "); got != tt.want {
+			t.Errorf("hostCandidates(%q, %q) = %q, want %q", tt.system, tt.computer, got, tt.want)
+		}
+	}
+}

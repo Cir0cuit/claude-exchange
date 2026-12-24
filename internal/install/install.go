@@ -165,9 +165,9 @@ func (in *installer) resolveShare() error {
 	return nil
 }
 
-// resolveHost: --host, else the configured (or CX_HOST) name, else the OS
-// default. A name the share already knows for another host or user is
-// refused unless given with --host.
+// resolveHost: --host, else the configured (or CX_HOST) name, else the first
+// default name that is free. A name the share already knows for another host
+// or user is refused unless given with --host.
 func (in *installer) resolveHost() error {
 	host, explicit := in.env.Host, false
 	if in.opts.Host != "" {
@@ -176,14 +176,52 @@ func (in *installer) resolveHost() error {
 	if !core.ValidHost(host) {
 		return fmt.Errorf("host name %q is not valid: use lower-case letters, digits and '-' only", host)
 	}
-	if !explicit {
+	why := ""
+	if !explicit && in.env.HostIsDefault {
+		var err error
+		if host, why, err = pickHost(in.env); err != nil {
+			return err
+		}
+	} else if !explicit {
 		if err := checkHostCollision(in.env, host); err != nil {
 			return err
 		}
 	}
 	in.env.Host = host
-	in.step("host", "%s", host)
+	in.step("host", "%s%s", host, why)
 	return nil
+}
+
+// pickHost chooses the name of a host that has none yet: the one under which
+// this install is on the exchange already, else the first candidate that
+// nobody uses. why explains the choice when there is something to explain.
+func pickHost(env *core.Env) (host, why string, err error) {
+	names := env.HostCandidates()
+	mine := env.LocalHostInfo()
+	free, taken := "", ""
+	for _, name := range names {
+		theirs, err := core.ReadHostInfo(filepath.Join(env.HostDir(name), "host.json"))
+		if err != nil { // no such host yet, or unreadable: nothing to collide with
+			if free == "" {
+				free = name
+			}
+			continue
+		}
+		if same, _ := core.SameInstall(theirs, mine); same {
+			return name, fmt.Sprintf(" (this install is on the exchange already: %s, last sync %s; if that is another computer, run this again with --host NAME)",
+				theirs.Describe(), core.FormatTime(theirs.LastSync)), nil
+		}
+		if taken == "" {
+			taken = fmt.Sprintf("the name %s belongs to another install, %s", name, theirs.Describe())
+		}
+	}
+	switch {
+	case free == "":
+		return "", "", fmt.Errorf("the names %s are all used on the exchange by other installs; choose one with --host NAME", strings.Join(names, ", "))
+	case free != names[0]:
+		why = " (" + taken + ")"
+	}
+	return free, why, nil
 }
 
 // checkHostCollision refuses a host name whose host.json on the share

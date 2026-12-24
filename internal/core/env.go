@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -31,15 +32,18 @@ type Config struct {
 
 // Env is the resolved environment of one cx invocation.
 type Env struct {
-	Host       string // this host's name, [a-z0-9-]+
-	OS         string // "linux" or "windows"
-	Home       string // the user's home (CX_HOME when set)
-	ConfigDir  string
-	StateDir   string
-	LocalBin   string // full path of the local cx binary
-	LocalBinW  string // Windows only: the -H=windowsgui twin cxw.exe; "" elsewhere
-	ClaudeDir  string
-	ClaudeJSON string
+	Host string // this host's name, [a-z0-9-]+
+	// HostIsDefault is true when neither the config nor CX_HOST names the
+	// host, so Host is only the name of the operating system.
+	HostIsDefault bool
+	OS            string // "linux" or "windows"
+	Home          string // the user's home (CX_HOME when set)
+	ConfigDir     string
+	StateDir      string
+	LocalBin      string // full path of the local cx binary
+	LocalBinW     string // Windows only: the -H=windowsgui twin cxw.exe; "" elsewhere
+	ClaudeDir     string
+	ClaudeJSON    string
 	// ScratchDirs are the session scratch folders that are mirrored.
 	ScratchDirs []string
 	// ShareRoot is the directory holding .cx-root, "" when unavailable.
@@ -99,7 +103,10 @@ func LoadWithin(wait time.Duration) (*Env, error) {
 	}
 	e.Config = cfg
 
-	e.Host = firstNonEmpty(os.Getenv("CX_HOST"), cfg.Host, defaultHostName())
+	e.Host = firstNonEmpty(os.Getenv("CX_HOST"), cfg.Host)
+	if e.Host == "" {
+		e.Host, e.HostIsDefault = defaultHostName(), true
+	}
 	if !ValidHost(e.Host) {
 		return nil, fmt.Errorf("host name %q is not valid: use lower-case letters, digits and '-' only (set it in %s or with CX_HOST)", e.Host, e.ConfigPath())
 	}
@@ -338,6 +345,27 @@ func (e *Env) LocalHostInfo() HostInfo {
 		ClaudeDir: e.ClaudeDir,
 		CxVersion: Version,
 	}
+}
+
+// HostCandidates are the names for a host that has none yet, in the order in
+// which they are tried (DESIGN §1): the operating system, then with the
+// computer's name behind it, then the computer's name alone.
+func (e *Env) HostCandidates() []string {
+	computer, _ := os.Hostname()
+	return hostCandidates(defaultHostName(), computer)
+}
+
+func hostCandidates(system, computer string) []string {
+	out := []string{system}
+	computer, _, _ = strings.Cut(computer, ".")
+	computer = sanitizeHost(computer)
+	for _, name := range []string{system + "-" + computer, computer} {
+		if computer == "" || slices.Contains(out, name) || !ValidHost(name) {
+			continue
+		}
+		out = append(out, name)
+	}
+	return out
 }
 
 func currentUser() string {

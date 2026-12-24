@@ -106,6 +106,44 @@ func TestHostDefaultFromOS(t *testing.T) {
 	}
 }
 
+// A host without a name takes the first default name that is free.
+func TestDefaultHostNames(t *testing.T) {
+	te := newTestEnv(t)
+	te.fakeClaude(t)
+	env := te.load(t)
+	names := env.HostCandidates()
+	if len(names) < 2 {
+		t.Skipf("this computer's name gives only %q", names)
+	}
+	mine := env.LocalHostInfo()
+	other := mine
+	other.Hostname = mine.Hostname + "-other"
+	run := func() (string, error) {
+		return runInstall(t, te, newFakeRunner(), Options{DryRun: true, NoScheduler: true})
+	}
+
+	writeHostJSON(t, te, names[0], other)
+	out, err := run()
+	must(t, err)
+	if !strings.Contains(out, "host:      "+names[1]+" (the name "+names[0]+" belongs to another install, ") {
+		t.Errorf("name taken, output:\n%s", out)
+	}
+	// A name this install had before wins over a free one.
+	writeHostJSON(t, te, names[len(names)-1], mine)
+	must(t, os.RemoveAll(filepath.Join(te.share, "hosts", names[0])))
+	out, err = run()
+	must(t, err)
+	if !strings.Contains(out, "host:      "+names[len(names)-1]+" (this install is on the exchange already") {
+		t.Errorf("known install, output:\n%s", out)
+	}
+	for _, name := range names {
+		writeHostJSON(t, te, name, other)
+	}
+	if out, err := run(); err == nil || !strings.Contains(err.Error(), "--host NAME") {
+		t.Errorf("all names taken: err = %v\n%s", err, out)
+	}
+}
+
 func TestSystemdUnits(t *testing.T) {
 	units := systemdUnits("/home/u/.local/share/claude-exchange/cx")
 	want := map[string][]string{
