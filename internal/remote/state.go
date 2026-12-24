@@ -32,7 +32,7 @@ type state struct {
 	// Files are the size, the server's time in seconds and the time here in
 	// nanoseconds.
 	Files map[string][3]int64 `json:"files"`
-	// Areas are the marks of the shared folders, "<here> <server>".
+	// Areas are the latest marks of the shared folders, "<here> <server>".
 	Areas map[string]string `json:"areas,omitempty"`
 	// Sent are the new files of the last step that changed the server, until
 	// its answer is here.
@@ -56,6 +56,7 @@ type sent struct {
 var (
 	clientRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
 	wordRe   = regexp.MustCompile(`^[0-9a-f]{16}(-part)?$`)
+	marksRe  = regexp.MustCompile(`^[0-9a-f]{16} [0-9a-f]{16}$`)
 )
 
 // loadState reads the state file. A missing or broken one is a first sync.
@@ -80,6 +81,11 @@ func loadState(env *core.Env) (*state, error) {
 	}
 	if !wordRe.MatchString(s.Token) {
 		s.Token = ""
+	}
+	for a, m := range s.Areas {
+		if !marksRe.MatchString(m) {
+			delete(s.Areas, a)
+		}
 	}
 	if s.Sent != nil && !wordRe.MatchString(s.Sent.Word) {
 		s.Sent = nil

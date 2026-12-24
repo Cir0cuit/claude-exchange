@@ -81,6 +81,88 @@ func TestAreaLostOnTheServer(t *testing.T) {
 	})
 }
 
+// One folder is put back from an older backup, on one side. It has the marks of
+// its time; what was written, changed and deleted since is known elsewhere.
+func TestAreaRestored(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one, two := newComputer(t, s), newComputer(t, s)
+		a, b := one.host("fedora"), two.host("windows")
+		write(t, one.file("memory/old.md"), "old", 1)
+		write(t, one.file("memory/edited.md"), "first text", 1)
+		one.sync(a)
+		two.sync(b)
+		for i, root := range []string{s.root, one.share, two.share} {
+			backup := filepath.Join(t.TempDir(), "memory")
+			copyTree(t, filepath.Join(root, "memory"), backup)
+			name, text := fmt.Sprintf("memory/new%d.md", i), fmt.Sprintf("text of round %d", i)
+			write(t, one.file(name), "new", 5)
+			write(t, one.file("memory/edited.md"), text, 5+i)
+			// The same file by hand on both sides: nothing to transfer, but the
+			// next sync knows it.
+			both := fmt.Sprintf("memory/both%d.md", i)
+			write(t, one.file(both), "both", 5)
+			write(t, two.file(both), "both", 5)
+			one.sync(a)
+			two.sync(b)
+			one.sync(a)
+
+			os.RemoveAll(filepath.Join(root, "memory"))
+			copyTree(t, backup, filepath.Join(root, "memory"))
+			// Somebody works in the folder before the next sync.
+			write(t, filepath.Join(root, "memory", "later.md"), text, 20+i)
+			notes := ""
+			for _, c := range []struct {
+				*computer
+				env *core.Env
+			}{{one, a}, {two, b}, {one, a}} {
+				res := c.sync(c.env)
+				notes += strings.Join(res.Notes, "\n")
+				if res.Removed != 0 {
+					t.Errorf("round %d: %d files removed", i, res.Removed)
+				}
+			}
+			if !strings.Contains(notes, "the folder memory was lost, made again or restored") {
+				t.Errorf("round %d: no word about it: %q", i, notes)
+			}
+			for _, dir := range []string{one.share, two.share, s.root} {
+				for p, want := range map[string]string{name: "new", both: "both", "memory/edited.md": text, "memory/old.md": "old", "memory/later.md": text} {
+					wantFile(t, filepath.Join(dir, p), want)
+				}
+			}
+		}
+		// Deletions count again, and a sync without changes writes no mark.
+		remove(t, two.file("memory/new0.md"))
+		two.sync(b)
+		one.sync(a)
+		wantGone(t, one.file("memory/new0.md"))
+		two.sync(b)
+		s.calls = nil
+		if one.sync(a); len(s.calls) != 1 {
+			t.Errorf("calls for nothing: %v", s.calls)
+		}
+	})
+}
+
+// A file is learned without a transfer: both sides got it by hand. A backup
+// from before that must not count as its deletion.
+func TestAreaRestoredAfterFilesByHand(t *testing.T) {
+	s := newFakeServer(t, false)
+	one := newComputer(t, s)
+	a := one.host("fedora")
+	write(t, one.file("memory/old.md"), "old", 1)
+	one.sync(a)
+	backup := filepath.Join(t.TempDir(), "memory")
+	copyTree(t, one.file("memory"), backup)
+	write(t, one.file("memory/hand.md"), "by hand", 5)
+	write(t, filepath.Join(s.root, "memory", "hand.md"), "by hand", 5)
+	one.sync(a)
+	os.RemoveAll(one.file("memory"))
+	copyTree(t, backup, one.file("memory"))
+	one.sync(a)
+	wantFile(t, one.file("memory/hand.md"), "by hand")
+	wantFile(t, filepath.Join(s.root, "memory", "hand.md"), "by hand")
+}
+
 func TestFileReplacedByALink(t *testing.T) {
 	eachMethod(t, func(t *testing.T, s *fakeServer) {
 		one, two := newComputer(t, s), newComputer(t, s)

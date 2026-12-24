@@ -22,13 +22,13 @@ import (
 // side is what the shared areas look like on this side.
 type side struct {
 	files Listing
-	odd   map[string]bool   // see SharedInput.OddHere
-	areas map[string]string // the marks, see markedAreas
+	odd   map[string]bool     // see SharedInput.OddHere
+	areas map[string][]string // the marks, see markedAreas
 }
 
 // listShared lists the shared areas of this side.
 func (r *session) listShared() (side, error) {
-	s := side{files: Listing{}, odd: map[string]bool{}, areas: map[string]string{}}
+	s := side{files: Listing{}, odd: map[string]bool{}, areas: map[string][]string{}}
 	for _, p := range append([]string{core.SharedFile}, sharedAreas...) {
 		if st, err := os.Lstat(r.path(p)); err == nil && isLink(st.Mode()) {
 			s.odd[p] = true
@@ -49,8 +49,7 @@ func (r *session) listShared() (side, error) {
 		if slices.Contains(markedAreas, a) {
 			// Read after the listing: a folder that is made again meanwhile
 			// has no mark.
-			data, _ := os.ReadFile(r.path(a + "/" + areaMark))
-			s.areas[a] = strings.TrimSpace(string(data))
+			s.areas[a] = r.readMarks(a)
 		}
 	}
 	if f, ok := statFile(r.path(core.SharedFile)); ok {
@@ -63,54 +62,74 @@ func (r *session) listShared() (side, error) {
 	return s, r.ours()
 }
 
-// markAreas gives the shared folders of this side their marks.
+func (r *session) readMarks(area string) []string {
+	data, _ := os.ReadFile(r.path(area + "/" + areaMark))
+	return strings.Fields(string(data))
+}
+
+// markArea gives a shared folder of this side a new mark and returns it.
+func (r *session) markArea(area string) (string, error) {
+	id, err := randomID()
+	if err != nil {
+		return "", err
+	}
+	if err := core.MkdirShare(r.path(area)); err != nil {
+		return "", err
+	}
+	all := append(r.readMarks(area), id)
+	all = all[max(0, len(all)-maxMarks):]
+	return id, core.AtomicWrite(r.path(area+"/"+areaMark), []byte(strings.Join(all, "\n")+"\n"), 0o666)
+}
+
+// markAreas gives the shared folders of this side new marks. Whatever the sync
+// learns from now on, a folder from an older backup does not have them.
 func (r *session) markAreas() error {
 	for _, a := range markedAreas {
-		dir := r.path(a)
-		if st, err := os.Lstat(dir); err == nil && isLink(st.Mode()) {
+		if st, err := os.Lstat(r.path(a)); err == nil && isLink(st.Mode()) {
 			continue
 		}
-		if data, err := os.ReadFile(filepath.Join(dir, areaMark)); err == nil && len(bytes.TrimSpace(data)) > 0 {
-			continue
-		}
-		id, err := randomID()
-		if err != nil {
-			return err
-		}
-		if err := core.MkdirShare(dir); err != nil {
-			return err
-		}
-		if err := core.AtomicWrite(filepath.Join(dir, areaMark), []byte(id+"\n"), 0o666); err != nil {
+		if _, err := r.markArea(a); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// marks joins the marks of both sides, "" for an area that lacks one.
+// marks joins the latest marks of both sides, "" for an area that lacks one.
 func marks(here side, v *seen, area string) string {
-	if here.areas[area] == "" || v.Areas[area] == "" {
+	h := here.areas[area]
+	if len(h) == 0 || v.Areas[area] == "" {
 		return ""
 	}
-	return here.areas[area] + " " + v.Areas[area]
+	return h[len(h)-1] + " " + v.Areas[area]
 }
 
-// lost names the areas whose marks are not those of the last sync.
+// lost names the areas that do not have the marks of the last sync any more.
 func (r *session) lost(here side, v *seen) map[string]bool {
 	out := map[string]bool{}
 	for _, a := range markedAreas {
-		if m := marks(here, v, a); m == "" || m != r.st.Areas[a] {
-			out[a] = true
-		}
+		mine, _, known := strings.Cut(r.st.Areas[a], " ")
+		out[a] = !known || !slices.Contains(here.areas[a], mine) || !v.Keeps[a]
 	}
 	return out
 }
 
-// marked reports whether every shared folder has its marks.
-func marked(here side, v *seen) bool {
-	return !slices.ContainsFunc(markedAreas, func(a string) bool {
-		return marks(here, v, a) == "" && !here.odd[a] && !v.Odd[a]
-	})
+// intact reports whether no shared folder was lost.
+func (r *session) intact(here side, v *seen) bool {
+	lost := r.lost(here, v)
+	return !slices.ContainsFunc(markedAreas, func(a string) bool { return lost[a] && !here.odd[a] && !v.Odd[a] })
+}
+
+// learns reports whether the new state knows a version of a file that the old
+// one does not, although nothing has to be done for it. The folders get new
+// marks with it.
+func (r *session) learns(plan SharedPlan) bool {
+	for p, f := range plan.Base {
+		if old, ok := r.st.Files[p]; (!ok || old != f.triple()) && slices.Contains(markedAreas, areaOf(p)) {
+			return true
+		}
+	}
+	return false
 }
 
 // planShared makes the plan for the shared areas from one look at the server.
@@ -139,8 +158,13 @@ func (r *session) record(plan SharedPlan, here side, v *seen) {
 	r.st.setBase(plan.Base)
 	r.st.Token, r.st.Sent = v.Token, nil
 	for _, a := range markedAreas {
+		if here.odd[a] || v.Odd[a] {
+			continue
+		}
 		if m := marks(here, v, a); m != "" {
 			r.st.Areas[a] = m
+		} else {
+			delete(r.st.Areas, a)
 		}
 	}
 }
@@ -192,7 +216,7 @@ func (r *session) syncShared(ctx context.Context) (err error) {
 	default:
 		for _, a := range markedAreas {
 			if lost[a] && r.st.Areas[a] != "" {
-				r.note("the folder %s was lost or made again on one side; nothing in it counts as deleted", a)
+				r.note("the folder %s was lost, made again or restored on one side; nothing in it counts as deleted, so files that were deleted since can be back", a)
 			}
 		}
 	}
@@ -278,9 +302,16 @@ func (r *session) change(ctx context.Context, ops []op, news map[string]File) ([
 		if err := r.saveState(); err != nil {
 			return nil, err
 		}
-		res, err := r.srv.apply(ctx, serverLock, part, word, false)
+		res, marked, err := r.srv.apply(ctx, serverLock, part, word, false)
 		if err != nil {
 			return nil, err
+		}
+		for a, ok := range marked {
+			if mine, _, known := strings.Cut(r.st.Areas[a], " "); known && ok {
+				r.st.Areas[a] = mine + " " + word
+			} else {
+				delete(r.st.Areas, a)
+			}
 		}
 		if !allDone(res) {
 			word += partWord
@@ -443,8 +474,27 @@ func (r *session) sharedPart(ctx context.Context, part []Change) error {
 	if err := r.changeHere(part, dead, staged, base, stored); err != nil {
 		return err
 	}
+	r.markPart(part, dead)
 	r.st.setBase(base)
 	return r.saveState()
+}
+
+// markPart gives the folders of a batch new marks on this side.
+func (r *session) markPart(part []Change, dead []bool) {
+	done := map[string]bool{}
+	for i, c := range part {
+		a := areaOf(c.Path)
+		_, there, known := strings.Cut(r.st.Areas[a], " ")
+		if dead[i] || done[a] || !known {
+			continue
+		}
+		done[a] = true
+		if mine, err := r.markArea(a); err == nil {
+			r.st.Areas[a] = mine + " " + there
+		} else {
+			delete(r.st.Areas, a) // nothing counts as deleted then
+		}
+	}
 }
 
 func (r *session) changeHere(part []Change, dead []bool, staged []string, base, stored Listing) error {
@@ -689,7 +739,7 @@ func (r *session) syncProgram(ctx context.Context, v *seen) error {
 			}
 			ops = append(ops, op{do: do, path: p, arg: names[i], from: anyFile})
 		}
-		done, err := r.srv.apply(ctx, serverLock, ops, "", true)
+		done, _, err := r.srv.apply(ctx, serverLock, ops, "", true)
 		if err != nil {
 			return err
 		}

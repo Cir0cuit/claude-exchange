@@ -48,13 +48,17 @@ odd() {
 	find . \( -name '.cx-*' -o -name '.*.tmp' -o -name "*$NL*" \) -prune -o ! -type f ! -type d -print )
 }
 
-# word TEXT: adds a line to the change list, which grows to 6 MB at most.
+# add FOLDER FILE TEXT: adds a line to a list, which grows to 6 MB at most.
+add() {
+	( printf '%s\n' "$3" >>"$1/$2" ) || return 1
+	if [ "$(wc -l <"$1/$2")" -gt ${MAXWORDS:-300000} ]; then
+		tail -n 200000 "$1/$2" >"$1/.cx-$X" && mv -f "$1/.cx-$X" "$1/$2"
+	fi
+}
+# word TEXT: adds a line to the change list.
 word() {
 	mkdir -p .remote || fail write .remote
-	printf '%s\n' "$1" >>.remote/changes || fail write .remote/changes
-	if [ "$(wc -l <.remote/changes)" -gt ${MAXWORDS:-300000} ]; then
-		tail -n 200000 .remote/changes >".remote/.cx-$X" && mv -f ".remote/.cx-$X" .remote/changes
-	fi
+	add .remote changes "$1" || fail write .remote/changes
 }
 
 # take LOCK OWNER SECONDS: a lock is a folder with the owner's name in it.

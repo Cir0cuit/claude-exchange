@@ -505,9 +505,9 @@ func (r *session) transfer(ctx context.Context, v *seen) error {
 	holder, _, _ := strings.Cut(v.Holder, " ")
 	// A lock or files that a broken sync of ours left are cleaned up under the
 	// lock: that spares the other computers a wait of 10 minutes.
-	if holder != client && !v.Left && v.Unsure == "" && v.Known && marked(here, v) {
+	if holder != client && !v.Left && v.Unsure == "" && v.Known && r.intact(here, v) {
 		plan = r.planShared(v, here, nil)
-		shared = len(plan.Changes) > 0 || PlanProgram(program, v.Versions) != ProgramNone
+		shared = len(plan.Changes) > 0 || r.learns(plan) || PlanProgram(program, v.Versions) != ProgramNone
 	}
 	if !work && !shared {
 		r.record(plan, here, v)
@@ -743,7 +743,7 @@ func (r *session) waiting() int {
 			continue
 		}
 		mine, _, _ := strings.Cut(r.st.Areas[a], " ")
-		if _, link := links.link(p); link || here.areas[a] != mine {
+		if _, link := links.link(p); link || (slices.Contains(markedAreas, a) && !slices.Contains(here.areas[a], mine)) {
 			continue // not a deletion
 		}
 		n++

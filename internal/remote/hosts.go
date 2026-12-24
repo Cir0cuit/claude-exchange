@@ -193,7 +193,7 @@ func (r *session) pushHost(ctx context.Context, host string) (err error) {
 		ops = append(ops, op{do: "del", path: prefix + p, from: anyFile})
 	}
 	for part := range slices.Chunk(ops, maxOps) {
-		done, err := r.srv.apply(ctx, hostLock(host), part, "", false)
+		done, _, err := r.srv.apply(ctx, hostLock(host), part, "", false)
 		if err != nil {
 			return err
 		}
@@ -266,7 +266,7 @@ func (r *session) sendPart(ctx context.Context, host string, part []string, here
 		}
 		ops = append(ops, op{do: "put", path: full[i], arg: n, from: anyFile})
 	}
-	done, err := r.srv.apply(ctx, hostLock(host), ops, "", false)
+	done, _, err := r.srv.apply(ctx, hostLock(host), ops, "", false)
 	if err != nil {
 		return err
 	}

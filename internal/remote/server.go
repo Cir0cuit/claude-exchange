@@ -178,8 +178,11 @@ type seen struct {
 	// Odd are the links and other things in the shared areas that are neither
 	// a file nor a folder.
 	Odd map[string]bool
-	// Areas are the marks of the shared folders, see markedAreas.
+	// Areas are the latest marks of the shared folders, see markedAreas. With
+	// the lock it is the word of this look, or "" when it cannot be written.
 	Areas map[string]string
+	// Keeps names the shared folders that hold the mark of the last sync.
+	Keeps map[string]bool
 	// Unsure is set when a folder could not be listed as a whole.
 	Unsure string
 	// Program are the files of bin/ and skill/.
@@ -210,7 +213,7 @@ if [ -n "$W" ]; then
 		for a in $MARKED; do
 			[ -L "$a" ] && continue
 			mkdir -p "$a" 2>/dev/null
-			[ -s "$a/.cx-area" ] || ( printf '%s\n' "$X" >"$a/.cx-area" ) 2>/dev/null
+			add "$a" .cx-area "$X" 2>/dev/null
 		done
 	else
 		say done
@@ -237,9 +240,14 @@ for a in $AREAS; do
 	elif [ -d "$a" ]; then
 		say "area $a"; lst "$a"; say "end $?"
 		say "odd $a"; odd "$a"; say "end $?"
-		v=; [ -f "$a/.cx-area" ] && IFS= read -r v <"$a/.cx-area"
+		v=; [ -f "$a/.cx-area" ] && v=$(tail -n 1 "$a/.cx-area" 2>/dev/null)
+		[ -z "$W" ] || [ "$v" = "$X" ] || v=
 		say "mark $a $v"
 	elif [ -e "$a" ]; then say "area $a"; say "end 1"; fi
+done
+for m in $MARKS; do
+	a=${m%%=*}
+	grep "^${m#*=}\$" "$a/.cx-area" >/dev/null 2>&1 && say "keeps $a"
 done
 if [ -L exchange.json ]; then say "link exchange.json"
 elif [ -f exchange.json ]; then say single; stat $SC "$SF" ./exchange.json; say "end $?"; fi
@@ -275,19 +283,26 @@ func (s *server) look(ctx context.Context, st *state, lock bool, wait time.Durat
 		c = "1"
 	}
 	token, last := "", ""
+	var marks []string
 	if st != nil {
 		token = st.Token
+		for _, a := range markedAreas {
+			if _, there, ok := strings.Cut(st.Areas[a], " "); ok {
+				marks = append(marks, a+"="+there)
+			}
+		}
 		if st.Sent != nil {
 			last = st.Sent.Word
 		}
 	}
 	a, err := s.call(ctx, enter+probeBody, value{"W", w}, value{"L", serverLock}, value{"K", token}, value{"K2", last},
-		value{"CLEAR", c}, value{"AREAS", strings.Join(sharedAreas, " ")}, value{"MARKED", strings.Join(markedAreas, " ")})
+		value{"CLEAR", c}, value{"AREAS", strings.Join(sharedAreas, " ")}, value{"MARKED", strings.Join(markedAreas, " ")},
+		value{"MARKS", strings.Join(marks, " ")})
 	if err != nil {
 		return nil, err
 	}
 	windows := runtime.GOOS == "windows"
-	v := &seen{Free: -1, Shared: Listing{}, Odd: map[string]bool{}, Areas: map[string]string{}, Program: Listing{}, Hosts: map[string]Mirror{}}
+	v := &seen{Free: -1, Shared: Listing{}, Odd: map[string]bool{}, Areas: map[string]string{}, Keeps: map[string]bool{}, Program: Listing{}, Hosts: map[string]Mirror{}}
 	if who, busy := a.find("busy"); busy {
 		v.Busy = who
 		if v.Busy == "" {
@@ -335,6 +350,7 @@ func (s *server) look(ctx context.Context, st *state, lock bool, wait time.Durat
 			v.Odd[area+"/"+strings.TrimPrefix(l, "./")] = true
 		}
 		v.Areas[area], _ = a.find("mark " + area)
+		_, v.Keeps[area] = a.find("keeps " + area)
 	}
 	for _, p := range append([]string{core.SharedFile}, sharedAreas...) {
 		if _, link := a.find("link " + p); link {
@@ -546,6 +562,7 @@ done <<'CX-END-OF-LIST'
 const afterOps = `CX-END-OF-LIST
 if [ -n "$NEW" ]; then
 	word "$NEW$left"
+	for a in $TOUCHED; do add "$a" .cx-area "$NEW" 2>/dev/null && say "mark $a"; done
 	t=$(now)
 	for d in .remote-trash/*; do
 		[ -d "$d" ] && [ $((t - $(mt "$d"))) -gt 2592000 ] && rm -rf "$d"
@@ -558,9 +575,11 @@ here
 
 // apply runs steps on the server and returns what became of them. lock is the
 // lock that must still be ours, change a new entry for the change list, which
-// gets partWord behind it when a step was not done. With must, the first step
-// that fails ends the list.
-func (s *server) apply(ctx context.Context, lock string, ops []op, change string, must bool) ([]opDone, error) {
+// gets partWord behind it when a step was not done. It is also the new mark of
+// the shared folders that the steps are in; marked are those that took it. With
+// must, the first step that fails ends the list.
+func (s *server) apply(ctx context.Context, lock string, ops []op, change string, must bool) (done []opDone, marked map[string]bool, err error) {
+	var touched []string
 	var sb strings.Builder
 	sb.WriteString(enter + opsBody)
 	for _, o := range ops {
@@ -576,17 +595,25 @@ func (s *server) apply(ctx context.Context, lock string, ops []op, change string
 			arg = "-"
 		}
 		fmt.Fprintf(&sb, "%s\t%s\t%s\t%s\t%s\n", o.do, size, mtime, arg, o.path)
+		if a := areaOf(o.path); slices.Contains(markedAreas, a) && !slices.Contains(touched, a) {
+			touched = append(touched, a)
+		}
 	}
 	sb.WriteString(afterOps)
 	m := ""
 	if must {
 		m = "1"
 	}
-	a, err := s.call(ctx, sb.String(), value{"L", lock}, value{"NEW", change}, value{"MUST", m})
+	a, err := s.call(ctx, sb.String(), value{"L", lock}, value{"NEW", change}, value{"MUST", m},
+		value{"TOUCHED", strings.Join(touched, " ")})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	done := make([]opDone, len(ops))
+	marked = map[string]bool{}
+	for _, t := range touched {
+		_, marked[t] = a.find("mark " + t)
+	}
+	done = make([]opDone, len(ops))
 	for _, l := range a.lines {
 		t, _ := a.mine(l)
 		f := strings.Fields(t)
@@ -604,7 +631,7 @@ func (s *server) apply(ctx context.Context, lock string, ops []op, change string
 		}
 		done[i-1] = d
 	}
-	return done, nil
+	return done, marked, nil
 }
 
 // partWord is what a word of the change list ends with when not every step of

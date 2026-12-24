@@ -73,14 +73,20 @@ const (
 // one shared file beside them.
 var sharedAreas = []string{"memory", "tools", "handoffs", "inbox", conflictDir}
 
-// markedAreas are the shared folders that hold a mark: a file with a random id
-// on each side. A folder that is lost loses the mark too, also when a session
-// or another computer makes the folder again before the next sync. That tells
-// a loss from a deletion of every file. In .conflicts it does not matter:
+// markedAreas are the shared folders that hold marks: a file with a random word
+// for every sync that worked on the folder, on each side, the latest last. The
+// state keeps the last one of each side. A folder that is lost loses the file
+// too, also when a session or another computer makes the folder again before
+// the next sync, and one from an older backup lacks the latest words. That
+// tells a loss from a deletion of files. In .conflicts it does not matter:
 // removing the folder is a way to say "done with them".
 var markedAreas = []string{"memory", "tools", "handoffs", "inbox"}
 
 const areaMark = ".cx-area"
+
+// maxMarks is how many words the file holds on this side, where only the
+// states of this folder look for theirs. The server keeps far more.
+const maxMarks = 1000
 
 // areaOf is the first element of a path.
 func areaOf(p string) string {

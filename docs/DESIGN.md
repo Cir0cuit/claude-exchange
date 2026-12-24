@@ -1495,11 +1495,16 @@ executable tools 0700.
   for another computer, whose name is not known. The time is that of the losing
   version, so a repeated sync writes the same name. Removing the copy on any host
   settles it everywhere. Inbox logs are merged line by line.
-- A folder that is lost is not a deletion of its files. Each shared folder holds a
-  mark on each side, `.cx-area` with a random id, and the state keeps both ids.
-  When one of them is another one or missing, nothing in that folder counts as
-  deleted, also when somebody made the folder again meanwhile. `.conflicts/` has
-  none. A folder that cannot be listed completely stops the shared areas.
+- A folder that is lost or restored is not a deletion of its files. Each shared
+  folder holds marks on each side: `.cx-area`, a list with a random word for every
+  sync that worked on it under the lock and for every batch of changes in it. The
+  state keeps the last word of each side. When one of them is not in the list any
+  more, the folder was lost, made again or put back from an older backup: nothing
+  in it counts as deleted, and different versions are conflicts. A folder that
+  lacks the word, or a version of a file that the state learns without a
+  transfer, makes the sync take the lock and write new marks. The list keeps the
+  last 1000 words here and 200000 on the server. `.conflicts/` has none. A folder
+  that cannot be listed completely stops the shared areas.
 - A link, or anything else that is neither a file nor a folder, is left alone with
   all that would be below it, and a lasting note names it. Nothing is written
   through a link in the exchange.

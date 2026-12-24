@@ -389,7 +389,7 @@ func cp(t *testing.T, from, to string) {
 func (w *world) step() {
 	r := w.r
 	c := w.comps[r.Intn(len(w.comps))]
-	switch k := r.Intn(100); {
+	switch k := r.Intn(104); {
 	case k < 45:
 		w.edit(c)
 	case k < 68:
@@ -503,6 +503,18 @@ func (w *world) step() {
 			}
 			w.drop()
 		}
+	case k < 102: // one area is put back from the backup
+		a, d, snap := liveAreas[r.Intn(2)], c.share, c.snap
+		if r.Intn(2) == 0 {
+			d, snap = w.root, w.ssnap
+		}
+		if !w.loss || snap == "" || !core.Exists(filepath.Join(snap, a)) {
+			return
+		}
+		cp(w.t, filepath.Join(snap, a), filepath.Join(d, a))
+		w.say("folder %s of %s restored", a, d)
+		w.loose = true
+		w.drop()
 	default:
 		if w.loss {
 			a := liveAreas[r.Intn(2)]

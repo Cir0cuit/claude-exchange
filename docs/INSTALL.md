@@ -213,6 +213,6 @@ each local copy too.
   force the mount.
 - **The partition is gone after a reboot**: its line in `/etc/fstab` is missing.
 - **Something is wrong in `settings.json`**: compare it with the backup beside it.
-- **The exchange was restored from a backup or repaired**: nothing to do; the next
-  sync brings back what is missing. Files that were deleted since the backup can
-  be back too.
+- **The exchange, or one folder of it, was restored from a backup or repaired**:
+  nothing to do. The next syncs bring the hosts up to date, and with a server also
+  the shared files. Files that were deleted since the backup can be back too.
