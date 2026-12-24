@@ -62,9 +62,12 @@ func (c Change) bytes() int64 {
 type SharedInput struct {
 	Host        string // the name in a conflict copy of this side's version
 	Here, There Listing
-	// NoHere and NoThere name the areas whose folder is missing on a side.
-	// That is a loss, not a deletion of every file in it.
-	NoHere, NoThere map[string]bool
+	// Lost names the areas whose folder was lost or made again on a side
+	// since the last sync. Nothing in them counts as deleted.
+	Lost map[string]bool
+	// OddHere and OddThere are links and other things that are neither a
+	// file nor a folder.
+	OddHere, OddThere map[string]bool
 	// Base is the state after the last sync, nil when there is none or when
 	// the server went back in time since.
 	Base Listing
@@ -86,6 +89,16 @@ type SharedPlan struct {
 	// Clash are paths that are a file on one side and a folder on the
 	// other. They are left alone.
 	Clash []string
+	// Links are paths of OddHere and OddThere that stand where the other
+	// side, or the last sync, has files. What is at or below them is left
+	// alone: a file that was replaced by a link was not deleted.
+	Links []Link
+}
+
+// Link is a path that is a link on one side.
+type Link struct {
+	Path string
+	Here bool // on this side, else on the server
 }
 
 // PlanShared compares the shared areas file by file with the last state.
@@ -103,10 +116,17 @@ func PlanShared(in SharedInput) SharedPlan {
 		h, onHere := in.Here[p]
 		t, onThere := in.There[p]
 		b, known := in.Base[p]
-		// Removing the whole folder .conflicts is a way to say "done with
-		// them"; any other missing area folder is a loss.
-		if a := areaOf(p); a != conflictDir && (in.NoHere[a] || in.NoThere[a]) {
+		if in.Lost[areaOf(p)] {
 			known = false
+		}
+		if l, ok := in.link(p); ok {
+			if known {
+				plan.Base[p] = b
+			}
+			if !slices.Contains(plan.Links, l) {
+				plan.Links = append(plan.Links, l)
+			}
+			continue
 		}
 		var hp, tp *File
 		if onHere {
@@ -125,13 +145,24 @@ func PlanShared(in SharedInput) SharedPlan {
 		}
 		switch {
 		case onHere && onThere:
-			hereNew, thereNew := !known || !same(h, b), !known || !same(t, b)
-			switch {
-			case same(h, t):
-				plan.Base[p] = h
-			case !hereNew && !thereNew:
-				// Both within the slack of the old time, not of each other.
+			hereNew, thereNew := !known || !h.still(b), !known || !t.stillThere(b)
+			if !hereNew && !thereNew {
 				plan.Base[p] = b
+				continue
+			}
+			if same(h, t) {
+				// Without a last sync that is one version. With one, somebody
+				// wrote the file right after it: only the content tells.
+				eq, checked := in.Same[p]
+				if !known || eq {
+					plan.Base[p] = joint(h, t)
+					continue
+				}
+				if !checked {
+					plan.Check = append(plan.Check, p)
+				}
+			}
+			switch {
 			case !thereNew:
 				add(ActPush)
 			case !hereNew:
@@ -143,7 +174,7 @@ func PlanShared(in SharedInput) SharedPlan {
 						add(ActTouch)
 						continue
 					}
-					if !checked {
+					if !checked && !same(h, t) {
 						plan.Check = append(plan.Check, p)
 					}
 				}
@@ -159,7 +190,7 @@ func PlanShared(in SharedInput) SharedPlan {
 			}
 		case onHere:
 			switch {
-			case known && same(h, b):
+			case known && h.still(b):
 				add(ActTrashHere)
 			case clashes(p, in.There, thereDirs):
 				plan.Clash = append(plan.Clash, p)
@@ -171,7 +202,7 @@ func PlanShared(in SharedInput) SharedPlan {
 			}
 		case onThere:
 			switch {
-			case known && same(t, b):
+			case known && t.stillThere(b):
 				add(ActTrashThere)
 			case clashes(p, in.Here, hereDirs):
 				plan.Clash = append(plan.Clash, p)
@@ -184,6 +215,19 @@ func PlanShared(in SharedInput) SharedPlan {
 		}
 	}
 	return plan
+}
+
+// link finds the link that p is or lies below.
+func (in SharedInput) link(p string) (Link, bool) {
+	for d := p; d != "."; d = path.Dir(d) {
+		if in.OddHere[d] {
+			return Link{d, true}, true
+		}
+		if in.OddThere[d] {
+			return Link{d, false}, true
+		}
+	}
+	return Link{}, false
 }
 
 // clashes reports whether p cannot be created next to the files in l: p is a
@@ -218,12 +262,21 @@ func isInboxLog(p string) bool {
 	return len(parts) == 3 && parts[0] == "inbox" && parts[2] == ".log"
 }
 
+// maxName is the longest name of a file in bytes.
+const maxName = 255
+
 // conflictPath is the place for the losing version of p. It is named after
 // that version, so a sync that is repeated after a break writes the same copy
 // and not a second one.
 func conflictPath(p, host string, mtime int64) string {
 	p = strings.TrimPrefix(p, conflictDir+"/")
-	return conflictDir + "/" + p + "." + host + "." + time.Unix(mtime, 0).UTC().Format(conflictLayout)
+	tail := "." + host + "." + time.Unix(mtime, 0).UTC().Format(conflictLayout)
+	dir, name := path.Split(p)
+	if len(name)+len(tail) > maxName {
+		hash := "~" + core.HashString(name)[:8]
+		name = strings.ToValidUTF8(name[:maxName-len(tail)-len(hash)], "") + hash
+	}
+	return conflictDir + "/" + dir + name + tail
 }
 
 // mergeLogs joins two versions of an inbox log: every line once, sorted by
@@ -295,9 +348,12 @@ const (
 
 // HostInput is what PlanHost decides from.
 type HostInput struct {
-	Host        string
-	Own         bool // it is this install's own mirror
-	Me          core.HostInfo
+	Host string
+	Own  bool // it is this install's own mirror
+	Me   core.HostInfo
+	// Ids are the ids of the mirrors that this install wrote, the present one
+	// first (core.OwnMirrorIDs).
+	Ids         []string
 	Here, There Mirror
 	Known       HostState
 	SkipOnPull  []string
@@ -323,6 +379,22 @@ type HostPlan struct {
 	Why  string // for HostRefuse and HostGone
 }
 
+// mine reports whether m is a mirror of this install. Its id proves it; an
+// install that lost its state can only look at host.json.
+func (in HostInput) mine(m Mirror) (bool, string) {
+	if m.ID != "" && slices.Contains(in.Ids, m.ID) {
+		return true, ""
+	}
+	same, reason := true, ""
+	if m.HasInfo {
+		same, reason = core.SameInstall(m.Info, in.Me)
+	}
+	if same && m.ID != "" && len(in.Ids) > 0 {
+		return false, "it was set up again or taken over since this host last synced"
+	}
+	return same, reason
+}
+
 // PlanHost decides which side of a host mirror is newer. A mirror has one
 // writer, so it goes as a whole.
 func PlanHost(in HostInput) HostPlan {
@@ -330,13 +402,17 @@ func PlanHost(in HostInput) HostPlan {
 	plan := HostPlan{Host: in.Host}
 	push := func(del bool) HostPlan {
 		plan.Act, plan.Delete = HostPush, del
+		// When the server has another state than this folder last knew of,
+		// the folder went back in time or was made new, and may lack archived
+		// files.
+		plan.Union = t.complete() && (in.Known.ID != t.ID || in.Known.Gen != t.Gen)
 		if !in.Own {
 			plan.Skip = in.Known.Skipped
 		}
 		return plan
 	}
 	fetch := func(del bool) HostPlan {
-		plan.Act, plan.Delete = HostFetch, del && !in.Own
+		plan.Act, plan.Delete = HostFetch, del
 		if !in.Own {
 			plan.Skip = in.SkipOnPull
 		}
@@ -348,15 +424,15 @@ func PlanHost(in HostInput) HostPlan {
 	}
 
 	if in.Own {
-		mine, reason := true, ""
-		if t.HasInfo {
-			mine, reason = core.SameInstall(t.Info, in.Me)
-		}
+		mine, reason := in.mine(t)
 		if in.BeforeMirror {
-			lost := !h.complete() && t.complete() && t.HasInfo && mine
-			behind := h.ID != "" && h.ID == t.ID && t.Gen > h.Gen
-			if lost || behind {
+			switch {
+			case !h.complete() && t.complete() && t.HasInfo && mine: // lost
 				return fetch(false)
+			case h.ID != "" && h.ID == t.ID && t.Gen > h.Gen:
+				// An older state of the folder came back. A setting that is
+				// gone on the server was removed since.
+				return fetch(true)
 			}
 			return plan
 		}
@@ -370,10 +446,7 @@ func PlanHost(in HostInput) HostPlan {
 				return push(h.Gen > t.Gen)
 			}
 			return plan
-		case mine:
-			plan.Union = true
-			return push(false)
-		case in.TakeOver:
+		case mine, in.TakeOver:
 			return push(false)
 		}
 		return refuse(fmt.Sprintf("the server's folder hosts/%s belongs to another install, %s (%s), so this host must not mirror into it; "+
@@ -389,7 +462,7 @@ func PlanHost(in HostInput) HostPlan {
 	case !t.complete():
 		if in.Known.Fetched {
 			plan.Act = HostGone
-			plan.Why = fmt.Sprintf("the host %s was removed on the server; its copy stays here", in.Host)
+			plan.Why = fmt.Sprintf("the host %s was removed on the server; to remove it here too, delete the folder hosts/%s of the exchange", in.Host, in.Host)
 			return plan
 		}
 		return push(false)
@@ -422,8 +495,15 @@ func PlanHost(in HostInput) HostPlan {
 	if in.Known.Fetched || h.ID == "" {
 		return fetch(false)
 	}
+	if slices.Contains(in.Ids, h.ID) {
+		return refuse(fmt.Sprintf("hosts/%s on the exchange is the earlier mirror of this host, and the server has another host of that name; "+
+			"when hosts/%s is complete, delete hosts/%s here, and the next sync fetches the other one", in.Host, in.Me.Host, in.Host))
+	}
+	if t.ID != "" && t.ID == in.Known.ID {
+		return push(false) // the host that uses this folder made its mirror new
+	}
 	if h.HasInfo && t.HasInfo {
-		if ok, _ := core.SameInstall(t.Info, h.Info); !ok {
+		if ok, _ := core.SameInstall(t.Info, h.Info); !ok || h.ID == in.Known.ID {
 			return refuse(fmt.Sprintf("two installs use the host name %s: here %s, on the server %s; neither copy is changed; "+
 				"give one of them another name with cx install --host NAME", in.Host, h.Info.Describe(), t.Info.Describe()))
 		}
@@ -455,7 +535,9 @@ var lastFiles = map[string]bool{".mirror-id": true, "host.json": true}
 // PlanFiles compares the files of a host mirror. from is the newer side. With
 // del, files that only the receiving side has are deleted, except in the
 // archive zones, copies set aside, and below a first-level folder that the
-// sender does not have at all.
+// sender does not have at all. Whatever del says, a file that stands where the
+// sender has a folder goes, and the files of a folder that stands where the
+// sender has a file; in the archive zones they are renamed.
 func PlanFiles(from, to Listing, del bool, skip []string) FilePlan {
 	plan := FilePlan{Aside: map[string]string{}}
 	tops := map[string]bool{}
@@ -480,10 +562,28 @@ func PlanFiles(from, to Listing, del bool, skip []string) FilePlan {
 			}
 		}
 	}
-	if !del {
-		return plan
-	}
+	senderDirs := dirsOf(from)
 	for _, p := range sortedKeys(to) {
+		way := ""
+		if senderDirs[p] {
+			way = p
+		}
+		for d := path.Dir(p); d != "." && way == ""; d = path.Dir(d) {
+			if _, file := from[d]; file {
+				way = d
+			}
+		}
+		if way != "" && !slices.Contains(skip, areaOf(p)) {
+			if !archive(p) {
+				plan.Delete = append(plan.Delete, p)
+			} else if plan.Aside[way] == "" {
+				plan.Aside[way] = asideName(way, to[p].Mtime)
+			}
+			continue
+		}
+		if !del {
+			continue
+		}
 		_, exists := from[p]
 		if exists || lastFiles[p] || archive(p) || keptCopy(p) || slices.Contains(skip, areaOf(p)) {
 			continue
@@ -501,11 +601,13 @@ func asideName(p string, mtime int64) string {
 	return p + ".cx-" + time.Unix(mtime, 0).UTC().Format("20060102-150405")
 }
 
-// PlanUnion lists the archived files that only the server has.
-func PlanUnion(here, there Listing) []string {
+// PlanUnion lists the archived files that only the server has. One that has no
+// place here is left out; it is renamed there.
+func PlanUnion(here, there Listing, skip []string) []string {
 	var out []string
+	dirs := dirsOf(here)
 	for _, p := range sortedKeys(there) {
-		if _, ok := here[p]; !ok && archive(p) {
+		if _, ok := here[p]; !ok && archive(p) && !slices.Contains(skip, areaOf(p)) && !clashes(p, here, dirs) {
 			out = append(out, p)
 		}
 	}
@@ -557,6 +659,12 @@ func PlanProgram(here, there Program) ProgramAct {
 		return ProgramFetch
 	}
 	return ProgramNone
+}
+
+// Older reports whether a server with the version there keeps it instead of
+// taking version.
+func Older(version, there string) bool {
+	return PlanProgram(Program{Bin: version}, Program{Bin: there}) == ProgramFetch
 }
 
 // dotted splits a version such as 1.4.0 into its numbers, without zeros at

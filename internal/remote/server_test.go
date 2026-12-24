@@ -141,7 +141,7 @@ func (s *realServer) sync(t *testing.T, method string) {
 		t.Helper()
 		start := time.Now()
 		res, err := realSync(t.Context(), e)
-		if err != nil || res.Err != nil || res.Method != method || len(res.LeftOut) != 0 || res.Waiting != 0 || res.Late != 0 {
+		if err != nil || res.Err != nil || res.Method != method || len(res.LeftOut) != 0 || res.Waiting != 0 || len(res.Late) != 0 {
 			t.Fatalf("%s: %+v, %v", name, res, err)
 		}
 		t.Logf("%-22s %4d ms  %s", name, time.Since(start).Milliseconds(), strings.Join(res.Lines(), "; "))

@@ -1358,7 +1358,8 @@ is `1.4.0-dev.<date and time>`. That is no dotted number, so such a build never
 counts as newer than a release. `go` comes from PATH, or from the environment
 variable `GO`. `build.sh deploy <share root>` puts a source snapshot into
 `src/` and calls `cx deploy` for the rest. A tag `v<dotted number>` makes the
-release workflow test, build and publish the archives.
+release workflow test and build the archives and create a draft of the release,
+which is published by hand.
 
 Version: `core.Version`, set at build time with
 `-ldflags "-X github.com/Cir0cuit/claude-exchange/internal/core.Version=<v>"`, default `dev`.
@@ -1414,16 +1415,22 @@ together.
 for problems of this host; what is wrong with the server is in `Result.Err`, an
 `*Error` with a `Kind`, a sentence and `Fix()`. A server that cannot be reached
 is therefore no error of `cx sync`: it exits 0 and says how many changes wait.
-The outcome is kept in `<state dir>/remote-status.json`.
+The outcome is kept in `<state dir>/remote-status.json`. Only a sync whose
+transfer ran to its end counts as a success there. One that found a lock on the
+server, or whose mirror run ended early, leaves its reason and the old time.
 
 **Order of a sync.** Probe; own mirror back when it is lost or older here; mirror
 run; plan; shared areas and program under the server lock; host mirrors, the own
-one first; self-update check. The probe is one ssh call. When its plan is empty,
+one first; self-update check. When the own mirror cannot be brought back, the
+rest goes on. The probe is one ssh call. When its plan is empty,
 it stays the only one.
 
 **Time.** The probe may take 60 s, so a server that accepts the connection and
-then says nothing never costs the mirror run; a script there may take 20 minutes.
-The timer, the hooks and `cx sync` have no limit for the transfer. The MCP tool
+then says nothing never costs the mirror run. A script there may take 20 minutes,
+a transfer a second more for every 16 KB: a connection stays alive when the disk
+behind it hangs. Three signs of life in a row that fail end the sync, before
+another computer may take its lock.
+The timer, the hooks and `cx sync` have no limit for all of it. The MCP tool
 gives it 10 minutes and leaves the rest to the next sync. `cx sync --wait`, at
 logout, has 60 s from systemd: 46 s for everything, 40 s of them at most for the
 server part, a third of what is left for the probe; the rest is for giving the
@@ -1446,27 +1453,51 @@ executable tools 0700.
 **Plan** (`plan.go`, pure functions).
 
 - *Shared areas* (`memory/ tools/ handoffs/ inbox/ .conflicts/`,
-  `exchange.json`): three-way comparison per file by size and time (2 s of
-  slack) with `.remote/<hash of the target>.json`. A deleted file goes to
-  `.remote-trash/<date>/` for 30 days; a change wins over a deletion. Changed on
-  both sides: the newer one wins, the other becomes
-  `.conflicts/<path>.<host or server>.<its time>` on both sides. The time is that
-  of the losing version, so a repeated sync writes the same name. Removing the
-  copy on any host settles it everywhere. Inbox logs are merged line by line.
-- An area folder that is missing on one side is a loss, not a deletion of its
-  files. A folder that cannot be listed completely stops the shared areas.
-- `<server>/.remote/changes` gets a random word with every change of the shared
-  areas. The state file keeps the last one it saw. When the server does not know
-  that word any more, it was restored from a backup or made new: the old state is
-  not used, nothing counts as deleted, and different versions are conflicts.
+  `exchange.json`): three-way comparison per file by size and time with
+  `.remote/<hash of the target>.json`. The two sides are compared with each other
+  with 2 s of slack, each side with its own last state exactly: that has the
+  server's time in seconds and the time here in nanoseconds. When a file changed
+  on a side but both are within the slack, the content decides. A deleted file
+  goes to `.remote-trash/<date>/<time of the sync>/` for 30 days; a change wins
+  over a deletion. Changed on both sides: the newer one wins, the other becomes
+  `.conflicts/<path>.<host or server>.<its time>` on both sides; `server` stands
+  for another computer, whose name is not known. The time is that of the losing
+  version, so a repeated sync writes the same name. Removing the copy on any host
+  settles it everywhere. Inbox logs are merged line by line.
+- A folder that is lost is not a deletion of its files. Each shared folder holds a
+  mark on each side, `.cx-area` with a random id, and the state keeps both ids.
+  When one of them is another one or missing, nothing in that folder counts as
+  deleted, also when somebody made the folder again meanwhile. `.conflicts/` has
+  none. A folder that cannot be listed completely stops the shared areas.
+- A link, or anything else that is neither a file nor a folder, is left alone with
+  all that would be below it, and a lasting note names it. Nothing is written
+  through a link in the exchange.
+- `<server>/.remote/changes` gets a random word with every sync that takes the
+  lock and with every script that changes the shared areas. The state file keeps
+  the last one it saw. When the server does not know that word any more, it was
+  restored from a backup or made new: the old state is not used, nothing counts
+  as deleted, and different versions are conflicts. The list keeps the last
+  200000 words at least.
+- Before a script changes the server, the state notes its word and the files that
+  are new there (`sent`). When the answer is lost and the word is in the list
+  later, those files count as known.
+- Folders without files are not transferred; an empty one that stands where a file
+  belongs is removed.
 - *Host mirrors*: `.mirror-id` with the higher generation wins. Files that only
   the receiver has are deleted with equal ids only, never in the archive zones,
   never `*.cx-*`, never below a first-level folder that the sender does not have.
   In the archive zones a larger copy is renamed to `<name>.cx-<its time>` before a
-  smaller one replaces it. `host.json` and `.mirror-id` come last.
-- The own mirror under another id: archived files that only the server has are
-  fetched, then it is sent without deleting. Two installs with one host name are
+  smaller one replaces it. What is a file on one side and a folder on the other
+  goes first on the receiving side, in the archive zones by the same renaming.
+  `host.json` and `.mirror-id` come last.
+- A mirror is sent although the server has another id or generation than this
+  folder last knew of: the folder went back in time or is new, so archived files
+  that only the server has are fetched first. Under another id nothing is deleted
+  there. The own mirror goes over one with another id only when that is an earlier
+  one of this install (`earlier_ids`, §2). Two installs with one host name are
   refused, on every host that sees both.
+- On a file system that does not keep letter case apart (Windows, and exFAT or FAT
+  under Linux), names that differ only in case are left out and reported.
 - *Program and skill*: the higher dotted version, in the order of a deploy.
   Every file is sent, also one of the same size and time: two builds of one
   commit have such files.

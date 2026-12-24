@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -64,15 +65,15 @@ func (s *server) place(rel string, quoted bool) string {
 	p := s.target.Path + "/" + rel
 	// The old protocol of scp hands the path to the login shell; single
 	// quotes mean the same in sh, fish and csh, and a path has none.
-	if quoted && strings.Contains(p, " ") {
-		p = "'" + p + "'"
+	if quoted {
+		p = core.ShellQuote(p)
 	}
 	return host + ":" + p
 }
 
 // rsync runs one transfer of the listed files. partial is what rsync said
 // when it left some of them out.
-func (r *session) rsync(ctx context.Context, args []string, files []string, from, to string) (partial string, err error) {
+func (r *session) rsync(ctx context.Context, args []string, files []string, bytes int64, from, to string) (partial string, err error) {
 	shell := []string{"ssh"}
 	for _, o := range r.srv.sshOptions() {
 		if strings.ContainsAny(o, " '\"\\") {
@@ -88,9 +89,9 @@ func (r *session) rsync(ctx context.Context, args []string, files []string, from
 	all := append([]string{"-rtz", "--partial-dir=" + partialDir, "--files-from=-", "--from0",
 		"--protect-args", "--timeout=120", "-e", strings.Join(shell, " ")}, args...)
 	all = append(all, "--", from, to)
-	out, err := r.srv.runner.Run(ctx, Command{Name: "rsync", Args: all, Stdin: []byte(strings.Join(files, "\x00") + "\x00")})
+	out, err := r.srv.run(ctx, Command{Name: "rsync", Args: all, Stdin: []byte(strings.Join(files, "\x00") + "\x00")}, bytes)
 	if err != nil {
-		return "", r.srv.wrap(err)
+		return "", err
 	}
 	switch out.Code {
 	case 0:
@@ -106,7 +107,7 @@ func (r *session) rsync(ctx context.Context, args []string, files []string, from
 }
 
 // scp copies a whole folder between the sides, in the mode the server knows.
-func (r *session) scp(ctx context.Context, upload bool, local, remote string, again func() error) error {
+func (r *session) scp(ctx context.Context, upload bool, bytes int64, local, remote string, again func() error) error {
 	run := func(old bool) (Output, error) {
 		args := []string{"-q", "-r", "-p"}
 		if old {
@@ -119,11 +120,11 @@ func (r *session) scp(ctx context.Context, upload bool, local, remote string, ag
 		} else {
 			args = append(args, r.srv.place(remote, old), local)
 		}
-		return r.srv.runner.Run(ctx, Command{Name: "scp", Args: args})
+		return r.srv.run(ctx, Command{Name: "scp", Args: args}, bytes)
 	}
 	out, err := run(r.oldScp)
 	if err != nil {
-		return r.srv.wrap(err)
+		return err
 	}
 	if out.Code == 0 {
 		return nil
@@ -139,7 +140,7 @@ func (r *session) scp(ctx context.Context, upload bool, local, remote string, ag
 	}
 	out, err = run(true)
 	if err != nil {
-		return r.srv.wrap(err)
+		return err
 	}
 	if out.Code == 0 {
 		r.oldScp = true
@@ -151,6 +152,13 @@ func (r *session) scp(ctx context.Context, upload bool, local, remote string, ag
 	return failure(r.srv.target, "scp", out)
 }
 
+func total(files []File) (n int64) {
+	for _, f := range files {
+		n += f.Size
+	}
+	return n
+}
+
 // up brings files of this side, paths in the share root, into our staging
 // folder on the server. It returns the name of each there, "" when it is
 // another version than want by now.
@@ -160,7 +168,7 @@ func (r *session) up(ctx context.Context, files []string, want []File) ([]string
 		return names, nil
 	}
 	if r.method == core.MethodRsync {
-		partial, err := r.rsync(ctx, []string{"--chmod=D700,F600"}, files, r.env.ShareRoot+"/", r.srv.place(r.srv.stage+"/in/", false))
+		partial, err := r.rsync(ctx, []string{"--chmod=D700,F600"}, files, total(want), r.env.ShareRoot+"/", r.srv.place(r.srv.stage+"/in/", false))
 		if err != nil {
 			return nil, err
 		}
@@ -168,7 +176,7 @@ func (r *session) up(ctx context.Context, files []string, want []File) ([]string
 			r.note("%s", partial)
 		}
 		for i, p := range files {
-			if f, ok := statFile(r.path(p)); ok && f.Size == want[i].Size && f.Mtime == want[i].Mtime {
+			if f, ok := statFile(r.path(p)); ok && f.Size == want[i].Size && f.Nanos == want[i].Nanos {
 				names[i] = p
 			}
 		}
@@ -196,7 +204,7 @@ func (r *session) up(ctx context.Context, files []string, want []File) ([]string
 			names[i] = name
 		}
 	}
-	err := r.scp(ctx, true, dir, r.srv.stage+"/", func() error { return nil })
+	err := r.scp(ctx, true, total(want), dir, r.srv.stage+"/", func() error { return nil })
 	return names, err
 }
 
@@ -214,7 +222,7 @@ func (r *session) down(ctx context.Context, files []string, want []File) ([]stri
 	}
 	at := func(i int) string { return filepath.Join(dir, strconv.Itoa(i+1)) }
 	if r.method == core.MethodRsync {
-		partial, err := r.rsync(ctx, []string{"--chmod=D700,F600"}, files, r.srv.place("", false), dir+"/")
+		partial, err := r.rsync(ctx, []string{"--chmod=D700,F600"}, files, total(want), r.srv.place("", false), dir+"/")
 		if err != nil {
 			return nil, err
 		}
@@ -236,7 +244,7 @@ func (r *session) down(ctx context.Context, files []string, want []File) ([]stri
 		if err := r.srv.gather(ctx, files); err != nil {
 			return nil, err
 		}
-		if err := r.scp(ctx, false, filepath.Dir(dir), r.srv.stage+"/out", empty); err != nil {
+		if err := r.scp(ctx, false, total(want), filepath.Dir(dir), r.srv.stage+"/out", empty); err != nil {
 			return nil, err
 		}
 	}
@@ -274,8 +282,25 @@ func (r *session) expect(rel string, from *File) error {
 		}
 		return errOther
 	}
-	if err != nil || !info.Mode().IsRegular() || !same(fileOf(info), *from) {
+	if err != nil || !info.Mode().IsRegular() || !fileOf(info).still(*from) {
 		return errOther
+	}
+	return nil
+}
+
+// now is the file at rel as it is on this side after a change.
+func (r *session) now(rel string) File {
+	f, _ := statFile(r.path(rel))
+	return f
+}
+
+// noLinks checks that no folder above rel is a link. The folder can be written
+// by other hosts, and a file that is put through a link lands outside it.
+func (r *session) noLinks(rel string) error {
+	for d := path.Dir(rel); d != "."; d = path.Dir(d) {
+		if st, err := os.Lstat(r.path(d)); err == nil && isLink(st.Mode()) {
+			return fmt.Errorf("%s is a link, so nothing is written below it", r.path(d))
+		}
 	}
 	return nil
 }
@@ -283,6 +308,14 @@ func (r *session) expect(rel string, from *File) error {
 // put moves a staged file to rel with the time and the permissions of files
 // in the exchange.
 func (r *session) put(staged, rel string, from *File, f File) error {
+	if err := r.noLinks(rel); err != nil {
+		return err
+	}
+	// Folders without a file in them are not listed and are in the way of a
+	// file only here.
+	if st, err := os.Lstat(r.path(rel)); err == nil && st.IsDir() {
+		core.RemoveEmptyTree(r.path(rel))
+	}
 	if err := r.expect(rel, from); err != nil {
 		return err
 	}
@@ -304,8 +337,11 @@ func (r *session) put(staged, rel string, from *File, f File) error {
 	return nil
 }
 
-// trash moves the file at rel to .remote-trash/<date>/.
+// trash moves the file at rel to .remote-trash/<date>/<time>/.
 func (r *session) trash(rel string, from *File) error {
+	if err := errors.Join(r.noLinks(rel), r.noLinks(r.trashPath(rel))); err != nil {
+		return err
+	}
 	if err := r.expect(rel, from); err != nil {
 		return err
 	}
@@ -323,8 +359,13 @@ func (r *session) trash(rel string, from *File) error {
 	return nil
 }
 
+// trashPath is the place for the file at rel. Each sync has a folder of its
+// own: a path can be a file in one and a folder in the next.
 func (r *session) trashPath(rel string) string {
-	return trashDir + "/" + r.env.Now().Format("2006-01-02") + "/" + rel
+	if r.trashed == "" {
+		r.trashed = trashDir + "/" + r.env.Now().Format("2006-01-02/150405")
+	}
+	return r.trashed + "/" + rel
 }
 
 // pruneAbove removes the folders above rel that are empty now, but not the
@@ -339,7 +380,7 @@ func (r *session) pruneAbove(rel string) {
 
 // touch gives the file at rel the time of f, which has the same content.
 func (r *session) touch(rel string, from *File, f File) error {
-	if err := r.expect(rel, from); err != nil {
+	if err := errors.Join(r.noLinks(rel), r.expect(rel, from)); err != nil {
 		return err
 	}
 	mt := time.Unix(f.Mtime, 0)

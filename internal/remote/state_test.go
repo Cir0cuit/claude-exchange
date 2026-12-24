@@ -43,7 +43,7 @@ func TestSummary(t *testing.T) {
 	put(Status{LastSuccess: at, Waiting: 1, Conflicts: []string{".conflicts/memory/a.md.server.20260102-030405"}})
 	check("conflict", "Server nas:/share/claude-exchange: last sync 2026-12-19 10:00. 1 change waits for the next sync."+
 		" 1 file was changed on two hosts at once; the other version is in "+filepath.Join(env.ShareRoot, ".conflicts")+
-		" (exchange_status lists them, the skill /exchange settles them).")
+		"; the skill /exchange settles that.")
 	env.Remote, env.RemoteErr = core.Remote{}, errors.New("the server address is wrong")
 	if got := Summary(env); !strings.Contains(got, "is not used: the server address is wrong") {
 		t.Errorf("wrong address: %q", got)

@@ -42,6 +42,21 @@ lst() {
 	find . \( -name '.cx-*' -o -name '.*.tmp' -o -name "*$NL*" \) -prune -o -type f -exec stat $SC "$SF" {} $EP )
 }
 
+# odd FOLDER: what is neither a file nor a folder below it, such as links.
+odd() {
+	( cd "./$1" || exit 1
+	find . \( -name '.cx-*' -o -name '.*.tmp' -o -name "*$NL*" \) -prune -o ! -type f ! -type d -print )
+}
+
+# word TEXT: adds a line to the change list, which grows to 6 MB at most.
+word() {
+	mkdir -p .remote || fail write .remote
+	printf '%s\n' "$1" >>.remote/changes || fail write .remote/changes
+	if [ "$(wc -l <.remote/changes)" -gt ${MAXWORDS:-300000} ]; then
+		tail -n 200000 .remote/changes >".remote/.cx-$X" && mv -f ".remote/.cx-$X" .remote/changes
+	fi
+}
+
 # take LOCK OWNER SECONDS: a lock is a folder with the owner's name in it.
 # The first word of the owner is the client: a client never runs twice at
 # once, so a lock of its own is left over from a broken run.

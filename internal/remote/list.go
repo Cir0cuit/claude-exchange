@@ -19,7 +19,10 @@ import (
 type File struct {
 	Size  int64
 	Mtime int64 // seconds since 1970
-	Exec  bool  // the owner may run it; never compared
+	// Nanos is the exact time on this side, 0 when it is not known. In the
+	// state of the last sync Mtime is the server's time and Nanos ours.
+	Nanos int64
+	Exec  bool // the owner may run it; never compared
 }
 
 // Listing maps slash-separated paths to files.
@@ -36,6 +39,29 @@ func same(a, b File) bool {
 	return a.Size == b.Size && d <= mtimeSlack && d >= -mtimeSlack
 }
 
+// still reports whether f, a file on this side, is the version that this side
+// had at the last sync. A side is compared with its own time then, to the
+// last digit: an edit can come within the slack of the version before it.
+func (f File) still(last File) bool {
+	if f.Nanos != 0 && last.Nanos != 0 {
+		return f.Size == last.Size && f.Nanos == last.Nanos
+	}
+	return same(f, last)
+}
+
+// stillThere is still for a file on the server.
+func (f File) stillThere(last File) bool {
+	if last.Nanos != 0 {
+		return f.Size == last.Size && f.Mtime == last.Mtime
+	}
+	return same(f, last)
+}
+
+// joint is the state of a file that both sides have.
+func joint(here, there File) File {
+	return File{Size: here.Size, Mtime: there.Mtime, Nanos: here.Nanos, Exec: here.Exec}
+}
+
 // The shared areas: many hosts write them, so they are compared file by file
 // with the state after the last sync.
 const (
@@ -46,6 +72,15 @@ const (
 // sharedAreas are the shared folders in the share root. exchange.json is the
 // one shared file beside them.
 var sharedAreas = []string{"memory", "tools", "handoffs", "inbox", conflictDir}
+
+// markedAreas are the shared folders that hold a mark: a file with a random id
+// on each side. A folder that is lost loses the mark too, also when a session
+// or another computer makes the folder again before the next sync. That tells
+// a loss from a deletion of every file. In .conflicts it does not matter:
+// removing the folder is a way to say "done with them".
+var markedAreas = []string{"memory", "tools", "handoffs", "inbox"}
+
+const areaMark = ".cx-area"
 
 // areaOf is the first element of a path.
 func areaOf(p string) string {
@@ -90,22 +125,34 @@ func usable(p string, windows bool) bool {
 	return true
 }
 
-// listLocal lists the regular files below root/<rel> as <rel>/<path>. found is
-// false when the folder does not exist. Any other problem is an error: a
-// listing that is not complete would look like deleted files. left counts
-// names that cannot be transferred.
-func listLocal(root, rel string, into Listing) (found bool, left []string, err error) {
+// found is what listLocal saw besides the files.
+type found struct {
+	exists bool
+	left   []string // names that cannot be transferred
+	// odd are links and other things that are neither a file nor a folder.
+	odd []string
+}
+
+// isLink reports whether a mode is one of a symbolic link or of a Windows
+// junction.
+func isLink(m fs.FileMode) bool { return m&(fs.ModeSymlink|fs.ModeIrregular) != 0 }
+
+// listLocal lists the regular files below root/<rel> as <rel>/<path>. exists is
+// false when the folder is missing. Any other problem is an error: a listing
+// that is not complete would look like deleted files.
+func listLocal(root, rel string, into Listing) (f found, err error) {
 	top := filepath.Join(root, filepath.FromSlash(rel))
 	st, err := os.Stat(top)
 	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil, nil
+		return f, nil
 	}
 	if err != nil {
-		return false, nil, fmt.Errorf("cannot read %s: %w", top, err)
+		return f, fmt.Errorf("cannot read %s: %w", top, err)
 	}
 	if !st.IsDir() {
-		return false, nil, fmt.Errorf("%s is not a folder", top)
+		return f, fmt.Errorf("%s is not a folder", top)
 	}
+	f.exists = true
 	var walk func(dir, rel string) error
 	walk = func(dir, rel string) error {
 		entries, err := os.ReadDir(dir)
@@ -122,20 +169,16 @@ func listLocal(root, rel string, into Listing) (found bool, left []string, err e
 			}
 			p := rel + "/" + name
 			full := filepath.Join(dir, name)
+			if !usable(name, runtime.GOOS == "windows") {
+				f.left = append(f.left, p)
+				continue
+			}
 			switch {
 			case e.IsDir():
-				if !usable(name, runtime.GOOS == "windows") {
-					left = append(left, p)
-					continue
-				}
 				if err := walk(full, p); err != nil {
 					return err
 				}
 			case e.Type().IsRegular():
-				if !usable(name, runtime.GOOS == "windows") {
-					left = append(left, p)
-					continue
-				}
 				info, err := e.Info()
 				if errors.Is(err, fs.ErrNotExist) {
 					continue
@@ -144,16 +187,17 @@ func listLocal(root, rel string, into Listing) (found bool, left []string, err e
 					return fmt.Errorf("cannot read %s: %w", full, err)
 				}
 				into[p] = fileOf(info)
+			default:
+				f.odd = append(f.odd, p)
 			}
 		}
 		return nil
 	}
-	err = walk(top, rel)
-	return true, left, err
+	return f, walk(top, rel)
 }
 
 func fileOf(info fs.FileInfo) File {
-	return File{Size: info.Size(), Mtime: info.ModTime().Unix(), Exec: info.Mode().Perm()&0o100 != 0}
+	return File{Size: info.Size(), Mtime: info.ModTime().Unix(), Nanos: info.ModTime().UnixNano(), Exec: info.Mode().Perm()&0o100 != 0}
 }
 
 // statFile looks at one file; ok is false when it is not a regular file.

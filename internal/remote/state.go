@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/Cir0cuit/claude-exchange/internal/core"
@@ -27,12 +28,35 @@ type state struct {
 	// Token is the last entry of the server's change list that this side has
 	// seen. When the server does not know it any more, the server went back
 	// in time and Files says nothing about it.
-	Token string                `json:"token,omitempty"`
-	Files map[string][2]int64   `json:"files"`
+	Token string `json:"token,omitempty"`
+	// Files are the size, the server's time in seconds and the time here in
+	// nanoseconds.
+	Files map[string][3]int64 `json:"files"`
+	// Areas are the marks of the shared folders, "<here> <server>".
+	Areas map[string]string `json:"areas,omitempty"`
+	// Sent are the new files of the last step that changed the server, until
+	// its answer is here.
+	Sent  *sent                 `json:"sent,omitempty"`
 	Hosts map[string]*HostState `json:"hosts,omitempty"`
 
 	saved []byte // as on disk
 }
+
+// sent are files that are on the server when Word is in its change list. When
+// the answer of the server was lost and one of them is missing there later,
+// another computer deleted it.
+type sent struct {
+	Word  string              `json:"word"`
+	Files map[string][3]int64 `json:"files"`
+}
+
+// The client id is part of folder names on the server and the words are search
+// patterns there, but the state file can be written by every host that uses
+// the folder.
+var (
+	clientRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
+	wordRe   = regexp.MustCompile(`^[0-9a-f]{16}(-part)?$`)
+)
 
 // loadState reads the state file. A missing or broken one is a first sync.
 func loadState(env *core.Env) (*state, error) {
@@ -49,7 +73,16 @@ func loadState(env *core.Env) (*state, error) {
 		return nil, fmt.Errorf("cannot read %s: %w", path, err)
 	}
 	if s.Files == nil {
-		s.Files = map[string][2]int64{}
+		s.Files = map[string][3]int64{}
+	}
+	if s.Areas == nil {
+		s.Areas = map[string]string{}
+	}
+	if !wordRe.MatchString(s.Token) {
+		s.Token = ""
+	}
+	if s.Sent != nil && !wordRe.MatchString(s.Sent.Word) {
+		s.Sent = nil
 	}
 	if s.Hosts == nil {
 		s.Hosts = map[string]*HostState{}
@@ -59,7 +92,7 @@ func loadState(env *core.Env) (*state, error) {
 			delete(s.Hosts, name)
 		}
 	}
-	if s.Client == "" {
+	if !clientRe.MatchString(s.Client) {
 		if s.Client, err = randomID(); err != nil {
 			return nil, err
 		}
@@ -95,17 +128,21 @@ func (s *state) base(known bool) Listing {
 	}
 	l := make(Listing, len(s.Files))
 	for p, f := range s.Files {
-		l[p] = File{Size: f[0], Mtime: f[1]}
+		l[p] = untriple(f)
 	}
 	return l
 }
 
 func (s *state) setBase(l Listing) {
-	s.Files = make(map[string][2]int64, len(l))
+	s.Files = make(map[string][3]int64, len(l))
 	for p, f := range l {
-		s.Files[p] = [2]int64{f.Size, f.Mtime}
+		s.Files[p] = f.triple()
 	}
 }
+
+func (f File) triple() [3]int64 { return [3]int64{f.Size, f.Mtime, f.Nanos} }
+
+func untriple(t [3]int64) File { return File{Size: t[0], Mtime: t[1], Nanos: t[2]} }
 
 func (s *state) host(name string) *HostState {
 	h := s.Hosts[name]
@@ -230,7 +267,7 @@ func Summary(env *core.Env) string {
 		text += " " + plural(s.Waiting, "change waits", "changes wait") + " for the next sync."
 	}
 	if n := len(s.Conflicts); n > 0 {
-		text += fmt.Sprintf(" %s on two hosts at once; the other version is in %s (exchange_status lists them, the skill /exchange settles them).",
+		text += fmt.Sprintf(" %s on two hosts at once; the other version is in %s; the skill /exchange settles that.",
 			plural(n, "file was changed", "files were changed"), filepath.Join(env.ShareRoot, conflictDir))
 	}
 	return text

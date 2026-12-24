@@ -13,6 +13,7 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -64,6 +65,8 @@ type Info struct {
 	Free    int64           // bytes, -1 when unknown
 	// ClockOff is the server's clock minus this host's.
 	ClockOff time.Duration
+	// Open is true when other accounts of the server can write to it.
+	Open bool
 }
 
 // Result is what a sync did.
@@ -81,9 +84,12 @@ type Result struct {
 
 	Sent, Fetched, Removed  int
 	BytesSent, BytesFetched int64
-	// Late counts files that changed during the sync; the next one looks
-	// at them again.
-	Late    int
+	// Late are files that changed during the sync; the next one looks at them
+	// again.
+	Late []string
+	// Held says why a part of the work was left to the next sync: another
+	// computer has the lock on the server.
+	Held    string
 	Hosts   []string // "sent fedora", "fetched windows"
 	Program string   // "sent cx 1.4.0" or "fetched cx 1.4.0"
 	// Version is the cx version on the server after the sync, "" when it has
@@ -116,6 +122,9 @@ type session struct {
 	unlock  func()          // gives it back
 	stopped func() bool     // the user or the system ended this run
 	settled map[string]bool // hosts that are not to be sent
+	done    bool            // the transfer ran to its end
+	trashed string          // see trashPath
+	ids     []string        // see ownIDs
 	cancel  context.CancelCauseFunc
 	clock   int64 // the server's clock minus ours, in seconds
 }
@@ -161,7 +170,7 @@ func chooseMethod(env *core.Env, srv *server, serverHasRsync bool) (string, erro
 		default:
 			return core.MethodRsync, nil
 		}
-		return "", &Error{Kind: KindMethod, Target: srv.target, Detail: why + `; set the method to "auto" or "scp"`}
+		return "", &Error{Kind: KindMethod, Target: srv.target, Detail: why}
 	}
 	if here && serverHasRsync {
 		return core.MethodRsync, nil
@@ -175,11 +184,11 @@ func Probe(ctx context.Context, env *core.Env, opts Options) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	v, err := srv.look(ctx, "", false, 0, false)
+	v, err := srv.look(ctx, nil, false, 0, false)
 	if err != nil {
 		return Info{Target: srv.target.String()}, err
 	}
-	info := Info{Target: srv.target.String(), Version: v.Versions.Bin, Free: v.Free, ClockOff: clockOff(v)}
+	info := Info{Target: srv.target.String(), Version: v.Versions.Bin, Free: v.Free, ClockOff: clockOff(v), Open: v.Open}
 	for name, m := range v.Hosts {
 		h := m.Info
 		h.Host = name
@@ -294,9 +303,20 @@ func syncAll(ctx context.Context, env *core.Env, opts Options, joining bool) (re
 	case errors.Is(res.Err, context.DeadlineExceeded):
 		res.Err = &Error{Kind: KindServer, Target: srv.target, Detail: "there was not enough time to finish the sync with server " + srv.target.Host + "; the next sync goes on"}
 	}
-	r.finish()
+	r.finish(mirrorErr)
 	return res, mirrorErr
 }
+
+// foldsCase is a variable for tests.
+var foldsCase = core.FoldsCase
+
+// folds reports whether the exchange on this side does not keep names apart
+// that differ only in letter case. That depends on its file system: Linux
+// mounts such ones too.
+func (r *session) folds() bool { return foldsCase(r.env.ShareRoot) }
+
+// held notes that a lock on the server kept this sync from its work.
+func (r *session) held(format string, args ...any) { r.res.Held = fmt.Sprintf(format, args...) }
 
 // lockHere takes the lock of this host's state dir.
 func lockHere(ctx context.Context, env *core.Env, wait time.Duration) (func(), error) {
@@ -321,7 +341,7 @@ func (r *session) run(ctx context.Context, runMirror func() error) error {
 	// The mirror run must not wait for a server that accepts the connection
 	// and then says nothing.
 	early, stopEarly := r.early(ctx)
-	v, err := r.srv.look(early, r.st.Token, false, 0, false)
+	v, err := r.srv.look(early, r.st, false, 0, false)
 	stopEarly()
 	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 		err = &Error{Kind: KindUnreachable, Target: r.srv.target, Detail: "it did not answer in time"}
@@ -343,6 +363,7 @@ func (r *session) run(ctx context.Context, runMirror func() error) error {
 	// The copy of this host is gone here, or older than the server's: bring
 	// it back before the mirror run starts a new one.
 	own := r.env.Host
+	var back error
 	if r.planHost(own, v.Hosts[own], true).Act == HostFetch {
 		if err := r.lockShare(); errors.Is(err, core.ErrLocked) {
 			res.Busy = true
@@ -353,14 +374,19 @@ func (r *session) run(ctx context.Context, runMirror func() error) error {
 			if !r.opts.Deadline.IsZero() {
 				fetch, stop = r.early(ctx)
 			}
-			res.Err = r.fetchHost(fetch, own, true)
+			back = r.fetchHost(fetch, own, true)
 			stop()
+			// Whatever is wrong with this mirror, the shared files still go.
+			if r.gone(ctx, back) || errors.Is(back, context.DeadlineExceeded) {
+				res.Err = back
+			}
 		}
 	}
 	if r.stopped() {
 		return nil
 	}
 	mirrorErr := runMirror()
+	r.ids = nil
 	if errors.Is(mirrorErr, mirror.ErrBusy) {
 		// That run does the server part as well.
 		res.Busy = true
@@ -380,13 +406,64 @@ func (r *session) run(ctx context.Context, runMirror func() error) error {
 		defer cancel()
 		ctx = short
 	}
-	if err := r.transfer(ctx, v); err != nil {
-		if ctx.Err() != nil {
-			err = context.Cause(ctx)
-		}
-		res.Err = err
+	err = r.transfer(ctx, v)
+	if err != nil && ctx.Err() != nil {
+		res.Err = context.Cause(ctx)
+	} else {
+		res.Err = joinErrors(back, err)
 	}
 	return mirrorErr
+}
+
+// gone reports whether err means that nothing more can be done with the
+// server. One part that cannot be synced does not stop the others.
+func (r *session) gone(ctx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	e := AsError(err)
+	return ctx.Err() != nil || (e != nil && e.Kind != KindServer && e.Kind != KindFull)
+}
+
+// joined is several errors in one line.
+type joined struct{ errs []error }
+
+func (j joined) Error() string {
+	var texts []string
+	for _, e := range j.errs {
+		texts = append(texts, e.Error())
+	}
+	return strings.Join(texts, "; ")
+}
+
+// Unwrap makes errors.Is and errors.As look at each of them.
+func (j joined) Unwrap() []error { return j.errs }
+
+// joinErrors joins the errors of the parts of a sync, each text once. When a
+// side is full, everything after that fails for the same reason.
+func joinErrors(errs ...error) error {
+	var out []error
+	seen, full := map[string]bool{}, false
+	for _, err := range errs {
+		if err == nil || seen[err.Error()] {
+			continue
+		}
+		e := AsError(err)
+		isFull := core.IsNoSpace(err) || (e != nil && e.Kind == KindFull)
+		if isFull && full {
+			continue
+		}
+		full = full || isFull
+		seen[err.Error()] = true
+		out = append(out, err)
+	}
+	switch len(out) {
+	case 0:
+		return nil
+	case 1:
+		return out[0]
+	}
+	return joined{out}
 }
 
 // lookLimit is how long the first look at the server may take.
@@ -406,7 +483,7 @@ func (r *session) early(ctx context.Context) (context.Context, context.CancelFun
 // is nothing to do, that look was the only connection.
 func (r *session) transfer(ctx context.Context, v *seen) error {
 	r.leftOut(v.LeftOut)
-	here, missing, err := r.listShared()
+	here, err := r.listShared()
 	if err != nil {
 		return err
 	}
@@ -423,22 +500,21 @@ func (r *session) transfer(ctx context.Context, v *seen) error {
 		work = work || p.Act == HostPush || p.Act == HostFetch
 	}
 	shared := true
+	var plan SharedPlan
 	client, _, _ := strings.Cut(r.srv.owner, " ")
 	holder, _, _ := strings.Cut(v.Holder, " ")
 	// A lock or files that a broken sync of ours left are cleaned up under the
 	// lock: that spares the other computers a wait of 10 minutes.
-	if holder != client && !v.Left && v.Unsure == "" && v.Known {
-		plan := r.planShared(v, here, missing, nil)
-		if len(plan.Changes)+len(plan.Clash) == 0 && PlanProgram(program, v.Versions) == ProgramNone {
-			shared = false
-			r.st.setBase(plan.Base)
-			r.st.Token = v.Token
-		}
+	if holder != client && !v.Left && v.Unsure == "" && v.Known && marked(here, v) {
+		plan = r.planShared(v, here, nil)
+		shared = len(plan.Changes) > 0 || PlanProgram(program, v.Versions) != ProgramNone
 	}
 	if !work && !shared {
+		r.record(plan, here, v)
 		for _, p := range hosts {
 			_ = r.syncHost(ctx, p, v.Hosts[p.Host]) // only notes
 		}
+		r.done = true
 		return r.saveState()
 	}
 	if err := r.lockShare(); err != nil {
@@ -451,31 +527,28 @@ func (r *session) transfer(ctx context.Context, v *seen) error {
 	// Another host with the same folder may have synced meanwhile.
 	if fresh, err := loadState(r.env); err != nil {
 		return err
-	} else if fresh.saved != nil {
+	} else if fresh.saved != nil && !bytes.Equal(fresh.saved, r.st.saved) {
 		r.st = fresh
+	} else if !shared {
+		r.record(plan, here, v)
 	}
 	var errs []error
-	// One part that cannot be synced does not stop the others; a server that
-	// is gone does.
-	gone := func(err error) bool {
-		if err == nil {
-			return false
+	if shared {
+		err := r.syncShared(ctx)
+		if errs = append(errs, err); r.gone(ctx, err) {
+			return joinErrors(errs...)
 		}
-		errs = append(errs, err)
-		e := AsError(err)
-		return ctx.Err() != nil || (e != nil && e.Kind != KindServer && e.Kind != KindFull)
-	}
-	if shared && gone(r.syncShared(ctx)) {
-		return errors.Join(errs...)
 	}
 	// The own mirror first: it may be the only copy.
 	sort.SliceStable(hosts, func(i, j int) bool { return hosts[i].Host == r.env.Host && hosts[j].Host != r.env.Host })
 	for _, p := range hosts {
-		if gone(r.syncHost(ctx, p, v.Hosts[p.Host])) {
-			break
+		err := r.syncHost(ctx, p, v.Hosts[p.Host])
+		if errs = append(errs, err); r.gone(ctx, err) {
+			return joinErrors(errs...)
 		}
 	}
-	return errors.Join(append(errs, r.saveState())...)
+	r.done = true
+	return joinErrors(append(errs, r.saveState())...)
 }
 
 // lockShare takes the ShareLock of the sync for the rest of the session.
@@ -488,6 +561,13 @@ func (r *session) lockShare() error {
 		return err
 	}
 	r.locked = true
+	// Our own folders are never links; one that is would lead files out of the
+	// exchange.
+	for _, d := range []string{stageDir, tmpDir, trashDir} {
+		if st, err := os.Lstat(r.path(d)); err == nil && isLink(st.Mode()) {
+			_ = os.Remove(r.path(d))
+		}
+	}
 	stop := make(chan struct{})
 	go func() {
 		t := time.NewTicker(lockCheck)
@@ -543,7 +623,8 @@ func (r *session) ours() error {
 }
 
 // keepAlive shows the server a sign of life for a lock until stop is called.
-// When the lock is not ours any more, it ends the sync.
+// When the lock is not ours any more, or the server stopped answering, it ends
+// the sync.
 func (r *session) keepAlive(ctx context.Context, lock string) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -551,13 +632,26 @@ func (r *session) keepAlive(ctx context.Context, lock string) (stop func()) {
 		defer close(done)
 		t := time.NewTicker(lockBeat)
 		defer t.Stop()
+		failed := 0
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				err := r.srv.beat(ctx, lock)
-				if e := AsError(err); e != nil && ctx.Err() == nil && e.Kind == KindServer {
+				one, cancel := context.WithTimeout(ctx, lockBeat)
+				err := r.srv.beat(one, lock)
+				cancel()
+				if err == nil || ctx.Err() != nil {
+					failed = 0
+					continue
+				}
+				// A lock without a sign of life is taken over after 10
+				// minutes; this sync must have ended by then.
+				failed++
+				if e := AsError(err); (e != nil && e.Kind == KindServer) || failed >= maxBeats {
+					if e == nil {
+						err = &Error{Kind: KindUnreachable, Target: r.srv.target, Detail: "it stopped answering during the sync"}
+					}
 					r.cancel(err)
 				}
 			}
@@ -579,8 +673,9 @@ func (r *session) release(lock string, tidy bool) {
 	_ = r.srv.release(ctx, lock, tidy)
 }
 
-// finish cleans up and records the outcome.
-func (r *session) finish() {
+// finish cleans up and records the outcome. mirrorErr is what ended the mirror
+// run, if anything did.
+func (r *session) finish(mirrorErr error) {
 	res := r.res
 	if r.locked && r.ours() == nil {
 		// After a break, rsync goes on with what is there; scp cannot.
@@ -614,6 +709,13 @@ func (r *session) finish() {
 		}
 	case res.Busy:
 		s.LastError, s.Kind, s.Fix = old.LastError, old.Kind, old.Fix
+	case res.Held != "":
+		s.LastError, s.Kind = res.Held, KindBusy
+	case !r.done:
+		s.LastError = "the sync ended before the server's part"
+		if mirrorErr != nil {
+			s.LastError += ": " + oneLine(mirrorErr.Error())
+		}
 	default:
 		s.LastSuccess = now
 	}
@@ -624,20 +726,27 @@ func (r *session) finish() {
 
 // waiting counts the changes of this side that the server does not have.
 func (r *session) waiting() int {
-	here, missing, err := r.listShared()
+	here, err := r.listShared()
 	if err != nil {
 		return 0
 	}
 	n := 0
-	for p, f := range here {
-		if b, ok := r.st.Files[p]; !ok || !same(f, File{Size: b[0], Mtime: b[1]}) {
+	links := SharedInput{OddHere: here.odd}
+	for p, f := range here.files {
+		if b, ok := r.st.Files[p]; !ok || !f.still(untriple(b)) {
 			n++
 		}
 	}
 	for p := range r.st.Files {
-		if _, ok := here[p]; !ok && !missing[areaOf(p)] {
-			n++
+		a := areaOf(p)
+		if _, ok := here.files[p]; ok {
+			continue
 		}
+		mine, _, _ := strings.Cut(r.st.Areas[a], " ")
+		if _, link := links.link(p); link || here.areas[a] != mine {
+			continue // not a deletion
+		}
+		n++
 	}
 	hosts, _ := r.localHosts()
 	for _, h := range hosts {
@@ -658,7 +767,7 @@ func (r *session) waiting() int {
 // conflicts lists the copies in .conflicts/.
 func (r *session) conflicts() []string {
 	l := Listing{}
-	if _, _, err := listLocal(r.env.ShareRoot, conflictDir, l); err != nil {
+	if _, err := listLocal(r.env.ShareRoot, conflictDir, l); err != nil {
 		return nil
 	}
 	return sortedKeys(l)
@@ -698,14 +807,20 @@ func (r *session) progress(format string, args ...any) {
 
 // note is for the report of this run, lasting also for the status.
 func (r *session) note(format string, args ...any) {
-	r.res.Notes = append(r.res.Notes, fmt.Sprintf(format, args...))
+	r.res.Notes = append(r.res.Notes, core.NoControls(fmt.Sprintf(format, args...)))
 }
 
 func (r *session) lasting(format string, args ...any) {
-	r.lasts = append(r.lasts, fmt.Sprintf(format, args...))
+	r.lasts = append(r.lasts, core.NoControls(fmt.Sprintf(format, args...)))
 }
 
-func (r *session) leftOut(names []string) { r.res.LeftOut = append(r.res.LeftOut, names...) }
+// leftOut remembers names that are not transferred, some of them because of
+// control characters in them.
+func (r *session) leftOut(names []string) {
+	for _, n := range names {
+		r.res.LeftOut = append(r.res.LeftOut, core.NoControls(n))
+	}
+}
 
 // compact sorts and removes doubles.
 func compact(l []string) []string {
@@ -739,6 +854,7 @@ func (res Result) Lines() []string {
 			plural(res.Fetched, "file", "files"), core.HumanSize(res.BytesFetched), res.Removed, res.Method)
 	case res.Busy:
 		add("server %s: another sync is at work", host)
+	case res.Held != "":
 	case res.Err == nil && res.Program == "" && res.Target != "":
 		add("server %s: nothing to do", host)
 	}
@@ -746,10 +862,17 @@ func (res Result) Lines() []string {
 		add("server %s: %s", host, res.Program)
 	}
 	for _, c := range res.Conflicts {
-		add("changed on both sides: %s; the other version is %s", ConflictOf(c), c)
+		add("changed on both sides: %s; the later version is in use, the other one is kept in %s", ConflictOf(c), c)
 	}
-	if res.Late > 0 {
-		add("%s during the sync; the next one looks again", plural(res.Late, "file changed", "files changed"))
+	if res.Held != "" {
+		add("server %s: %s", host, res.Held)
+	}
+	if late := compact(res.Late); len(late) > 0 {
+		names := late[0]
+		if len(late) > 1 {
+			names += fmt.Sprintf(" and %d more", len(late)-1)
+		}
+		add("%s during the sync; the next one looks again: %s", plural(len(late), "file changed", "files changed"), names)
 	}
 	return append(out, res.Notes...)
 }

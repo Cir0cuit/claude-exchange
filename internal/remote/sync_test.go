@@ -211,7 +211,7 @@ func tree(t *testing.T, dir string) map[string]string {
 			}
 			return nil
 		}
-		if d.Name() == "host.json" || generated[filepath.ToSlash(rel)] {
+		if d.Name() == "host.json" || d.Name() == areaMark || generated[filepath.ToSlash(rel)] {
 			return nil
 		}
 		data, err := os.ReadFile(p)
@@ -356,7 +356,7 @@ func TestTwoComputers(t *testing.T) {
 		wantFile(t, filepath.Join(one.share, "memory", "b.md"), "from two!")
 		wantFile(t, filepath.Join(one.share, copyName), "from one")
 		wantGone(t, filepath.Join(one.share, "memory", "del.md"))
-		if m, _ := filepath.Glob(filepath.Join(one.share, trashDir, "*", "memory", "del.md")); len(m) != 1 {
+		if m, _ := filepath.Glob(filepath.Join(one.share, trashDir, "*", "*", "memory", "del.md")); len(m) != 1 {
 			t.Errorf("the deleted file is not in the trash: %v", m)
 		}
 		if st, _ := ReadStatus(b); !reflect.DeepEqual(st.Conflicts, []string{copyName}) {
@@ -1038,7 +1038,7 @@ func TestEditDuringTheSync(t *testing.T) {
 		}
 		res, err := one.try(a)
 		s.hook = nil
-		if err != nil || res.Err != nil || res.Late != 1 {
+		if err != nil || res.Err != nil || len(res.Late) != 1 {
 			t.Errorf("sync = %+v, %v", res, err)
 		}
 		wantFile(t, p, last)
@@ -1114,6 +1114,28 @@ func TestCreate(t *testing.T) {
 		if _, err := Create(t.Context(), env, Options{Runner: s}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Create in %s = %v, want %q", path, err, want)
 		}
+	}
+	env.Remote.Target.Path = filepath.Join(full, ".hidden")
+	if _, err := Create(t.Context(), env, Options{Runner: s}); err == nil || !strings.Contains(err.Error(), "is a file, not a folder") {
+		t.Errorf("Create on a file = %v", err)
+	}
+	// An empty folder that everybody can write to is closed.
+	open := filepath.Join(t.TempDir(), "open")
+	if err := errors.Join(os.Mkdir(open, 0o755), os.Chmod(open, 0o777)); err != nil {
+		t.Fatal(err)
+	}
+	env.Remote.Target.Path = open
+	if _, err := Create(t.Context(), env, Options{Runner: s}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := Probe(t.Context(), env, Options{Runner: s}); err != nil || info.Open {
+		t.Errorf("Probe after Create = %+v, %v", info, err)
+	}
+	if err := os.Chmod(open, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := Probe(t.Context(), env, Options{Runner: s}); err != nil || !info.Open {
+		t.Errorf("Probe of an open folder = %+v, %v", info, err)
 	}
 	if entries, _ := os.ReadDir(full); len(entries) != 1 {
 		t.Errorf("Create left %v", entries)

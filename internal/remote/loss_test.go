@@ -1,0 +1,575 @@
+//go:build !windows
+
+package remote
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Cir0cuit/claude-exchange/internal/bank"
+	"github.com/Cir0cuit/claude-exchange/internal/core"
+)
+
+// What is lost, restored or replaced on one side must not disappear, or come
+// back, on the others.
+
+func (c *computer) file(rel string) string { return filepath.Join(c.share, filepath.FromSlash(rel)) }
+
+// A session writes into an area whose folder was lost before the next sync.
+func TestAreaLostHereAndMadeAgain(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one, two := newComputer(t, s), newComputer(t, s)
+		a, b := one.host("fedora"), two.host("windows")
+		for _, n := range []string{"a", "b"} {
+			write(t, one.file("memory/"+n+".md"), "note "+n, 1)
+		}
+		one.sync(a)
+		two.sync(b)
+		os.RemoveAll(one.file("memory"))
+		if _, err := bank.Remember(a, bank.Memory{Name: "new", Description: "d", Body: "new"}); err != nil {
+			t.Fatal(err)
+		}
+		if res := one.sync(a); res.Removed != 0 || !strings.Contains(strings.Join(res.Notes, "\n"), "the folder memory was lost") {
+			t.Errorf("sync after the loss: %+v", res)
+		}
+		two.sync(b)
+		for _, c := range []*computer{one, two} {
+			wantFile(t, c.file("memory/a.md"), "note a")
+			wantFile(t, c.file("memory/b.md"), "note b")
+			if !core.Exists(c.file("memory/new.md")) {
+				t.Error("the new note is missing")
+			}
+		}
+		// Files that are deleted one by one are deleted, also the last one.
+		for _, n := range []string{"a", "b", "new"} {
+			remove(t, one.file("memory/"+n+".md"))
+		}
+		one.sync(a)
+		two.sync(b)
+		wantGone(t, two.file("memory/a.md"))
+		wantGone(t, two.file("memory/new.md"))
+	})
+}
+
+// The first computer that syncs makes a lost folder of the server again.
+func TestAreaLostOnTheServer(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one, two, three := newComputer(t, s), newComputer(t, s), newComputer(t, s)
+		a, b, c := one.host("fedora"), two.host("windows"), three.host("debian")
+		write(t, one.file("memory/old.md"), "old", 1)
+		one.sync(a)
+		two.sync(b)
+		three.sync(c)
+		write(t, two.file("memory/n.md"), "written on two", 5) // one is away
+		two.sync(b)
+		three.sync(c)
+		os.RemoveAll(filepath.Join(s.root, "memory"))
+		one.sync(a)
+		two.sync(b)
+		three.sync(c)
+		one.sync(a)
+		for _, dir := range []string{one.share, two.share, three.share, s.root} {
+			wantFile(t, filepath.Join(dir, "memory", "n.md"), "written on two")
+			wantFile(t, filepath.Join(dir, "memory", "old.md"), "old")
+		}
+	})
+}
+
+func TestFileReplacedByALink(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one, two := newComputer(t, s), newComputer(t, s)
+		a, b := one.host("fedora"), two.host("windows")
+		write(t, one.file("memory/a.md"), "a", 1)
+		write(t, one.file("tools/t/run.sh"), "run", 1)
+		one.sync(a)
+		two.sync(b)
+		dot := t.TempDir()
+		for _, p := range []string{"memory/a.md", "tools/t"} {
+			to := filepath.Join(dot, filepath.Base(p))
+			if err := errors.Join(os.Rename(one.file(p), to), os.Symlink(to, one.file(p))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 2 {
+			res := one.sync(a)
+			if notes := strings.Join(res.Notes, "\n"); res.Removed != 0 || !strings.Contains(notes, "memory/a.md is a link") || !strings.Contains(notes, "tools/t is a link") {
+				t.Errorf("sync with links: %+v", res)
+			}
+		}
+		two.sync(b)
+		wantFile(t, two.file("memory/a.md"), "a")
+		wantFile(t, two.file("tools/t/run.sh"), "run")
+		// A change of the other side does not go through the link.
+		write(t, two.file("tools/t/run.sh"), "run faster", 5)
+		write(t, two.file("tools/t/more.sh"), "more", 5)
+		two.sync(b)
+		one.sync(a)
+		wantFile(t, filepath.Join(dot, "t", "run.sh"), "run")
+		wantGone(t, filepath.Join(dot, "t", "more.sh"))
+	})
+}
+
+// The folder can be written by others; a link in it must not lead a sync out
+// of it.
+func TestNothingIsWrittenThroughALink(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one, two := newComputer(t, s), newComputer(t, s)
+		a, b := one.host("fedora"), two.host("windows")
+		one.sync(a)
+		two.sync(b)
+		outside := t.TempDir()
+		for _, p := range []string{"tools/x", ".conflicts", "hosts/fedora/claude/agents"} {
+			os.RemoveAll(two.file(p))
+			if err := errors.Join(os.MkdirAll(filepath.Dir(two.file(p)), 0o755), os.Symlink(outside, two.file(p))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(t, one.file("tools/x/evil.desktop"), "evil", 5)
+		write(t, one.file(".conflicts/tools/c.server.20260301-120000"), "evil", 5)
+		write(t, filepath.Join(a.ClaudeDir, "agents", "evil.md"), "evil", 5)
+		one.sync(a)
+		_, _ = two.try(b)
+		if left, _ := os.ReadDir(outside); len(left) != 0 {
+			t.Errorf("written outside the exchange: %v", left)
+		}
+	})
+}
+
+// The folder of the exchange is restored from a backup.
+func TestLocalFolderRestored(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one, two := newComputer(t, s), newComputer(t, s)
+		a, b := one.host("fedora"), two.host("windows")
+		skills := filepath.Join(a.ClaudeDir, "skills")
+		write(t, filepath.Join(skills, "old", "SKILL.md"), "old skill", 1)
+		write(t, filepath.Join(skills, "x", "SKILL.md"), "in a folder", 1)
+		one.sync(a)
+		two.sync(b)
+		backup := filepath.Join(t.TempDir(), "backup")
+		copyTree(t, one.share, backup)
+
+		os.RemoveAll(filepath.Join(skills, "old"))
+		os.RemoveAll(filepath.Join(skills, "x"))
+		write(t, filepath.Join(skills, "x"), "a file", 5)
+		log := filepath.Join(a.ClaudeDir, "projects", "p", "late.jsonl")
+		write(t, log, "written after the backup", 6)
+		one.sync(a)
+		two.sync(b)
+		remove(t, log) // Claude Code cleans up
+
+		for _, online := range []bool{true, false} {
+			os.RemoveAll(one.share)
+			copyTree(t, backup, one.share)
+			write(t, one.file("memory/new.md"), "important", 7)
+			if !online {
+				s.noNet = true
+				if _, err := one.try(a); err != nil {
+					t.Fatal(err)
+				}
+				s.noNet = false
+			}
+			one.sync(a)
+			two.sync(b)
+			for name, dir := range map[string]string{"here": one.share, "server": s.root, "other": two.share} {
+				if core.Exists(filepath.Join(dir, "hosts/fedora/claude/skills/old")) {
+					t.Errorf("online %v: the removed skill is back: %s", online, name)
+				}
+				wantFile(t, filepath.Join(dir, "hosts/fedora/claude/skills/x"), "a file")
+				wantFile(t, filepath.Join(dir, "hosts/fedora/claude/projects/p/late.jsonl"), "written after the backup")
+				wantFile(t, filepath.Join(dir, "memory/new.md"), "important")
+			}
+		}
+	})
+}
+
+// The folder that two hosts share is lost, one of them starts a new mirror
+// without the server, and the other one is the first to reach it.
+func TestSharedFolderLost(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one := newComputer(t, s)
+		a, b := one.host("fedora"), one.host("debian")
+		log := filepath.Join(b.ClaudeDir, "projects", "p", "early.jsonl")
+		write(t, log, "early work", 1)
+		one.sync(a)
+		one.sync(b)
+		remove(t, log) // Claude Code cleans up
+		os.RemoveAll(one.share)
+		write(t, one.file(core.MarkerFile), "1", 0)
+		s.noNet = true
+		one.try(b)
+		s.noNet = false
+		one.sync(a)
+		one.sync(b)
+		wantFile(t, one.file("hosts/debian/claude/projects/p/early.jsonl"), "early work")
+	})
+}
+
+// The local copy is lost while the server is away, and a path changed between
+// file and folder.
+func TestNewMirrorWithAnotherType(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		for i, area := range []string{"skills", "projects/p"} {
+			for _, toFolder := range []bool{true, false} {
+				one := newComputer(t, s)
+				a := one.host(fmt.Sprintf("host%d%v", i, toFolder))
+				x := filepath.Join(a.ClaudeDir, area, "x")
+				was, is := x, filepath.Join(x, "a", "y")
+				if !toFolder {
+					was, is = is, was
+				}
+				write(t, was, "before", 1)
+				one.sync(a)
+				os.RemoveAll(x)
+				write(t, is, "after", 5)
+				os.RemoveAll(one.share)
+				write(t, one.file(core.MarkerFile), "1", 0)
+				s.noNet = true
+				_, _ = one.try(a)
+				s.noNet = false
+				one.sync(a)
+				rel, _ := filepath.Rel(a.ClaudeDir, is)
+				wantFile(t, filepath.Join(s.root, "hosts", a.Host, "claude", rel), "after")
+				kept, _ := filepath.Glob(filepath.Join(s.root, "hosts", a.Host, "claude", area, "x.cx-*"))
+				if (len(kept) == 1) != (area != "skills") {
+					t.Errorf("%s, to a folder %v: kept %q", area, toFolder, kept)
+				}
+			}
+		}
+	})
+}
+
+// An edit of the same length within the slack of the last version.
+func TestEditRightAfterTheSync(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one, two := newComputer(t, s), newComputer(t, s)
+		a, b := one.host("fedora"), two.host("windows")
+		put := func(c *computer, text string, at time.Duration) {
+			write(t, c.file("memory/s.md"), text, 0)
+			mt := epoch.Add(at)
+			os.Chtimes(c.file("memory/s.md"), mt, mt)
+		}
+		put(one, "status: open", 0)
+		one.sync(a)
+		two.sync(b)
+		put(one, "status: done", 1300*time.Millisecond)
+		if res, _ := one.try(a); res.Sent == 0 {
+			t.Errorf("the edit was not sent: %+v", res)
+		}
+		two.sync(b)
+		wantFile(t, two.file("memory/s.md"), "status: done")
+		put(two, "status: gone", 2500*time.Millisecond)
+		two.sync(b)
+		one.sync(a)
+		wantFile(t, one.file("memory/s.md"), "status: gone")
+		if res := one.sync(a); res.Sent+res.Fetched != 0 || len(s.calls) == 0 {
+			t.Errorf("not settled: %+v", res)
+		}
+	})
+}
+
+// Somebody writes straight into the folder of the server, and that is restored
+// from a backup after another host has fetched the change.
+func TestServerRestoredAfterAFetch(t *testing.T) {
+	s := newFakeServer(t, false)
+	one := newComputer(t, s)
+	a := one.host("fedora")
+	write(t, one.file("memory/a.md"), "a1", 1)
+	one.sync(a)
+	backup := filepath.Join(t.TempDir(), "backup")
+	copyTree(t, s.root, backup)
+	write(t, filepath.Join(s.root, "memory", "direct.md"), "direct", 5)
+	write(t, filepath.Join(s.root, "memory", "a.md"), "a2 direct", 5)
+	one.sync(a)
+	os.RemoveAll(s.root)
+	copyTree(t, backup, s.root)
+	res := one.sync(a)
+	wantFile(t, one.file("memory/direct.md"), "direct")
+	wantFile(t, one.file("memory/a.md"), "a2 direct")
+	wantFile(t, filepath.Join(s.root, "memory", "direct.md"), "direct")
+	if !strings.Contains(strings.Join(res.Notes, "\n"), "restored") {
+		t.Errorf("no word about the restore: %q", res.Notes)
+	}
+}
+
+// Very many changes while a computer is away do not cut its word off.
+func TestLongAway(t *testing.T) {
+	s := newFakeServer(t, false)
+	one, two := newComputer(t, s), newComputer(t, s)
+	a, b := one.host("fedora"), two.host("windows")
+	write(t, one.file("memory/gone.md"), "to be deleted", 1)
+	one.sync(a)
+	two.sync(b)
+	remove(t, one.file("memory/gone.md"))
+	one.sync(a)
+	var words strings.Builder
+	for i := range 100_000 {
+		fmt.Fprintf(&words, "%016x\n", i)
+	}
+	list := filepath.Join(s.root, ".remote", "changes")
+	old, err := os.ReadFile(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, list, string(old)+words.String(), 0)
+	write(t, one.file("memory/x.md"), "x", 6)
+	one.sync(a)
+	two.sync(b)
+	wantGone(t, two.file("memory/gone.md"))
+	wantGone(t, filepath.Join(s.root, "memory", "gone.md"))
+}
+
+func TestEmptyFolderInTheWay(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one, two := newComputer(t, s), newComputer(t, s)
+		a, b := one.host("fedora"), two.host("windows")
+		one.sync(a)
+		two.sync(b)
+		os.MkdirAll(two.file("tools/x/deeper"), 0o755)
+		os.MkdirAll(filepath.Join(s.root, "tools", "y", "deeper"), 0o755)
+		write(t, one.file("tools/x"), "a file", 5)
+		write(t, one.file("tools/y"), "a file", 5)
+		one.sync(a)
+		two.sync(b)
+		wantFile(t, two.file("tools/x"), "a file")
+		wantFile(t, two.file("tools/y"), "a file")
+	})
+}
+
+func TestConflictOfALongName(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one, two := newComputer(t, s), newComputer(t, s)
+		a, b := one.host("fedora"), two.host("windows")
+		n := "memory/" + strings.Repeat("n", 235) + ".md"
+		write(t, one.file(n), "v1", 1)
+		one.sync(a)
+		two.sync(b)
+		write(t, one.file(n), "v2 one", 5)
+		write(t, two.file(n), "v2 two!", 6)
+		one.sync(a)
+		two.sync(b)
+		one.sync(a)
+		wantFile(t, one.file(n), "v2 two!")
+		wantSame(t, "after the conflict", tree(t, one.share), tree(t, two.share))
+	})
+}
+
+// A path is a file, then a folder, and both are deleted on one day.
+func TestTrashOfOneDay(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one, two := newComputer(t, s), newComputer(t, s)
+		a, b := one.host("fedora"), two.host("windows")
+		x := one.file("tools/x")
+		write(t, x, "file", 1)
+		one.sync(a)
+		two.sync(b)
+		remove(t, x)
+		write(t, filepath.Join(x, "y"), "in a folder", 5)
+		for range 2 {
+			one.try(a)
+			two.try(b)
+		}
+		time.Sleep(time.Second) // each sync has a trash folder for its second
+		os.RemoveAll(x)
+		one.sync(a)
+		two.sync(b)
+		wantGone(t, filepath.Join(s.root, "tools", "x"))
+		wantGone(t, two.file("tools/x"))
+	})
+}
+
+// The server took a new file, the answer was lost, and another computer
+// deletes the file: it does not come back.
+func TestAnswerLostThenDeleted(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one, two := newComputer(t, s), newComputer(t, s)
+		a, b := one.host("fedora"), two.host("windows")
+		one.sync(a)
+		two.sync(b)
+		reached := 0
+		for n := 1; n < 9; n++ {
+			name := fmt.Sprintf("memory/n%d.md", n)
+			write(t, one.file(name), "x", n)
+			s.calls = nil
+			s.hook = func(i int, _ Command, after bool) error {
+				if i > n || (i == n && after) {
+					return os.ErrClosed
+				}
+				return nil
+			}
+			one.try(a)
+			s.hook = nil
+			for _, l := range []string{".cx-lock", ".cx-lock/owner"} {
+				old := time.Now().Add(-time.Hour)
+				os.Chtimes(filepath.Join(s.root, l), old, old)
+			}
+			two.sync(b)
+			if core.Exists(two.file(name)) {
+				reached++
+				remove(t, two.file(name))
+				two.sync(b)
+			}
+			one.sync(a)
+			two.sync(b)
+			if core.Exists(two.file(name)) != core.Exists(one.file(name)) {
+				t.Errorf("broken after command %d: the sides differ", n)
+			}
+			if reached > 0 && core.Exists(two.file(name)) {
+				t.Errorf("broken after command %d: the deleted file is back", n)
+			}
+		}
+		if reached == 0 {
+			t.Error("no break came after the server had the file")
+		}
+	})
+}
+
+// Two computers with one host name that look the same.
+func TestTwoComputersOneName(t *testing.T) {
+	s := newFakeServer(t, false)
+	one, two := newComputer(t, s), newComputer(t, s)
+	a, b := one.host("fedora"), two.host("fedora")
+	one.sync(a)
+	write(t, filepath.Join(b.ClaudeDir, "CLAUDE.md"), "rules of the second computer", 0)
+	two.try(b)
+	res, err := one.try(a)
+	if err != nil || !strings.Contains(strings.Join(res.Notes, "\n"), "cx install --host NAME") {
+		t.Errorf("the first computer is not told: %v, %q", err, res.Notes)
+	}
+	server := filepath.Join(s.root, "hosts/fedora/claude/CLAUDE.md")
+	wantFile(t, server, "rules of the second computer")
+	two.sync(b)
+	one.try(a)
+	wantFile(t, server, "rules of the second computer")
+}
+
+// A file system that does not keep letter case apart, under Linux too.
+func TestNamesThatDifferInCase(t *testing.T) {
+	old := foldsCase
+	t.Cleanup(func() { foldsCase = old })
+	s := newFakeServer(t, false)
+	one, two := newComputer(t, s), newComputer(t, s)
+	a, b := one.host("debian"), two.host("fedora")
+	write(t, filepath.Join(a.ClaudeDir, "projects", "-home-Work", "a.jsonl"), "Work", 1)
+	write(t, filepath.Join(a.ClaudeDir, "projects", "-home-work", "a.jsonl"), "work", 2)
+	one.sync(a)
+	foldsCase = func(root string) bool { return root == two.share }
+	res := two.sync(b)
+	if !strings.Contains(strings.Join(res.Notes, "\n"), "names do not work on every system") {
+		t.Errorf("no word about the name that is left out: %q", res.Notes)
+	}
+	wantFile(t, two.file("hosts/debian/claude/projects/-home-Work/a.jsonl"), "Work")
+	wantGone(t, two.file("hosts/debian/claude/projects/-home-work/a.jsonl"))
+	if res = two.sync(b); res.Fetched != 0 {
+		t.Errorf("fetched again: %+v", res)
+	}
+}
+
+// The state file can be written by others; its client id is part of a path
+// that is removed on the server.
+func TestStateFileWithABadClient(t *testing.T) {
+	s := newFakeServer(t, false)
+	one := newComputer(t, s)
+	a := one.host("fedora")
+	photos := filepath.Join(filepath.Dir(s.root), "photos", "p.jpg")
+	write(t, photos, "photo", 0)
+	write(t, core.RemoteStatePath(one.share, a.Remote.Target),
+		`{"version":1,"target":"`+a.Remote.Target.String()+`","client":"x/../../photos","token":".*","files":{}}`, 0)
+	one.sync(a)
+	one.sync(a)
+	wantFile(t, photos, "photo")
+	st, err := loadState(a)
+	if err != nil || !clientRe.MatchString(st.Client) || !wordRe.MatchString(st.Token) {
+		t.Errorf("state = %+v, %v", st, err)
+	}
+}
+
+// A sync that could not do its work is no success.
+func TestStatusOfASyncThatDidNothing(t *testing.T) {
+	s := newFakeServer(t, false)
+	one := newComputer(t, s)
+	a := one.host("fedora")
+	one.sync(a)
+	first, _ := ReadStatus(a)
+
+	res, err := Sync(context.Background(), a, Options{Runner: s, Mirror: func() error { return &core.ShareError{Reason: "it is read-only"} }})
+	if err == nil {
+		t.Fatalf("no error: %+v", res)
+	}
+	if st, _ := ReadStatus(a); !st.LastSuccess.Equal(first.LastSuccess) || !strings.Contains(st.LastError, "read-only") {
+		t.Errorf("status of a run that ended early: %+v", st)
+	}
+
+	one.sync(a)
+	first, _ = ReadStatus(a)
+	write(t, one.file("memory/a.md"), "a", 1)
+	write(t, filepath.Join(s.root, ".cx-lock", "owner"), "other-0123456789abcdef x\n", 0)
+	defer func(d time.Duration) { lockWait = d }(lockWait)
+	lockWait = time.Second
+	res, err = one.try(a)
+	text := strings.Join(res.Lines(), "\n")
+	if err != nil || strings.Contains(text, "nothing to do") || !strings.Contains(text, "another computer is syncing") {
+		t.Errorf("report with the lock of another computer: %v\n%s", err, text)
+	}
+	if st, _ := ReadStatus(a); !st.LastSuccess.Equal(first.LastSuccess) || st.Waiting != 1 || st.Kind != KindBusy {
+		t.Errorf("status with the lock of another computer: %+v", st)
+	}
+}
+
+func TestErrorsAreJoinedOnce(t *testing.T) {
+	full := func(n string) error { return &Error{Kind: KindFull, Detail: "full, " + n + " needed"} }
+	err := joinErrors(nil, full("404 MB"), &Error{Kind: KindServer, Detail: "x"}, full("300 MB"), &Error{Kind: KindServer, Detail: "x"})
+	if err == nil || err.Error() != "full, 404 MB needed; x" || AsError(err).Kind != KindFull {
+		t.Errorf("joined = %v", err)
+	}
+	if joinErrors(nil, nil) != nil {
+		t.Error("no error became one")
+	}
+}
+
+// hangRunner starts nothing and never ends by itself.
+type hangRunner struct{}
+
+func (hangRunner) Has(string) bool { return true }
+func (hangRunner) Run(ctx context.Context, _ Command) (Output, error) {
+	<-ctx.Done()
+	return Output{}, context.Cause(ctx)
+}
+
+// A transfer whose far side hangs ends, and so does a sync whose signs of life
+// are not answered.
+func TestHangingServer(t *testing.T) {
+	defer func(l, b time.Duration) { callLimit, lockBeat = l, b }(callLimit, lockBeat)
+	callLimit, lockBeat = 50*time.Millisecond, 20*time.Millisecond
+	one := newComputer(t, &fakeServer{t: t, root: "/x"})
+	env := one.host("fedora")
+	srv, err := newServer(env, Options{Runner: hangRunner{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &session{env: env, srv: srv, res: &Result{}}
+	if _, err := r.rsync(t.Context(), nil, []string{"a"}, 0, "a", "b"); AsError(err) == nil || AsError(err).Kind != KindUnreachable {
+		t.Errorf("rsync: %v", err)
+	}
+	if err := r.scp(t.Context(), true, 0, "a", "b", func() error { return nil }); AsError(err) == nil || AsError(err).Kind != KindUnreachable {
+		t.Errorf("scp: %v", err)
+	}
+	callLimit = time.Hour
+	ctx, cancel := context.WithCancelCause(t.Context())
+	r.cancel = cancel
+	stop := r.keepAlive(ctx, serverLock)
+	defer stop()
+	select {
+	case <-ctx.Done():
+		if AsError(context.Cause(ctx)) == nil {
+			t.Errorf("ended with %v", context.Cause(ctx))
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the sync goes on without an answer to its signs of life")
+	}
+}

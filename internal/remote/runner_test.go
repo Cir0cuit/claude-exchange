@@ -86,9 +86,29 @@ func TestFailure(t *testing.T) {
 		if e.Kind != tt.kind || e.Detail != tt.detail {
 			t.Errorf("%s: %s %q, want %s %q", tt.name, e.Kind, e.Detail, tt.kind, tt.detail)
 		}
-		if e.Error() == "" || (e.Kind == KindKeyRefused && !strings.Contains(e.Fix(), "ssh alex@nas")) {
+		if e.Error() == "" || (e.Kind == KindKeyRefused && !strings.Contains(e.Fix(), "ssh -o BatchMode=yes alex@nas true")) {
 			t.Errorf("%s: %q, %q", tt.name, e.Error(), e.Fix())
 		}
+	}
+}
+
+// The banner of a server does not hide what is wrong.
+func TestRefusalBehindABanner(t *testing.T) {
+	s := &server{target: core.Target{Host: "nas", Path: "x"}}
+	banner := strings.Repeat("This system is the property of Example Household. ", 8) + "\n\n"
+	err := s.refusal("write ./x", banner+"mkdir: can't create directory './x': Permission denied\n")
+	if err.Error() != "cannot write x on server nas: mkdir: can't create directory './x': Permission denied" {
+		t.Errorf("refusal = %v", err)
+	}
+}
+
+// Names from the server do not reach the terminal with escape codes in them.
+func TestNamesAreShownPlain(t *testing.T) {
+	r := &session{res: &Result{}}
+	r.leftOut([]string{"memory/a\x1b]0;x\x07.md"})
+	r.lasting("%s is odd", "b\x1b[31m")
+	if got := strings.Join(append(r.res.LeftOut, r.lasts...), "|"); got != "memory/a ]0;x .md|b [31m is odd" {
+		t.Errorf("shown as %q", got)
 	}
 }
 
@@ -104,7 +124,7 @@ func TestArguments(t *testing.T) {
 	if s.root() != "./my files/x" || s.target.Login() != "alex@fe80::1" {
 		t.Errorf("root = %q, login = %q", s.root(), s.target.Login())
 	}
-	if got := core.ShellQuote("it's $x"); got != `'it'\''s $x'` {
-		t.Errorf("quote = %s", got)
+	if got := strings.Join(s.sshOptions(), " "); !strings.Contains(got, "ForwardAgent=no") || !strings.Contains(got, "ForwardX11=no") {
+		t.Errorf("ssh options = %s", got)
 	}
 }

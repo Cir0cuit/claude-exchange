@@ -22,6 +22,7 @@ const (
 	KindFull        Kind = "full"         // no space, on either side
 	KindServer      Kind = "server"       // the server answered with a failure
 	KindConfig      Kind = "config"       // the address in the config is wrong
+	KindBusy        Kind = "busy"         // another computer had the lock there
 )
 
 // Error is a problem with the server.
@@ -61,7 +62,7 @@ func (e *Error) Fix() string {
 	login := e.Target.Login()
 	switch e.Kind {
 	case KindKeyRefused:
-		return "test the key with: ssh " + login
+		return "cx cannot type a password or a passphrase: set up a key that works without a question, or load it into ssh-agent; test it with: ssh -o BatchMode=yes " + login + " true"
 	case KindHostKey:
 		if strings.Contains(e.Detail, "CHANGED") {
 			return "find out why; after a new installation of the server, remove the old key and connect once by hand: ssh " + login
@@ -71,6 +72,8 @@ func (e *Error) Fix() string {
 		return fmt.Sprintf("if its disk is not mounted, mount it; to create an exchange there: cx init --remote %q", e.Target.String())
 	case KindNewerLayout:
 		return "update cx on this host"
+	case KindMethod:
+		return "run cx install --method auto, which takes scp where rsync does not work"
 	case KindNoClient:
 		return "install the OpenSSH client"
 	}
@@ -90,20 +93,16 @@ func AsError(err error) *Error {
 func failure(t core.Target, name string, out Output) *Error {
 	e := &Error{Kind: KindServer, Target: t}
 	text := out.Stderr
-	line := ""
-	for _, l := range strings.Split(text, "\n") {
-		l = strings.TrimSpace(l)
-		if l == "" || strings.HasPrefix(l, "@@@") || strings.HasPrefix(strings.ToLower(l), "warning:") || strings.HasPrefix(l, "** ") {
-			continue
+	line := lastLine(text)
+	if name == "rsync" {
+		// rsync says what is wrong at the start, before a summary.
+		for _, l := range strings.Split(text, "\n") {
+			if l = strings.TrimSpace(l); strings.HasPrefix(l, "rsync") {
+				line = oneLine(l)
+				break
+			}
 		}
-		// ssh and scp say what is wrong at the end, after the banner of the
-		// server; rsync at the start, before a summary.
-		if name == "rsync" && strings.HasPrefix(line, "rsync") {
-			break
-		}
-		line = l
 	}
-	line = oneLine(line)
 	has := func(words ...string) bool {
 		for _, w := range words {
 			if strings.Contains(text, w) {
@@ -133,6 +132,21 @@ func failure(t core.Target, name string, out Output) *Error {
 		e.Detail = fmt.Sprintf("%s to server %s failed: %s", name, t.Host, line)
 	}
 	return e
+}
+
+// lastLine is the last line of the messages of a command that says something.
+// ssh, scp and a shell say what is wrong at the end, after the banner of the
+// server.
+func lastLine(text string) string {
+	line := ""
+	for _, l := range strings.Split(text, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "@@@") || strings.HasPrefix(strings.ToLower(l), "warning:") || strings.HasPrefix(l, "** ") {
+			continue
+		}
+		line = l
+	}
+	return oneLine(line)
 }
 
 // oneLine shortens a message to one printable line.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -107,6 +108,19 @@ func LookAtShare(dir string, wait time.Duration) (is, answered bool) {
 func IsShareRoot(dir string) bool {
 	is, _ := LookAtShare(dir, ShareWait)
 	return is
+}
+
+// FoldsCase reports whether the file system of the exchange at root takes two
+// names that differ only in letter case for one: Windows, and Linux with an
+// exFAT or FAT disk.
+func FoldsCase(root string) bool {
+	return sameFile(filepath.Join(root, MarkerFile), filepath.Join(root, strings.ToUpper(MarkerFile)))
+}
+
+func sameFile(a, b string) bool {
+	sa, err1 := os.Stat(a)
+	sb, err2 := os.Stat(b)
+	return err1 == nil && err2 == nil && os.SameFile(sa, sb)
 }
 
 // NoAnswer is the error for a share root that did not answer in time.

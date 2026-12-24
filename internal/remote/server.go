@@ -16,15 +16,24 @@ import (
 
 const (
 	serverLock = ".cx-lock"
+	// maxOps is the number of steps in one script.
+	maxOps = 500
+	// maxBeats is how many signs of life in a row may fail.
+	maxBeats = 3
+)
+
+// Tests shorten these.
+var (
 	// lockWait is how long a sync waits for another one on the server.
 	lockWait = 30 * time.Second
 	// lockBeat is how often a long transfer shows the server a sign of life.
 	lockBeat = 2 * time.Minute
-	// callLimit ends a script on a server whose disk does not answer. ssh does
+	// callLimit ends a command on a server whose disk does not answer. ssh does
 	// not notice that. The longest scripts copy one batch.
 	callLimit = 20 * time.Minute
-	// maxOps is the number of steps in one script.
-	maxOps = 500
+	// slowestLine is what a transfer gets on top of that: a second for so many
+	// bytes.
+	slowestLine int64 = 16 << 10
 )
 
 // server speaks with the exchange on the other side. It has no state of its
@@ -45,7 +54,7 @@ func (s *server) sshOptions() []string {
 	}
 	return append(o, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
 		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
-		"-o", "ClearAllForwardings=yes")
+		"-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no")
 }
 
 // root is the folder on the server as a shell word that is no option.
@@ -75,14 +84,9 @@ func (s *server) call(ctx context.Context, body string, vals ...value) (answer, 
 	sb.WriteString(body)
 	sb.WriteString("\nsay done\n")
 	args := append(s.sshOptions(), "-T", "-C", "--", s.target.Login(), "sh", "-s")
-	limited, cancel := context.WithTimeout(ctx, callLimit)
-	defer cancel()
-	out, err := s.runner.Run(limited, Command{Name: "ssh", Args: args, Stdin: []byte(sb.String())})
+	out, err := s.run(ctx, Command{Name: "ssh", Args: args, Stdin: []byte(sb.String())}, 0)
 	if err != nil {
-		if limited.Err() != nil && ctx.Err() == nil {
-			return answer{}, &Error{Kind: KindUnreachable, Target: s.target, Detail: "a command there did not end; its disk may hang"}
-		}
-		return answer{}, s.wrap(err)
+		return answer{}, err
 	}
 	a := answer{mark: mark}
 	_, text, begun := bytes.Cut(out.Stdout, []byte(mark+" begin\n"))
@@ -100,6 +104,18 @@ func (s *server) call(ctx context.Context, body string, vals ...value) (answer, 
 		return a, failure(s.target, "ssh", out)
 	}
 	return a, nil
+}
+
+// run starts a command that moves so many bytes and ends it when it takes far
+// too long: the connection of a server whose disk hangs stays alive.
+func (s *server) run(ctx context.Context, c Command, bytes int64) (Output, error) {
+	limited, cancel := context.WithTimeout(ctx, callLimit+time.Duration(bytes/slowestLine)*time.Second)
+	defer cancel()
+	out, err := s.runner.Run(limited, c)
+	if err != nil && limited.Err() != nil && ctx.Err() == nil {
+		return out, &Error{Kind: KindUnreachable, Target: s.target, Detail: "a command there did not end; its disk may hang"}
+	}
+	return out, s.wrap(err)
 }
 
 // wrap adds the server to an *Error of the runner.
@@ -123,6 +139,8 @@ func (s *server) refusal(why, stderr string) error {
 		e.Kind = KindNewerLayout
 	case "notempty":
 		e.Detail = fmt.Sprintf("%s is not empty and is not an exchange; choose a new folder", s.target)
+	case "isfile":
+		e.Detail = fmt.Sprintf("%s is a file, not a folder; name a folder for the exchange", s.target)
 	case "noparent":
 		e.Detail = fmt.Sprintf("the folder above %s does not exist on the server; mount its disk or create it first", s.target)
 	case "lost":
@@ -132,7 +150,11 @@ func (s *server) refusal(why, stderr string) error {
 		if out.Kind == KindFull {
 			return out
 		}
-		e.Detail = fmt.Sprintf("cannot write %s on server %s: %s", oneLine(rest), s.target.Host, oneLine(stderr))
+		what := oneLine(rest)
+		if rest == s.root() {
+			what = s.target.Path
+		}
+		e.Detail = fmt.Sprintf("cannot write %s on server %s: %s", what, s.target.Host, lastLine(stderr))
 	}
 	return e
 }
@@ -142,12 +164,22 @@ type seen struct {
 	Now      int64 // the server's clock
 	Free     int64 // bytes, -1 when unknown
 	HasRsync bool
+	// Open is true when other accounts of the server can write to the
+	// exchange or to its programs.
+	Open bool
 	// Token is the last entry of the change list, "" when there is none.
 	Token string
 	// Known is true when the change list holds the token that was asked for.
-	Known   bool
-	Shared  Listing
-	Missing map[string]bool
+	Known bool
+	// SentDone is true when the list holds the word of the last step whose
+	// answer did not arrive.
+	SentDone bool
+	Shared   Listing
+	// Odd are the links and other things in the shared areas that are neither
+	// a file nor a folder.
+	Odd map[string]bool
+	// Areas are the marks of the shared folders, see markedAreas.
+	Areas map[string]string
 	// Unsure is set when a folder could not be listed as a whole.
 	Unsure string
 	// Program are the files of bin/ and skill/.
@@ -175,6 +207,11 @@ if [ -n "$W" ]; then
 			[ -e "$d" ] && [ "$d" != "$STG" ] && [ $((t - $(mt "$d"))) -gt 86400 ] && rm -rf "$d"
 		done
 		find .cx-tmp -type f -mtime +1 -exec rm -f {} \;
+		for a in $MARKED; do
+			[ -L "$a" ] && continue
+			mkdir -p "$a" 2>/dev/null
+			[ -s "$a/.cx-area" ] || ( printf '%s\n' "$X" >"$a/.cx-area" ) 2>/dev/null
+		done
 	else
 		say done
 		exit 0
@@ -188,16 +225,24 @@ say free
 df -Pk . 2>/dev/null
 say "end 0"
 if command -v rsync >/dev/null 2>&1; then say rsync; fi
+[ -z "$(find . bin -prune -type d \( -perm -020 -o -perm -002 \) 2>/dev/null)" ] || say open
 if [ -f .remote/changes ]; then
-	say "token $(tail -n 1 .remote/changes)"
+	[ -n "$W" ] || say "token $(tail -n 1 .remote/changes)"
 	[ -n "$K" ] && grep "^$K\$" .remote/changes >/dev/null 2>&1 && say known
+	[ -n "$K2" ] && grep "^$K2\$" .remote/changes >/dev/null 2>&1 && say sentdone
 fi
+if [ -n "$W" ]; then word "$X"; say "token $X"; fi
 for a in $AREAS; do
-	if [ -d "$a" ]; then say "area $a"; lst "$a"; say "end $?"
-	elif [ -e "$a" ] || [ -L "$a" ]; then say "area $a"; say "end 1"
-	else say "missing $a"; fi
+	if [ -L "$a" ]; then say "link $a"
+	elif [ -d "$a" ]; then
+		say "area $a"; lst "$a"; say "end $?"
+		say "odd $a"; odd "$a"; say "end $?"
+		v=; [ -f "$a/.cx-area" ] && IFS= read -r v <"$a/.cx-area"
+		say "mark $a $v"
+	elif [ -e "$a" ]; then say "area $a"; say "end 1"; fi
 done
-if [ -f exchange.json ]; then say single; stat $SC "$SF" ./exchange.json; say "end $?"; fi
+if [ -L exchange.json ]; then say "link exchange.json"
+elif [ -f exchange.json ]; then say single; stat $SC "$SF" ./exchange.json; say "end $?"; fi
 for a in bin skill; do
 	[ -d "$a" ] || continue
 	v=; [ -f "$a/VERSION" ] && IFS= read -r v <"$a/VERSION"
@@ -218,7 +263,10 @@ here
 
 // look probes the server: one call returns everything a plan needs. With
 // lock it first takes the lock of the shared areas and waits up to wait.
-func (s *server) look(ctx context.Context, token string, lock bool, wait time.Duration, clear bool) (*seen, error) {
+// Every look with the lock adds a word to the change list, which becomes the
+// token: whatever this side takes over from the server, it can tell later
+// whether the server went back to before that.
+func (s *server) look(ctx context.Context, st *state, lock bool, wait time.Duration, clear bool) (*seen, error) {
 	w, c := "", ""
 	if lock {
 		w = strconv.Itoa(max(1, int(wait/time.Second)))
@@ -226,13 +274,20 @@ func (s *server) look(ctx context.Context, token string, lock bool, wait time.Du
 	if clear {
 		c = "1"
 	}
-	a, err := s.call(ctx, enter+probeBody, value{"W", w}, value{"L", serverLock}, value{"K", token},
-		value{"CLEAR", c}, value{"AREAS", strings.Join(sharedAreas, " ")})
+	token, last := "", ""
+	if st != nil {
+		token = st.Token
+		if st.Sent != nil {
+			last = st.Sent.Word
+		}
+	}
+	a, err := s.call(ctx, enter+probeBody, value{"W", w}, value{"L", serverLock}, value{"K", token}, value{"K2", last},
+		value{"CLEAR", c}, value{"AREAS", strings.Join(sharedAreas, " ")}, value{"MARKED", strings.Join(markedAreas, " ")})
 	if err != nil {
 		return nil, err
 	}
 	windows := runtime.GOOS == "windows"
-	v := &seen{Free: -1, Shared: Listing{}, Missing: map[string]bool{}, Program: Listing{}, Hosts: map[string]Mirror{}}
+	v := &seen{Free: -1, Shared: Listing{}, Odd: map[string]bool{}, Areas: map[string]string{}, Program: Listing{}, Hosts: map[string]Mirror{}}
 	if who, busy := a.find("busy"); busy {
 		v.Busy = who
 		if v.Busy == "" {
@@ -243,7 +298,9 @@ func (s *server) look(ctx context.Context, token string, lock bool, wait time.Du
 	v.Holder, _ = a.find("holder")
 	_, v.Left = a.find("left")
 	_, v.HasRsync = a.find("rsync")
+	_, v.Open = a.find("open")
 	_, v.Known = a.find("known")
+	_, v.SentDone = a.find("sentdone")
 	v.Token, _ = a.find("token")
 	if n, ok := a.find("now"); ok {
 		v.Now, _ = strconv.ParseInt(n, 10, 64)
@@ -270,12 +327,18 @@ func (s *server) look(ctx context.Context, token string, lock bool, wait time.Du
 		return nil
 	}
 	for _, area := range sharedAreas {
-		if _, missing := a.find("missing " + area); missing {
-			v.Missing[area] = true
-			continue
-		}
 		if err := list("area "+area, area+"/", v.Shared); err != nil {
 			return nil, err
+		}
+		lines, _, _ := a.block("odd " + area)
+		for _, l := range lines {
+			v.Odd[area+"/"+strings.TrimPrefix(l, "./")] = true
+		}
+		v.Areas[area], _ = a.find("mark " + area)
+	}
+	for _, p := range append([]string{core.SharedFile}, sharedAreas...) {
+		if _, link := a.find("link " + p); link {
+			v.Odd[p] = true
 		}
 	}
 	if err := list("single", "", v.Shared); err != nil {
@@ -310,26 +373,13 @@ func (s *server) look(ctx context.Context, token string, lock bool, wait time.Du
 		}
 		m := Mirror{Exists: true}
 		id, _ := rest.find("id")
-		m.ID, m.Gen = parseMirrorID(id)
+		m.ID, m.Gen = core.ParseMirrorID(id)
 		if lines, code, ok := rest.block("json"); ok && code == 0 {
 			m.HasInfo = json.Unmarshal([]byte(strings.Join(lines, "\n")), &m.Info) == nil
 		}
 		v.Hosts[name] = m
 	}
 	return v, nil
-}
-
-// parseMirrorID reads "<id> <generation>" (DESIGN §3).
-func parseMirrorID(s string) (string, int64) {
-	f := strings.Fields(s)
-	if len(f) == 0 {
-		return "", 0
-	}
-	var gen int64
-	if len(f) > 1 {
-		gen, _ = strconv.ParseInt(f[1], 10, 64)
-	}
-	return f[0], gen
 }
 
 // freeSpace reads the available bytes from the output of df -Pk: the number
@@ -403,7 +453,7 @@ func (s *server) lookHost(ctx context.Context, host string, lock, clear bool) (*
 	}
 	_, v.Mirror.Exists = a.find("exists")
 	v.IDLine, _ = a.find("id")
-	v.Mirror.ID, v.Mirror.Gen = parseMirrorID(v.IDLine)
+	v.Mirror.ID, v.Mirror.Gen = core.ParseMirrorID(v.IDLine)
 	if lines, code, ok := a.block("json"); ok && code == 0 {
 		v.JSON = []byte(strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n")
 		v.Mirror.HasInfo = json.Unmarshal(v.JSON, &v.Mirror.Info) == nil
@@ -432,20 +482,26 @@ type op struct {
 
 var anyFile = &File{Size: -1}
 
+// opDone is the outcome of an op: whether it was done and, for save and put,
+// the file as the server has it now.
+type opDone struct {
+	ok bool
+	at File
+}
+
 const opsBody = `
 [ -z "$L" ] || holds "$L" "$O" || fail lost
 T='	'
 is() { # is PATH SIZE TIME: the file is the one the plan was made from
 	case $2 in '*') [ ! -d "$1" ]; return ;; -) [ ! -e "$1" ] && [ ! -L "$1" ]; return ;; esac
 	[ -f "$1" ] || return 1
-	set -- "$2" "$3" $(stat $SC "$SM" "$1")
-	[ "$1" = "$3" ] || return 1
-	[ $(($2 - $4)) -le 2 ] && [ $(($4 - $2)) -le 2 ]
+	[ "$2 $3" = "$(stat $SC "$SM" "$1")" ]
 }
 step() {
+	at=
 	case $op in
 	save) # a put of the same file is only done when this worked
-		bad=$p
+		bad=$p; at=$a
 		is "$p" "$es" "$em" && [ -f "$p" ] || return 1
 		parent "$a" && cp -p "$p" ".cx-tmp/$X" && mv -f ".cx-tmp/$X" "$a" && bad= ;;
 	trash)
@@ -457,7 +513,11 @@ step() {
 	aside)
 		[ -e "$a" ] || mv "$p" "$a" ;;
 	put|putx)
+		at=$p
 		[ "$p" != "$bad" ] || return 1
+		# Folders without a file in them are not listed; they are in the way
+		# of a file only here.
+		[ ! -d "$p" ] || find "./$p" -depth -type d -exec rmdir {} \; 2>/dev/null
 		is "$p" "$es" "$em" && [ -f "$STG/in/$a" ] || return 1
 		if [ $op = putx ]; then chmod 700 "$STG/in/$a"; else chmod 600 "$STG/in/$a"; fi
 		parent "$p" && mv -f "$STG/in/$a" "$p" ;;
@@ -466,26 +526,26 @@ step() {
 }
 mkdir -p .cx-tmp || fail write .cx-tmp
 bad=
+left=
 n=0
 while IFS=$T read -r op es em a p; do
 	n=$((n + 1))
-	if step; then say "ok $n"
+	if step; then
+		if [ -n "$at" ]; then say "ok $n $(stat $SC "$SM" "$at")"; else say "ok $n"; fi
 	else
 		say "no $n"
+		left=-part
 		[ -z "$MUST" ] || break
 	fi
 done <<'CX-END-OF-LIST'
 `
 
 // afterOps follows the list. The new entry of the change list is what tells
-// every host later whether the server still is where they left it.
+// every host later whether the server still is where they left it. It says
+// when a step was left out.
 const afterOps = `CX-END-OF-LIST
 if [ -n "$NEW" ]; then
-	mkdir -p .remote || fail write .remote
-	printf '%s\n' "$NEW" >>.remote/changes || fail write .remote/changes
-	if [ "$(wc -l <.remote/changes)" -gt 5000 ]; then
-		tail -n 4000 .remote/changes >".remote/.cx-$X" && mv -f ".remote/.cx-$X" .remote/changes
-	fi
+	word "$NEW$left"
 	t=$(now)
 	for d in .remote-trash/*; do
 		[ -d "$d" ] && [ $((t - $(mt "$d"))) -gt 2592000 ] && rm -rf "$d"
@@ -496,10 +556,11 @@ sync -f . 2>/dev/null || sync
 here
 `
 
-// apply runs steps on the server and returns which of them were done. lock
-// is the lock that must still be ours, change a new entry for the change
-// list. With must, the first step that fails ends the list.
-func (s *server) apply(ctx context.Context, lock string, ops []op, change string, must bool) ([]bool, error) {
+// apply runs steps on the server and returns what became of them. lock is the
+// lock that must still be ours, change a new entry for the change list, which
+// gets partWord behind it when a step was not done. With must, the first step
+// that fails ends the list.
+func (s *server) apply(ctx context.Context, lock string, ops []op, change string, must bool) ([]opDone, error) {
 	var sb strings.Builder
 	sb.WriteString(enter + opsBody)
 	for _, o := range ops {
@@ -525,16 +586,33 @@ func (s *server) apply(ctx context.Context, lock string, ops []op, change string
 	if err != nil {
 		return nil, err
 	}
-	done := make([]bool, len(ops))
+	done := make([]opDone, len(ops))
 	for _, l := range a.lines {
 		t, _ := a.mine(l)
-		if n, ok := strings.CutPrefix(t, "ok "); ok {
-			if i, err := strconv.Atoi(n); err == nil && i >= 1 && i <= len(done) {
-				done[i-1] = true
-			}
+		f := strings.Fields(t)
+		if len(f) < 2 || f[0] != "ok" {
+			continue
 		}
+		i, err := strconv.Atoi(f[1])
+		if err != nil || i < 1 || i > len(done) {
+			continue
+		}
+		d := opDone{ok: true}
+		if len(f) == 4 {
+			d.at.Size, _ = strconv.ParseInt(f[2], 10, 64)
+			d.at.Mtime, _ = strconv.ParseInt(f[3], 10, 64)
+		}
+		done[i-1] = d
 	}
 	return done, nil
+}
+
+// partWord is what a word of the change list ends with when not every step of
+// its script was done.
+const partWord = "-part"
+
+func allDone(done []opDone) bool {
+	return !slices.ContainsFunc(done, func(d opDone) bool { return !d.ok })
 }
 
 const gatherBody = `
@@ -632,6 +710,7 @@ func (s *server) sums(ctx context.Context, files []string) (map[string]string, e
 }
 
 const createBody = `
+[ ! -e "$R" ] || [ -d "$R" ] || fail isfile
 if [ -d "$R" ]; then
 	cd "$R" || fail write "$R"
 	if [ ! -f .cx-root ]; then
@@ -647,7 +726,11 @@ else
 	cd "$R" || fail write "$R"
 fi
 if [ -f .cx-root ]; then say joined
-else printf 1 >.cx-root || fail write .cx-root; fi
+else
+	# Whoever can write here can put a program there that every host runs.
+	chmod 700 . 2>/dev/null
+	printf 1 >.cx-root || fail write .cx-root
+fi
 here
 mkdir -p hosts memory tools handoffs inbox || fail write hosts
 `

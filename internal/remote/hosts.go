@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -22,10 +21,10 @@ func (r *session) localMirror(host string) (m Mirror, idLine string, info []byte
 		return m, "", nil
 	}
 	m.Exists = true
-	if data, err := os.ReadFile(filepath.Join(dir, ".mirror-id")); err == nil {
+	if data, err := os.ReadFile(filepath.Join(dir, core.MirrorIDFile)); err == nil {
 		idLine, _, _ = strings.Cut(string(data), "\n")
 		idLine = strings.TrimSpace(idLine)
-		m.ID, m.Gen = parseMirrorID(idLine)
+		m.ID, m.Gen = core.ParseMirrorID(idLine)
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "host.json")); err == nil {
 		info = data
@@ -52,11 +51,20 @@ func (r *session) localHosts() ([]string, error) {
 	return out, nil
 }
 
+// ownIDs are the ids of this install's mirrors, read once before the mirror
+// run and once after it.
+func (r *session) ownIDs() []string {
+	if r.ids == nil {
+		r.ids = append([]string{}, core.OwnMirrorIDs(r.env.StateDir)...)
+	}
+	return r.ids
+}
+
 // planHost asks PlanHost about one host.
 func (r *session) planHost(host string, there Mirror, before bool) HostPlan {
 	here, _, _ := r.localMirror(host)
 	in := HostInput{
-		Host: host, Own: host == r.env.Host, Me: r.env.LocalHostInfo(),
+		Host: host, Own: host == r.env.Host, Me: r.env.LocalHostInfo(), Ids: r.ownIDs(),
 		Here: here, There: there, SkipOnPull: r.env.Remote.SkipOnPull,
 		BeforeMirror: before, TakeOver: r.opts.TakeOver,
 	}
@@ -66,9 +74,12 @@ func (r *session) planHost(host string, there Mirror, before bool) HostPlan {
 	if in.Own && r.joining && !here.complete() && there.HasInfo {
 		// This install has no mirror and may not even have its name yet:
 		// what another install left under it comes along like any host.
-		if ok, _ := core.SameInstall(there.Info, in.Me); !ok {
-			in.Own = false
-		}
+		in.Own = slices.Contains(in.Ids, there.ID)
+	}
+	if in.Own && !before && here.ID != "" && len(in.Ids) > 0 && !slices.Contains(in.Ids, here.ID) {
+		// The mirror run was refused: another install uses this name in the
+		// same folder.
+		in.Own = false
 	}
 	return PlanHost(in)
 }
@@ -94,7 +105,8 @@ func (r *session) planHosts(there map[string]Mirror) ([]HostPlan, error) {
 func (r *session) syncHost(ctx context.Context, p HostPlan, there Mirror) error {
 	switch p.Act {
 	case HostNone:
-		if there.complete() {
+		here, _, _ := r.localMirror(p.Host)
+		if there.complete() && here.Gen >= there.Gen {
 			k := r.st.host(p.Host)
 			k.ID, k.Gen = there.ID, there.Gen
 		}
@@ -112,11 +124,11 @@ func (r *session) syncHost(ctx context.Context, p HostPlan, there Mirror) error 
 func (r *session) listHost(host string) (Listing, error) {
 	raw := Listing{}
 	prefix := "hosts/" + host
-	_, left, err := listLocal(r.env.ShareRoot, prefix, raw)
+	seen, err := listLocal(r.env.ShareRoot, prefix, raw)
 	if err != nil {
 		return nil, err
 	}
-	r.leftOut(left)
+	r.leftOut(seen.left)
 	out := make(Listing, len(raw))
 	for p, f := range raw {
 		out[strings.TrimPrefix(p, prefix+"/")] = f
@@ -136,7 +148,7 @@ func (r *session) pushHost(ctx context.Context, host string) (err error) {
 		return err
 	}
 	if v.Busy != "" {
-		r.note("another computer is sending the host %s right now; the next sync goes on", host)
+		r.held("another computer is sending the host %s right now; the next sync goes on", host)
 		return nil
 	}
 	finished := false
@@ -156,11 +168,15 @@ func (r *session) pushHost(ctx context.Context, host string) (err error) {
 	if err != nil {
 		return err
 	}
-	if runtime.GOOS == "windows" {
+	if r.folds() {
 		r.leftOut(foldNames(here, v.Files))
 	}
 	if plan.Union {
-		if err := r.bring(ctx, host, PlanUnion(here, v.Files), v.Files); err != nil {
+		skip := plan.Skip
+		if host != r.env.Host {
+			skip = append(slices.Clone(skip), r.env.Remote.SkipOnPull...)
+		}
+		if err := r.bring(ctx, host, PlanUnion(here, v.Files, skip), v.Files); err != nil {
 			return err
 		}
 	}
@@ -181,7 +197,7 @@ func (r *session) pushHost(ctx context.Context, host string) (err error) {
 		if err != nil {
 			return err
 		}
-		if slices.Contains(done, false) {
+		if !allDone(done) {
 			return r.fault("server %s could not delete or rename files of the host %s", r.srv.target.Host, host)
 		}
 	}
@@ -203,7 +219,7 @@ func (r *session) pushHost(ctx context.Context, host string) (err error) {
 	}
 	finished = true
 	k := r.st.host(host)
-	k.ID, k.Gen = parseMirrorID(idLine)
+	k.ID, k.Gen = core.ParseMirrorID(idLine)
 	if host == r.env.Host {
 		k.Fetched, k.Skipped = false, nil
 	}
@@ -213,13 +229,15 @@ func (r *session) pushHost(ctx context.Context, host string) (err error) {
 
 func (r *session) sendPart(ctx context.Context, host string, part []string, here Listing) error {
 	full := make([]string, len(part))
+	bytes := int64(0)
 	for i, p := range part {
 		full[i] = "hosts/" + host + "/" + p
+		bytes += here[p].Size
 	}
 	if r.method == core.MethodRsync {
 		// Straight into the mirror: rsync then sends only the new end of a
 		// transcript. Every file arrives under a temp name.
-		partial, err := r.rsync(ctx, []string{"--chmod=D700,F600", "--temp-dir=" + tmpDir}, full,
+		partial, err := r.rsync(ctx, []string{"--chmod=D700,F600", "--temp-dir=" + tmpDir}, full, bytes,
 			r.env.ShareRoot+"/", r.srv.place("", false))
 		if err != nil {
 			return err
@@ -252,7 +270,7 @@ func (r *session) sendPart(ctx context.Context, host string, part []string, here
 	if err != nil {
 		return err
 	}
-	if slices.Contains(done, false) {
+	if !allDone(done) {
 		return r.fault("server %s could not store all files of the host %s", r.srv.target.Host, host)
 	}
 	return nil
@@ -275,7 +293,7 @@ func (r *session) fetchHost(ctx context.Context, host string, before bool) error
 	if err != nil {
 		return err
 	}
-	if runtime.GOOS == "windows" {
+	if r.folds() {
 		r.leftOut(foldNames(here, v.Files))
 	}
 	k := r.st.host(host)
@@ -352,7 +370,7 @@ func (r *session) bring(ctx context.Context, host string, files []string, there 
 					return err
 				}
 			}
-			_, err := r.rsync(ctx, []string{"--chmod=D755,F644", "--temp-dir=" + tmpDir}, full,
+			_, err := r.rsync(ctx, []string{"--chmod=D755,F644", "--temp-dir=" + tmpDir}, full, total(want),
 				r.srv.place("", false), r.env.ShareRoot+"/")
 			if err != nil {
 				return err

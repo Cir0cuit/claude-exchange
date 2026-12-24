@@ -11,7 +11,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -20,38 +19,130 @@ import (
 	"github.com/Cir0cuit/claude-exchange/internal/core"
 )
 
+// side is what the shared areas look like on this side.
+type side struct {
+	files Listing
+	odd   map[string]bool   // see SharedInput.OddHere
+	areas map[string]string // the marks, see markedAreas
+}
+
 // listShared lists the shared areas of this side.
-func (r *session) listShared() (l Listing, missing map[string]bool, err error) {
-	l, missing = Listing{}, map[string]bool{}
-	for _, a := range sharedAreas {
-		found, left, err := listLocal(r.env.ShareRoot, a, l)
-		if err != nil {
-			return nil, nil, err
+func (r *session) listShared() (side, error) {
+	s := side{files: Listing{}, odd: map[string]bool{}, areas: map[string]string{}}
+	for _, p := range append([]string{core.SharedFile}, sharedAreas...) {
+		if st, err := os.Lstat(r.path(p)); err == nil && isLink(st.Mode()) {
+			s.odd[p] = true
 		}
-		r.leftOut(left)
-		if !found {
-			missing[a] = true
+	}
+	for _, a := range sharedAreas {
+		if s.odd[a] {
+			continue
+		}
+		seen, err := listLocal(r.env.ShareRoot, a, s.files)
+		if err != nil {
+			return side{}, err
+		}
+		r.leftOut(seen.left)
+		for _, p := range seen.odd {
+			s.odd[p] = true
+		}
+		if slices.Contains(markedAreas, a) {
+			// Read after the listing: a folder that is made again meanwhile
+			// has no mark.
+			data, _ := os.ReadFile(r.path(a + "/" + areaMark))
+			s.areas[a] = strings.TrimSpace(string(data))
 		}
 	}
 	if f, ok := statFile(r.path(core.SharedFile)); ok {
-		l[core.SharedFile] = f
+		s.files[core.SharedFile] = f
 	}
 	for p := range generated {
-		delete(l, p)
+		delete(s.files, p)
 	}
 	// A disk that went away while it was read would look like deleted files.
-	return l, missing, r.ours()
+	return s, r.ours()
+}
+
+// markAreas gives the shared folders of this side their marks.
+func (r *session) markAreas() error {
+	for _, a := range markedAreas {
+		dir := r.path(a)
+		if st, err := os.Lstat(dir); err == nil && isLink(st.Mode()) {
+			continue
+		}
+		if data, err := os.ReadFile(filepath.Join(dir, areaMark)); err == nil && len(bytes.TrimSpace(data)) > 0 {
+			continue
+		}
+		id, err := randomID()
+		if err != nil {
+			return err
+		}
+		if err := core.MkdirShare(dir); err != nil {
+			return err
+		}
+		if err := core.AtomicWrite(filepath.Join(dir, areaMark), []byte(id+"\n"), 0o666); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// marks joins the marks of both sides, "" for an area that lacks one.
+func marks(here side, v *seen, area string) string {
+	if here.areas[area] == "" || v.Areas[area] == "" {
+		return ""
+	}
+	return here.areas[area] + " " + v.Areas[area]
+}
+
+// lost names the areas whose marks are not those of the last sync.
+func (r *session) lost(here side, v *seen) map[string]bool {
+	out := map[string]bool{}
+	for _, a := range markedAreas {
+		if m := marks(here, v, a); m == "" || m != r.st.Areas[a] {
+			out[a] = true
+		}
+	}
+	return out
+}
+
+// marked reports whether every shared folder has its marks.
+func marked(here side, v *seen) bool {
+	return !slices.ContainsFunc(markedAreas, func(a string) bool {
+		return marks(here, v, a) == "" && !here.odd[a] && !v.Odd[a]
+	})
 }
 
 // planShared makes the plan for the shared areas from one look at the server.
-func (r *session) planShared(v *seen, here Listing, missing map[string]bool, same map[string]bool) SharedPlan {
-	if runtime.GOOS == "windows" {
-		r.leftOut(foldNames(here, v.Shared))
+func (r *session) planShared(v *seen, here side, same map[string]bool) SharedPlan {
+	if r.folds() {
+		r.leftOut(foldNames(here.files, v.Shared))
 	}
 	return PlanShared(SharedInput{
-		Host: r.env.Host, Here: here, There: v.Shared, NoHere: missing, NoThere: v.Missing,
-		Base: r.st.base(v.Known), Same: same,
+		Host: r.env.Host, Here: here.files, There: v.Shared, OddHere: here.odd, OddThere: v.Odd,
+		Lost: r.lost(here, v), Base: r.st.base(v.Known), Same: same,
 	})
+}
+
+// record takes over what the plan says without doing any of its changes.
+func (r *session) record(plan SharedPlan, here side, v *seen) {
+	for _, p := range plan.Clash {
+		r.lasting("%s is a file on one side and a folder on the other; rename one of them", p)
+	}
+	for _, l := range plan.Links {
+		where := "on the server"
+		if l.Here {
+			where = "on this side"
+		}
+		r.lasting("%s is a link %s; what it stands for is neither synced nor deleted; put the file or folder itself there", l.Path, where)
+	}
+	r.st.setBase(plan.Base)
+	r.st.Token, r.st.Sent = v.Token, nil
+	for _, a := range markedAreas {
+		if m := marks(here, v, a); m != "" {
+			r.st.Areas[a] = m
+		}
+	}
 }
 
 // syncShared brings the shared areas and the program together, under the
@@ -62,13 +153,13 @@ func (r *session) syncShared(ctx context.Context) (err error) {
 		wait = min(wait, time.Until(d)/2)
 	}
 	scp := r.method != core.MethodRsync
-	v, err := r.srv.look(ctx, r.st.Token, true, wait, scp)
+	v, err := r.srv.look(ctx, r.st, true, wait, scp)
 	if err != nil {
 		r.release(serverLock, false)
 		return err
 	}
 	if v.Busy != "" {
-		r.note("another computer is syncing with the server right now; the shared files wait for the next sync")
+		r.held("another computer is syncing with the server right now; the shared files wait for the next sync")
 		return nil
 	}
 	stop := r.keepAlive(ctx, serverLock)
@@ -80,28 +171,40 @@ func (r *session) syncShared(ctx context.Context) (err error) {
 	if v.Unsure != "" {
 		return r.fault("the folder %s on server %s cannot be read completely, so no shared file was changed", v.Unsure, r.srv.target.Host)
 	}
-	here, missing, lerr := r.listShared()
+	if err := errors.Join(r.ours(), r.markAreas()); err != nil {
+		return err
+	}
+	here, lerr := r.listShared()
 	if lerr != nil {
 		return lerr
 	}
-	plan := r.planShared(v, here, missing, nil)
+	if v.SentDone && r.st.Sent != nil {
+		for p, f := range r.st.Sent.Files {
+			if _, known := r.st.Files[p]; !known {
+				r.st.Files[p] = f
+			}
+		}
+	}
+	switch lost := r.lost(here, v); {
+	case r.st.Token == "":
+	case !v.Known:
+		r.note("the server is not where this host left it: it was restored or made again; nothing counts as deleted, so files that were deleted since can be back")
+	default:
+		for _, a := range markedAreas {
+			if lost[a] && r.st.Areas[a] != "" {
+				r.note("the folder %s was lost or made again on one side; nothing in it counts as deleted", a)
+			}
+		}
+	}
+	plan := r.planShared(v, here, nil)
 	if len(plan.Check) > 0 {
 		same, err := r.compare(ctx, plan.Check)
 		if err != nil {
 			return err
 		}
-		plan = r.planShared(v, here, missing, same)
+		plan = r.planShared(v, here, same)
 	}
-	for _, p := range plan.Clash {
-		r.lasting("%s is a file on one side and a folder on the other; rename one of them", p)
-	}
-	r.st.setBase(plan.Base)
-	r.st.Token = v.Token
-	if v.Token == "" {
-		if _, err := r.change(ctx, nil); err != nil {
-			return err
-		}
-	}
+	r.record(plan, here, v)
 	if err := r.saveState(); err != nil {
 		return err
 	}
@@ -156,25 +259,36 @@ func (r *session) syncShared(ctx context.Context) (err error) {
 	return nil
 }
 
-// change applies steps on the server and gives its change list a new entry.
-func (r *session) change(ctx context.Context, ops []op) ([]bool, error) {
-	token, err := randomID()
-	if err != nil {
-		return nil, err
-	}
-	var done []bool
-	for {
-		n := min(len(ops), maxOps)
-		part, err := r.srv.apply(ctx, serverLock, ops[:n], token, false)
+// change applies steps on the server and gives its change list a new entry for
+// each script. news are the files that are new there, by the path of their
+// step.
+func (r *session) change(ctx context.Context, ops []op, news map[string]File) ([]opDone, error) {
+	var done []opDone
+	for part := range slices.Chunk(ops, maxOps) {
+		word, err := randomID()
 		if err != nil {
 			return nil, err
 		}
-		r.st.Token = token
-		done = append(done, part...)
-		if ops = ops[n:]; len(ops) == 0 {
-			return done, nil
+		r.st.Sent = &sent{Word: word, Files: map[string][3]int64{}}
+		for _, o := range part {
+			if f, ok := news[o.path]; ok {
+				r.st.Sent.Files[o.path] = f.triple()
+			}
 		}
+		if err := r.saveState(); err != nil {
+			return nil, err
+		}
+		res, err := r.srv.apply(ctx, serverLock, part, word, false)
+		if err != nil {
+			return nil, err
+		}
+		if !allDone(res) {
+			word += partWord
+		}
+		r.st.Token, r.st.Sent = word, nil
+		done = append(done, res...)
 	}
+	return done, nil
 }
 
 // compare tells for files of the same size whether their content is the same.
@@ -209,7 +323,7 @@ func sumFile(p string) (string, error) {
 // this side, record. The losing version of a conflict is stored before
 // anything replaces it.
 func (r *session) sharedPart(ctx context.Context, part []Change) error {
-	late := 0 // files that changed since the plan
+	miss := func(i int) { r.res.Late = append(r.res.Late, part[i].Path) } // it changed since the plan
 	// Fetch.
 	staged := make([]string, len(part))
 	pick := func(use func(Change) *File) (idx []int, files []string, want []File) {
@@ -235,7 +349,7 @@ func (r *session) sharedPart(ctx context.Context, part []Change) error {
 	for k, i := range idx {
 		if staged[i] = paths[k]; paths[k] == "" {
 			dead[i] = true
-			late++
+			miss(i)
 		}
 	}
 	for i := range part {
@@ -246,7 +360,7 @@ func (r *session) sharedPart(ctx context.Context, part []Change) error {
 			}
 			if !ok {
 				dead[i] = true
-				late++
+				miss(i)
 			}
 		}
 	}
@@ -267,7 +381,7 @@ func (r *session) sharedPart(ctx context.Context, part []Change) error {
 	for k, i := range idx {
 		if i2[i] = names[k]; names[k] == "" && !dead[i] {
 			dead[i] = true
-			late++
+			miss(i)
 		}
 	}
 
@@ -275,6 +389,7 @@ func (r *session) sharedPart(ctx context.Context, part []Change) error {
 	var ops []op
 	owner := []int{}
 	add := func(i int, o op) { ops, owner = append(ops, o), append(owner, i) }
+	news := map[string]File{}
 	for i, c := range part {
 		if dead[i] {
 			continue
@@ -286,6 +401,9 @@ func (r *session) sharedPart(ctx context.Context, part []Change) error {
 		switch c.Act {
 		case ActPush, ActMerge:
 			add(i, op{do: do, path: c.Path, arg: i2[i], from: c.There})
+			if c.There == nil {
+				news[c.Path] = *c.Here
+			}
 		case ActKeepHere:
 			add(i, op{do: "save", path: c.Path, arg: c.Copy, from: c.There})
 			add(i, op{do: do, path: c.Path, arg: i2[i], from: c.There})
@@ -295,15 +413,21 @@ func (r *session) sharedPart(ctx context.Context, part []Change) error {
 			add(i, op{do: "trash", path: c.Path, arg: r.trashPath(c.Path), from: c.There})
 		}
 	}
+	stored := map[string]File{} // what the server has now
 	if len(ops) > 0 {
-		done, err := r.change(ctx, ops)
+		done, err := r.change(ctx, ops, news)
 		if err != nil {
 			return err
 		}
-		for k, ok := range done {
-			if i := owner[k]; !ok && !dead[i] {
+		for k, d := range done {
+			at := ops[k].path
+			if ops[k].do == "save" {
+				at = ops[k].arg
+			}
+			stored[at] = d.at
+			if i := owner[k]; !d.ok && !dead[i] {
 				dead[i] = true
-				late++
+				miss(i)
 			}
 		}
 	}
@@ -316,17 +440,14 @@ func (r *session) sharedPart(ctx context.Context, part []Change) error {
 	if base == nil {
 		base = Listing{}
 	}
-	if err := r.changeHere(part, dead, staged, base, &late); err != nil {
+	if err := r.changeHere(part, dead, staged, base, stored); err != nil {
 		return err
 	}
 	r.st.setBase(base)
-	if late > 0 {
-		r.res.Late += late
-	}
 	return r.saveState()
 }
 
-func (r *session) changeHere(part []Change, dead []bool, staged []string, base Listing, late *int) error {
+func (r *session) changeHere(part []Change, dead []bool, staged []string, base, stored Listing) error {
 	needLock := slices.ContainsFunc(part, func(c Change) bool { return c.Act != ActPush && c.Act != ActTrashThere })
 	if needLock {
 		// The sessions of every host write here too.
@@ -352,7 +473,7 @@ func (r *session) changeHere(part []Change, dead []bool, staged []string, base L
 		var err error
 		switch c.Act {
 		case ActPush, ActMerge:
-			base[c.Path] = *c.Here
+			base[c.Path] = joint(*c.Here, stored[c.Path])
 			r.res.Sent++
 			r.res.BytesSent += c.Here.Size
 		case ActTrashThere:
@@ -360,7 +481,7 @@ func (r *session) changeHere(part []Change, dead []bool, staged []string, base L
 			r.res.Removed++
 		case ActFetch:
 			if err = r.put(staged[i], c.Path, c.Here, there); err == nil {
-				base[c.Path] = there
+				base[c.Path] = joint(r.now(c.Path), there)
 				written = append(written, r.path(c.Path))
 				r.res.Fetched++
 				r.res.BytesFetched += there.Size
@@ -372,30 +493,30 @@ func (r *session) changeHere(part []Change, dead []bool, staged []string, base L
 			}
 		case ActTouch:
 			if err = r.touch(c.Path, c.Here, there); err == nil {
-				base[c.Path] = there
+				base[c.Path] = joint(r.now(c.Path), there)
 			}
 		case ActKeepHere:
 			// The server has our version by now.
-			base[c.Path] = *c.Here
+			base[c.Path] = joint(*c.Here, stored[c.Path])
 			r.res.Sent++
 			r.res.BytesSent += c.Here.Size
 			if err = r.put(staged[i], c.Copy, anyFile, File{Size: there.Size, Mtime: there.Mtime}); err == nil {
-				base[c.Copy] = there
+				base[c.Copy] = joint(r.now(c.Copy), stored[c.Copy])
 				written = append(written, r.path(c.Copy))
 				r.res.Conflicts = append(r.res.Conflicts, c.Copy)
 			}
 		case ActKeepThere:
-			if err = r.expect(c.Path, c.Here); err == nil {
+			if err = errors.Join(r.expect(c.Path, c.Here), r.noLinks(c.Copy)); err == nil {
 				if err = core.MkdirShare(filepath.Dir(r.path(c.Copy))); err == nil {
 					err = core.CopyFile(r.path(c.Path), r.path(c.Copy))
 				}
 			}
 			if err == nil {
 				core.SharePerm(r.path(c.Copy))
-				base[c.Copy] = *c.Here
+				base[c.Copy] = joint(r.now(c.Copy), stored[c.Copy])
 				r.res.Conflicts = append(r.res.Conflicts, c.Copy)
 				if err = r.put(staged[i], c.Path, c.Here, there); err == nil {
-					base[c.Path] = there
+					base[c.Path] = joint(r.now(c.Path), there)
 					written = append(written, r.path(c.Path), r.path(c.Copy))
 					r.res.Fetched++
 					r.res.BytesFetched += there.Size
@@ -404,7 +525,7 @@ func (r *session) changeHere(part []Change, dead []bool, staged []string, base L
 		}
 		switch {
 		case errors.Is(err, errOther):
-			*late++
+			r.res.Late = append(r.res.Late, c.Path)
 		case err != nil:
 			problems = append(problems, err)
 		case c.Act != ActPush && c.Act != ActTrashThere && (areaOf(c.Path) == "memory" || areaOf(c.Path) == "tools"):
@@ -423,7 +544,7 @@ func (r *session) changeHere(part []Change, dead []bool, staged []string, base L
 	}
 	for _, p := range problems {
 		if core.IsNoSpace(p) {
-			return &Error{Kind: KindFull, Target: r.srv.target, Detail: p.Error()}
+			return &Error{Kind: KindFull, Target: r.srv.target, Detail: "the exchange on this side is full"}
 		}
 	}
 	// One file that cannot be written does not hold up the others.
@@ -473,7 +594,7 @@ func (r *session) localProgram() (Program, Listing, error) {
 	}
 	l := Listing{}
 	for _, d := range []string{"bin", "skill"} {
-		if _, _, err := listLocal(r.env.ShareRoot, d, l); err != nil {
+		if _, err := listLocal(r.env.ShareRoot, d, l); err != nil {
 			return Program{}, nil, err
 		}
 	}
@@ -572,7 +693,7 @@ func (r *session) syncProgram(ctx context.Context, v *seen) error {
 		if err != nil {
 			return err
 		}
-		if slices.Contains(done, false) {
+		if !allDone(done) {
 			return r.fault("server %s could not store cx %s", r.srv.target.Host, here.Bin)
 		}
 		r.res.Program, r.res.Version = "sent cx "+here.Bin, here.Bin
