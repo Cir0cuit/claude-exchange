@@ -35,10 +35,10 @@ jobs:
       - run: go test ./...
       - run: test/e2e.sh
       - run: ./build.sh "$VERSION"
-      - name: Create the release
+      - name: Create the release as a draft
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "claude-exchange $VERSION" --generate-notes \
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "claude-exchange $VERSION" --generate-notes \
             dist/claude-exchange*.tar.gz dist/claude-exchange*.zip dist/SHA256SUMS
