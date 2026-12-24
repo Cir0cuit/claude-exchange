@@ -1037,6 +1037,15 @@ Claude Code hosts of this user. Before 1.4.0 the names began with `exchange_`.
 `app.Call` still takes those, for sessions that were open during the update;
 they are not listed.
 
+The hints are the four annotations of MCP, always all four. `openWorldHint` is
+false: a tool reaches only the user's own hosts. `status`, `diff`, `search`,
+`sessions`, `transcript` and `tools` are read-only; they write nothing but
+caches in the state dir. A tool with several actions has the hints of its
+strongest one. `destructiveHint` is true where something is removed or replaced
+and no copy is kept: `sync` (config files in the mirror), `decide` (the earlier
+decision), `remember` (a memory of the same name), `tool_save` (the manifest),
+`inbox`. It is false for `handoff`, which only adds.
+
 | MCP tool | CLI | arguments |
 |---|---|---|
 | `status` | `claude-exchange status` | — : hosts, last sync, share free space (warn < 1 GB), the server and its last sync, conflict copies, what is to review, open handoffs, inbox, mirror exclusions, versions |

@@ -355,14 +355,14 @@ func TestToolCallDetails(t *testing.T) {
 	}
 }
 
-// tools/list gives the short names; a session that was
+// tools/list gives the short names with title and hints; a session that was
 // open during the update still calls the former names.
 func TestToolNames(t *testing.T) {
 	isolate(t)
 	s := start(t)
 	r := s.roundTrip(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 	text := string(r.Result)
-	for _, want := range []string{`"name":"status"`, `"name":"tool_save"`} {
+	for _, want := range []string{`"name":"status"`, `"name":"tool_save"`, `"title":"`, `"readOnlyHint":true`, `"openWorldHint":false`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("tools/list lacks %s", want)
 		}

@@ -27,8 +27,22 @@ type Prop struct {
 // ToolDef describes one tool for MCP tools/list.
 type ToolDef struct {
 	Name        string `json:"name"`
+	Title       string `json:"title"`
 	Description string `json:"description"`
 	InputSchema *Prop  `json:"inputSchema"`
+	Annotations *Hints `json:"annotations"`
+}
+
+// Hints are the MCP tool annotations. All four are always sent, because the
+// defaults of a hint that is left out are the worst case. A tool with several
+// actions has the hints of its strongest one.
+type Hints struct {
+	ReadOnly    bool `json:"readOnlyHint"`
+	Destructive bool `json:"destructiveHint"`
+	Idempotent  bool `json:"idempotentHint"`
+	// OpenWorld is false for every tool: they reach nothing but the user's
+	// own hosts.
+	OpenWorld bool `json:"openWorldHint"`
 }
 
 // param declares one argument of a tool or one field of an object.
