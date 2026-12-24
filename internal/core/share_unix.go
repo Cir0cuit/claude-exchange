@@ -21,7 +21,7 @@ var skipFSTypes = map[string]bool{
 	"fuse.sshfs": true, "fuse.gvfsd-fuse": true, "fuse.portal": true, "fuse.rclone": true,
 }
 
-func shareCandidates() []string {
+func mountedShares() []string {
 	data, err := os.ReadFile("/proc/self/mounts")
 	if err != nil {
 		return nil

@@ -51,6 +51,9 @@ func ShareReason(err error) string {
 	return err.Error()
 }
 
+// shareCandidates lists the places the scan looks at; tests replace it.
+var shareCandidates = mountedShares
+
 // statMarker looks at the marker file; tests replace it.
 var statMarker = os.Stat
 
@@ -113,11 +116,12 @@ func NoAnswer(dir string) error {
 
 // FindShare locates the share root (DESIGN §1). override (CX_SHARE) is used
 // alone when set, so tests never fall through to a real share. Otherwise the
-// configured root is tried, then, when scan is true, <mount>/claude-exchange
-// on every mounted partition (Linux) or drive D..Z (Windows). A configured
-// root that does not answer within wait ends the search: the exchange is
-// there, and another one found by the scan would be the wrong one.
-func FindShare(override, configured string, scan bool, wait time.Duration) (string, error) {
+// configured root is tried, then, unless accept is nil, <mount>/claude-exchange
+// on every mounted partition (Linux) or drive D..Z (Windows), of which the
+// first one that accept takes is used. A configured root that does not answer
+// within wait ends the search: the exchange is there, and another one found by
+// the scan would be the wrong one.
+func FindShare(override, configured string, accept func(root string) bool, wait time.Duration) (string, error) {
 	if override != "" {
 		is, answered := LookAtShare(override, wait)
 		switch {
@@ -135,12 +139,21 @@ func FindShare(override, configured string, scan bool, wait time.Duration) (stri
 	case !answered:
 		return "", NoAnswer(configured)
 	}
-	if scan {
+	other := ""
+	if accept != nil {
 		for _, c := range shareCandidates() {
-			if IsShareRoot(c) {
+			if !IsShareRoot(c) {
+				continue
+			}
+			if accept(c) {
 				return absClean(c), nil
 			}
+			other = absClean(c)
 		}
+	}
+	if other != "" {
+		return "", &ShareError{Reason: fmt.Sprintf("%s is not mounted; the exchange in %s is not used, because this host never synced with it; if it is the right one, run cx install --share %q",
+			firstNonEmpty(configured, "the exchange of this host"), other, other)}
 	}
 	if configured != "" {
 		return "", &ShareError{Reason: fmt.Sprintf("%s is not mounted or has no %s marker", configured, MarkerFile)}

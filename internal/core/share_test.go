@@ -39,7 +39,7 @@ func TestFindShare(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := FindShare(tt.override, tt.config, false, ShareWait)
+			got, err := FindShare(tt.override, tt.config, nil, ShareWait)
 			if got != tt.want || (err != nil) != tt.wantErr {
 				t.Fatalf("FindShare = %q, %v; want %q, err=%v", got, err, tt.want, tt.wantErr)
 			}
@@ -47,6 +47,46 @@ func TestFindShare(t *testing.T) {
 				t.Errorf("error %v does not wrap ErrShareUnavailable", err)
 			}
 		})
+	}
+}
+
+// A drive that somebody plugged in is not the exchange of this host only
+// because it has a folder of that name.
+func TestScanTakesOnlyTheOwnExchange(t *testing.T) {
+	root := makeShare(t)
+	old := shareCandidates
+	t.Cleanup(func() { shareCandidates = old })
+	shareCandidates = func() []string { return []string{root} }
+	e := &Env{Host: "fedora", StateDir: t.TempDir()}
+	find := func() (string, error) {
+		e.findShare(ShareWait)
+		return e.ShareRoot, e.ShareErr
+	}
+	if got, err := find(); got != root {
+		t.Errorf("a host that is not set up: %q, %v", got, err)
+	}
+	e.Config.ShareRoot = filepath.Join(t.TempDir(), "unplugged")
+	if got, err := find(); got != "" || !strings.Contains(err.Error(), "never synced with it") {
+		t.Errorf("a foreign exchange: %q, %v", got, err)
+	}
+	id := filepath.Join(root, "hosts", "fedora", MirrorIDFile)
+	if err := AtomicWrite(id, []byte("aaaa 3\n"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := find(); got != "" {
+		t.Errorf("a host without a manifest: %q, %v", got, err)
+	}
+	if err := AtomicWrite(filepath.Join(e.StateDir, ManifestFile), []byte(`{"mirror_id":"aaaa","files":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := find(); got != root {
+		t.Errorf("the own exchange in another place: %q, %v", got, err)
+	}
+	if err := AtomicWrite(id, []byte("bbbb 3\n"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := find(); got != "" {
+		t.Errorf("another exchange with the same host name: %q, %v", got, err)
 	}
 }
 
@@ -92,7 +132,7 @@ func TestShareThatDoesNotAnswer(t *testing.T) {
 		}
 		start := time.Now()
 		// scan is on: a root that hangs must not lead to another exchange.
-		root, err := FindShare(over, conf, true, wait)
+		root, err := FindShare(over, conf, func(string) bool { return true }, wait)
 		if took := time.Since(start); took > time.Second {
 			t.Errorf("took %s", took)
 		}

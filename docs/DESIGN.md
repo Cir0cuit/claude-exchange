@@ -97,6 +97,10 @@ the OS path-list separator), `CX_NOW` (RFC3339, fixed clock for tests).
 `share_root`; Windows: `<L>:\claude-exchange` for L in D..Z; Linux: every
 mount point in `/proc/self/mounts` + `/claude-exchange`. A candidate counts
 only if `.cx-root` exists in it. Not found → `core.ErrShareUnavailable`.
+An exchange that was found by looking at the mounts and is not the configured
+one can be on any drive that somebody plugged in. A host that is set up uses it
+only when `hosts/<host>/.mirror-id` there is in its own manifest: the same
+exchange in another place.
 Discovery skips network mounts; one is used only when it is configured. A look
 at a share root runs with a limit of 2 s (1 s in the session hooks), because a
 network mount whose server is gone can hang for minutes. After that the root

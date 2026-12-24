@@ -161,12 +161,15 @@ func (e *Env) FindShareAgain() { e.findShare(ShareWait) }
 
 // findShare fills ShareRoot and ShareErr.
 func (e *Env) findShare(wait time.Duration) {
-	configured, scan := e.Config.ShareRoot, !e.Isolated
+	configured, accept := e.Config.ShareRoot, e.acceptFound
+	if e.Isolated {
+		accept = nil
+	}
 	if e.usesLocalCopy() {
-		configured, scan = e.LocalCopy(), false
+		configured, accept = e.LocalCopy(), nil
 	}
 	override := os.Getenv("CX_SHARE")
-	e.ShareRoot, e.ShareErr = FindShare(override, configured, scan, wait)
+	e.ShareRoot, e.ShareErr = FindShare(override, configured, accept, wait)
 	if e.LocalCopyMissing() {
 		var se *ShareError
 		if !errors.As(e.ShareErr, &se) || !se.NoAnswer {
@@ -185,6 +188,18 @@ func (e *Env) findShare(wait time.Duration) {
 		e.ShareErr = &ShareError{Reason: fmt.Sprintf("%s is not mounted; the exchange in %s was never synced with %s, so it is not used", configured, e.ShareRoot, e.Remote.Target)}
 		e.ShareRoot = ""
 	}
+}
+
+// acceptFound reports whether an exchange that the scan found may be used. It
+// can be on any drive that was plugged in, and this host would write all its
+// data there and run the program that is on it. So a host that has an exchange
+// takes only one that holds its own mirror: the same partition in another
+// place.
+func (e *Env) acceptFound(root string) bool {
+	if e.Config.ShareRoot == "" && len(OwnMirrorIDs(e.StateDir)) == 0 {
+		return true // not set up yet
+	}
+	return OwnsMirror(e.StateDir, filepath.Join(root, "hosts", e.Host))
 }
 
 func firstNonEmpty(vals ...string) string {

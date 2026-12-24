@@ -19,9 +19,9 @@ const (
 	driveCDROM  = 5
 )
 
-// shareCandidates returns <L>:\claude-exchange for every present local drive
+// mountedShares returns <L>:\claude-exchange for every present local drive
 // D..Z. Network and optical drives are skipped: they can be slow to answer.
-func shareCandidates() []string {
+func mountedShares() []string {
 	mask, _, _ := procGetLogicalDrives.Call()
 	var out []string
 	for l := 'D'; l <= 'Z'; l++ {
