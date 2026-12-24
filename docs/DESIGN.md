@@ -16,7 +16,7 @@ Windows). In this document and in the code the folder is also called the
 *share*, and its top the *share root*.
 
 `cx` is ONE static Go binary (stdlib only, no cgo, no third-party modules),
-built for `linux/amd64` and `windows/amd64`. It is a CLI, a hook handler and a
+built for `linux/amd64`, `linux/arm64` and `windows/amd64`. It is a CLI, a hook handler and a
 stdio MCP server. There is no daemon: every invocation is short-lived, except
 `cx mcp`, which blocks on stdin and uses no CPU while idle (no tickers, no
 polling goroutines, no background work). `cx review` is the one other
@@ -38,10 +38,11 @@ internal/items          inventories + item-level diff between hosts, sorting rul
 internal/search         search over mirrored/live data, session list, transcript rendering
 internal/bank           shared memory, tools registry, handoffs, inbox
 internal/digest         session-start context (shared memory index + "what is new" line)
-internal/install        install / uninstall / self-update, settings.json hooks, MCP registration, scheduler
+internal/install        init / install / deploy / uninstall / self-update, settings.json hooks, MCP registration, scheduler
 internal/app            the tool handlers: one function per tool, shared by CLI and MCP
 internal/review         `cx review`: one local page to answer a whole review
 internal/mcp            JSON-RPC stdio server
+skill                   the exchange skill, embedded in the program
 ```
 
 ## 1. Hosts, config, paths
@@ -49,6 +50,13 @@ internal/mcp            JSON-RPC stdio server
 A *host* is one Claude Code install: an operating system on one computer (plus
 user, when it is not the main user), named
 `[a-z0-9-]+`: `fedora`, `windows`, `debian`, `debian-root`.
+
+The default name is the operating system: `ID` from `/etc/os-release`, plus
+`-root` for uid 0, or `windows`. `cx init` and `cx install` give a host that
+has no name yet the first of `<system>`, `<system>-<computer name>`,
+`<computer name>` that no other install uses on the exchange. A candidate that
+already belongs to this install (`core.SameInstall`) wins over a free one. The
+installer says which name it took and why. `--host NAME` sets another.
 
 Local config file `config.json`:
 
@@ -82,6 +90,12 @@ the OS path-list separator), `CX_NOW` (RFC3339, fixed clock for tests).
 `share_root`; Windows: `<L>:\claude-exchange` for L in D..Z; Linux: every
 mount point in `/proc/self/mounts` + `/claude-exchange`. A candidate counts
 only if `.cx-root` exists in it. Not found → `core.ErrShareUnavailable`.
+Discovery skips network mounts; one is used only when it is configured. A look
+at a share root runs with a limit of 2 s (1 s in the session hooks), because a
+network mount whose server is gone can hang for minutes. After that the root
+"does not answer", and no other place is searched: an exchange found elsewhere
+would be another one. Looks at the same root share one attempt, so a program
+that runs for long never collects stuck ones.
 Every command must degrade gracefully when the share is unavailable or
 read-only: hooks print at most one short line and exit 0; tools return a
 clear one-line explanation; nothing hangs or panics.
@@ -91,11 +105,13 @@ clear one-line explanation; nothing hangs or panics.
 ```
 <share root>/
   .cx-root                    marker; content "1" (layout version)
-  INSTALL.md README.md
-  bin/cx-linux-amd64  bin/cx-windows-amd64.exe  bin/cxw-windows-amd64.exe  bin/VERSION
-  skill/exchange/SKILL.md     canonical copy of the skill
+  INSTALL.md README.md LICENSE
+  bin/cx-linux-amd64  bin/cx-linux-arm64  bin/cx-windows-amd64.exe
+  bin/cxw-windows-amd64.exe  bin/VERSION
+  skill/exchange/SKILL.md     canonical copy of the skill; skill/VERSION beside it
   src/                        source snapshot
   exchange.json               optional settings for every host, see below
+  .locks/<name>               locks that hold for every host, see below
   hosts/<host>/
      host.json                {host, os, os_pretty, hostname, user, home, claude_dir, cx_version, last_sync, last_change}
      claude/                  filtered mirror of the Claude config dir
@@ -116,6 +132,19 @@ before writing, `mirror.Run` reads `hosts/<host>/host.json` and refuses
 (`core.SameInstall`: os, user, first word of os_pretty, hostname; empty
 fields are not compared), unless the local manifest's mirror id matches
 the share's or `Options.TakeOver` is set (explicit `cx install --host`).
+
+**Locks for every host: `.locks/`.** Two computers can write to one exchange
+at the same moment. Every writer of a shared area (`memory/ tools/ handoffs/
+inbox/`) holds `core.ShareLock(env, "bank")` meanwhile; `cx deploy` holds
+`deploy`. The lock is a file `.locks/<name>`, created with `O_EXCL`, with the
+host, the pid and the time on three lines. A writer waits up to 5 s for it,
+then fails with a sentence that names the holder. The holder writes the file
+again every 30 s, which gives it a new time. A lock older than 2 minutes was
+left behind and is taken over; its age is measured with a file created now on
+the same share, never with the local clock. Whoever takes it over first creates
+`.locks/.<name>.break` with `O_EXCL`, so two hosts never do that at once.
+Versions before 1.4.0 do not know these locks. A host mirror has one writer and
+needs none. `.locks` and `exchange.json` are never listed as content.
 
 **Settings for every host: `exchange.json`.**
 
@@ -864,8 +893,10 @@ copies files or whole directories (`.git` is kept, no size limit; folders
 skipped by name as in scratch; build folders, Python environments and caches
 inside a sent folder are left out and listed, unless named as a path
 themselves) to `inbox/<toHost>/<base name>`; refuses to overwrite
-unless the caller passes `overwrite`, and then copies to a hidden
-`.<name>.cx-new.tmp` first, so a failed copy leaves the old entry in place;
+unless the caller passes `overwrite`. Everything is copied to hidden
+`.<name>.<this host>.cx-new.tmp` siblings first, without the lock on the
+exchange, and then renamed into place under it: a long copy keeps nobody
+waiting, and a failed one leaves the old entry in place. It
 appends a line to
 `inbox/<toHost>/.log` (time, from, name, note). `InboxList(env, host)` lists
 top-level entries with size, date, sender, note. `InboxRemove(env, name)`
@@ -1130,19 +1161,27 @@ Detached = new session (Linux `Setsid`) / `DETACHED_PROCESS |
 CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW` (Windows), stdio closed, not
 waited for. Hooks never fail the session: every error → exit 0.
 
-`cx install [--host NAME] [--share PATH] [--no-scheduler] [--dry-run]`,
-run from the share (`<share>/bin/cx-…`). Steps, each idempotent, each printed
-with its result:
+`cx init --share PATH [--host NAME] [--no-scheduler] [--dry-run]` creates an
+exchange, run from an unpacked release: it writes `.cx-root` into PATH, puts
+the release there (see Deploy) and runs the install steps below from the host
+name on. PATH must be empty, or missing while the folder above it exists; a
+missing parent usually means a drive that is not mounted. A folder that is an
+exchange already is joined and not changed, except that one without
+`bin/VERSION` (an init that stopped half way) gets the release.
+
+`cx install [--share PATH] [--host NAME] [--no-scheduler] [--dry-run]` joins an
+exchange, without options when run from it (`<share>/bin/cx-…`). Steps, each
+idempotent, each printed with its result:
 
 1. Resolve the share root (walk up from the executable to `.cx-root`, or
-   `--share`); pick the host name (`--host`, else existing config, else
-   Linux: `ID` from `/etc/os-release`, plus `-root` for uid 0; Windows:
-   `windows`). Refuse a name already used on the share by a different
-   install (`core.SameInstall` on `hosts/<name>/host.json`: os, user,
-   distribution, computer name) unless `--host` was given explicitly; an
-   explicit `--host` also lets the first sync take the folder over.
+   `--share`); pick the host name (`--host`, else existing config, else the
+   default of §1). Refuse a configured name that is used on the share by a
+   different install (`core.SameInstall` on `hosts/<name>/host.json`: os,
+   user, distribution, computer name) unless `--host` was given explicitly;
+   an explicit `--host` also lets the first sync take the folder over.
 2. Write config; copy the binary to the local bin (Windows: also `cxw.exe`);
-   copy `skill/exchange` to `<claude dir>/skills/exchange`.
+   copy `skill/exchange` to `<claude dir>/skills/exchange`. The skill is also
+   embedded in the program, for an exchange that has none.
 3. `settings.json` in the Claude dir: back it up once per day as
    `settings.json.bak-exchange-YYYYMMDD`, then add two hook entries without
    disturbing anything else, **preserving key order and formatting of the
@@ -1185,7 +1224,8 @@ with its result:
    `StopIfGoingOnBatteries` false; `/SC MINUTE` cannot set that),
    `ExecutionTimeLimit` 10 minutes, `MultipleInstancesPolicy` IgnoreNew,
    action `<cxw.exe> sync --quiet`; the XML file is deleted afterwards.
-6. Linux only: when the share's mount point is not in `/etc/fstab`, print the
+6. Linux only, and only for a local partition (its device is a path below
+   `/dev`): when the share's mount point is not in `/etc/fstab`, print the
    fstab line and say that the session sets the mount up now, after asking
    the user once (never run sudo, never edit system files itself).
 7. Run a first sync and print `status`.
@@ -1218,26 +1258,44 @@ here, is put right at the next session start or sync. Nothing is done
 while running from the share itself, when cx is not installed locally, or
 when the share announces a version it has no binary of for this OS.
 
-**Deploy** (`build.sh deploy <share root>`): refuses a folder without
-`.cx-root` and a `dist/` without `VERSION`; copies the binaries, the docs,
-the source snapshot and the skill, each through a temp name and a rename;
-writes `skill/VERSION` before the skill and `bin/VERSION` last. The other
-hosts update the program when `bin/VERSION` changes, so by then everything
-of that version is in place, and they take the skill only when
-`skill/VERSION` equals `bin/VERSION`: a deploy that fails, or is half way,
-leaves the old program with the old skill everywhere. `build.sh [VERSION]`
-writes `dist/VERSION` after the last binary; the default version is
-`1.4.0-dev.<date and time>`. That is no dotted number, so such a build never
+A copy on the share with the same time counts as the same program only when its
+content is the same too: all files of a release have the time of its commit.
+`cx status` and `cx doctor` say when the share holds another version without a
+program for this platform.
+
+**Deploy** (`cx deploy [--from DIR]`): puts the release in DIR (default: the
+folder of the running program) onto the exchange. It refuses a folder that
+lacks a program, the skill or `VERSION`, and one on the exchange itself. Under
+the share lock `deploy` it writes, each file through a temp name and a rename:
+the programs, `INSTALL.md`, `README.md` and `LICENSE` when the release has
+them, `skill/VERSION`, the skill, and `bin/VERSION` last. The other hosts
+update the program when `bin/VERSION` changes, so by then everything of that
+version is in place, and they take the skill only when `skill/VERSION` equals
+`bin/VERSION`: a deploy that fails, or is half way, leaves the old program with
+the old skill everywhere. This is how all hosts are updated: unpack a release
+once, `cx deploy`, and every host updates itself.
+
+**Release** (`build.sh [VERSION]`): builds the folder `dist/claude-exchange`
+with the four programs, `skill/exchange/`, `INSTALL.md`, `README.md`,
+`LICENSE` and `VERSION`, written in that order so that an unfinished build
+cannot be deployed. It packs the folder as `claude-exchange-<version>.tar.gz`
+and `.zip`, copies both to names without the version, and writes `SHA256SUMS`.
+Files get fixed modes and the time of the commit (or `SOURCE_DATE_EPOCH`), so
+the same source, toolchain and packers give the same bytes. The default version
+is `1.4.0-dev.<date and time>`. That is no dotted number, so such a build never
 counts as newer than a release. `go` comes from PATH, or from the environment
-variable `GO`.
+variable `GO`. `build.sh deploy <share root>` puts a source snapshot into
+`src/` and calls `cx deploy` for the rest. A tag `v<dotted number>` makes the
+release workflow test, build and publish the archives.
 
 Version: `core.Version`, set at build time with
 `-ldflags "-X github.com/Cir0cuit/claude-exchange/internal/core.Version=<v>"`, default `dev`.
 
 ## 11. Quality bar
 
-- `go vet ./...` clean for both `GOOS=linux` and `GOOS=windows`; OS-specific
-  code only in `_unix.go` / `_windows.go` files with build tags.
+- `go vet ./...` clean for linux/amd64, linux/arm64 and windows/amd64; CI runs
+  the tests on all three. OS-specific code only in `_unix.go` / `_windows.go`
+  files with build tags.
 - Unit tests per package using temp dirs and the `CX_*` overrides; an
   end-to-end script that plays two hosts against one temp share.
 - No command may write outside: the share root, the local config/state/bin
