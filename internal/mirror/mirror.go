@@ -286,12 +286,12 @@ func (r *run) loadManifest() error {
 	r.loaded = m
 	shareID, gen := core.ReadMirrorID(r.hostDir)
 	r.gen = gen
-	var lastSync time.Time
-	if info, err := core.ReadHostInfo(filepath.Join(r.hostDir, "host.json")); err == nil {
-		r.theirs, lastSync = &info, info.LastSync
+	info, err := core.ReadHostInfo(filepath.Join(r.hostDir, "host.json"))
+	if err == nil {
+		r.theirs = &info
 	}
 	switch {
-	case m.own().Has(shareID) && !m.own().Wrote(shareID, gen, lastSync):
+	case m.own().Has(shareID) && !m.own().Wrote(shareID, gen, info):
 		// Another computer has the same state dir, so the id proves nothing.
 		r.foreign, r.copied = shareID, shareID == m.MirrorID
 	case shareID != "" && shareID == m.MirrorID:

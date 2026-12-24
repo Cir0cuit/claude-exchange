@@ -11,7 +11,6 @@ import (
 
 	"github.com/Cir0cuit/claude-exchange/internal/core"
 	"github.com/Cir0cuit/claude-exchange/internal/ours"
-	"github.com/Cir0cuit/claude-exchange/internal/remote"
 )
 
 // The names of the program and of its windowless twin for Windows.
@@ -35,12 +34,9 @@ func HasProgram(env *core.Env) bool {
 	return core.Exists(shareBinary(env.ShareRoot, programName, runtime.GOOS, runtime.GOARCH))
 }
 
-// firstPresentName is the first version with the present names.
-const firstPresentName = "1.4"
-
 // hasFormerNames reports whether version has the names from before 1.4.0. A
 // version that is no dotted number is a development build of a later one.
-func hasFormerNames(version string) bool { return remote.Before(version, firstPresentName) }
+func hasFormerNames(version string) bool { return core.VersionBefore(version, core.PresentNames) }
 
 // ShareHasFormerNames reports whether the exchange went back to a version from
 // before 1.4.0. Its programs have other names, so this host does not take it.

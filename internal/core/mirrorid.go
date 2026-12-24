@@ -70,15 +70,20 @@ func (o OwnMirrors) Has(id string) bool { return id != "" && slices.Contains(o.I
 // its ids. Two computers have the same ids when one is a copy of the other: a
 // copied home folder or a cloned disk. Then one of them finds a generation or
 // a last_sync that it did not write. What is from before the first remembered
-// time counts as its own.
-func (o OwnMirrors) Wrote(id string, gen int64, lastSync time.Time) bool {
+// time counts as its own, and so does a new last_sync of a version before 1.4.0
+// alone: a session that was open during the update writes that, and this state
+// dir does not say so.
+func (o OwnMirrors) Wrote(id string, gen int64, info HostInfo) bool {
 	if len(o.Written) == 0 {
 		return true
 	}
 	if len(o.IDs) > 0 && id == o.IDs[0] && gen > o.Generation {
 		return false
 	}
-	s := SyncStamp(lastSync)
+	if len(o.IDs) > 0 && id == o.IDs[0] && gen == o.Generation && VersionBefore(info.CxVersion, PresentNames) {
+		return true
+	}
+	s := SyncStamp(info.LastSync)
 	return s < o.Written[0] || slices.Contains(o.Written, s)
 }
 

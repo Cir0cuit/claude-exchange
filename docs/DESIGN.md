@@ -175,7 +175,10 @@ from an older backup looks the same and takes its mirror back with
 `claude-exchange install --host <name>`. For this the manifest is written
 before `host.json`, and that before `.mirror-id`: whatever stops a run, the
 manifest knows what is on the exchange. Manifests without the list, from
-versions before 1.4.0, are trusted until the first run adds it.
+versions before 1.4.0, are trusted until the first run adds it. Such a version
+can still run in a session that was open during the update, and when nothing
+changed it writes only a new `last_sync`. So a `last_sync` alone, with the
+generation of the manifest and a `cx_version` before 1.4.0, is accepted too.
 
 **Locks for every host: `.locks/`.** Two computers can write to one exchange at
 the same moment. Every writer of a shared area (`memory/ tools/ handoffs/

@@ -1,11 +1,13 @@
 package mirror
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Cir0cuit/claude-exchange/internal/core"
 )
@@ -101,6 +103,54 @@ func TestCopiedHome(t *testing.T) {
 	must(at(two, "11:10", "more rules of two", Options{}))
 	if err := at(one, "11:20", "rules of one", Options{}); err == nil {
 		t.Error("the other computer still writes")
+	}
+}
+
+// A session of an earlier version that was open during the update syncs once
+// more: without a change it writes a new last_sync and nothing else, which
+// this state dir does not know of.
+func TestLastSyncOfAnEarlierVersion(t *testing.T) {
+	f := newFixture(t)
+	rules, path := filepath.Join(f.claude, "CLAUDE.md"), f.mirrored("host.json")
+	at := func(now, text string) error {
+		t.Setenv("CLAUDE_EXCHANGE_NOW", "2026-12-19T"+now+":00Z")
+		write(t, rules, text)
+		_, err := Run(f.env(t), Options{})
+		return err
+	}
+	if err := errors.Join(at("10:00", "one"), at("10:10", "one, two")); err != nil {
+		t.Fatal(err)
+	}
+	stamp := func(version string, hour int) {
+		t.Helper()
+		info, err := core.ReadHostInfo(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info.CxVersion, info.LastSync = version, time.Date(2026, 12, 19, hour, 0, 0, 0, time.UTC)
+		if err := core.WriteHostInfo(path, info); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stamp("1.3.0", 17)
+	if err := at("17:10", "one, two"); err != nil {
+		t.Errorf("after a sync of 1.3.0: %v", err)
+	}
+	if err := at("17:20", "one, two, three"); err != nil {
+		t.Errorf("the next sync: %v", err)
+	}
+	// A copied computer with 1.3.0 that changed something is still noticed, and
+	// so is one with this version.
+	id, gen := f.id(t)
+	stamp("1.3.0", 18)
+	write(t, f.mirrored(mirrorIDFile), fmt.Sprintf("%s %d\n", id, gen+1))
+	if at("18:10", "one") == nil {
+		t.Error("the generation of another computer is accepted")
+	}
+	write(t, f.mirrored(mirrorIDFile), fmt.Sprintf("%s %d\n", id, gen))
+	stamp("1.4.0", 18)
+	if at("18:20", "one") == nil {
+		t.Error("the last_sync of another computer is accepted")
 	}
 }
 

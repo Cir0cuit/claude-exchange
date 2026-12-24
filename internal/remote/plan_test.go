@@ -432,14 +432,6 @@ func TestPlanProgram(t *testing.T) {
 	}
 }
 
-func TestBefore(t *testing.T) {
-	for v, want := range map[string]bool{"1.3.0": true, "1.2.2": true, "1.1.202612190000": true, "1.4": false, "1.4.0": false, "1.10.0": false, "1.4.0-dev.1": false, "dev": false, "": false} {
-		if got := Before(v, "1.4"); got != want {
-			t.Errorf("Before(%q) = %v", v, got)
-		}
-	}
-}
-
 func TestFoldNames(t *testing.T) {
 	here := Listing{"memory/Foo.md": f(1, 1), "memory/renamed.md": f(1, 1)}
 	there := Listing{"memory/Foo.md": f(1, 1), "memory/foo.md": f(1, 1), "memory/Renamed.md": f(1, 1),

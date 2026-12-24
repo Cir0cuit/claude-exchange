@@ -5,7 +5,6 @@ import (
 	"path"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -396,7 +395,7 @@ func (in HostInput) mine(m Mirror) (bool, string) {
 
 // wrote reports whether this install wrote the state of m, a mirror with one
 // of its ids.
-func (in HostInput) wrote(m Mirror) bool { return in.Mine.Wrote(m.ID, m.Gen, m.Info.LastSync) }
+func (in HostInput) wrote(m Mirror) bool { return in.Mine.Wrote(m.ID, m.Gen, m.Info) }
 
 // PlanHost decides which side of a host mirror is newer. A mirror has one
 // writer, so it goes as a whole.
@@ -666,8 +665,8 @@ func PlanProgram(here, there Program) ProgramAct {
 		if b.Bin == "" {
 			return true
 		}
-		va, oka := dotted(a.Bin)
-		vb, okb := dotted(b.Bin)
+		va, oka := core.DottedVersion(a.Bin)
+		vb, okb := core.DottedVersion(b.Bin)
 		switch {
 		case !oka:
 			return false
@@ -689,30 +688,6 @@ func PlanProgram(here, there Program) ProgramAct {
 // taking version.
 func Older(version, there string) bool {
 	return PlanProgram(Program{Bin: version}, Program{Bin: there}) == ProgramFetch
-}
-
-// Before reports whether version is a dotted number below limit.
-func Before(version, limit string) bool {
-	v, ok := dotted(version)
-	l, okl := dotted(limit)
-	return ok && okl && slices.Compare(v, l) < 0
-}
-
-// dotted splits a version such as 1.4.0 into its numbers, without zeros at
-// the end.
-func dotted(v string) ([]int, bool) {
-	var out []int
-	for _, part := range strings.Split(v, ".") {
-		n, err := strconv.Atoi(part)
-		if err != nil || n < 0 || part[0] == '+' || part[0] == '-' {
-			return nil, false
-		}
-		out = append(out, n)
-	}
-	for len(out) > 0 && out[len(out)-1] == 0 {
-		out = out[:len(out)-1]
-	}
-	return out, true
 }
 
 func sortedKeys[V any](m map[string]V) []string {
