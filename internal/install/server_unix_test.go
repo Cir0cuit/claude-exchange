@@ -1,0 +1,228 @@
+//go:build !windows
+
+package install
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Cir0cuit/claude-exchange/internal/core"
+	"github.com/Cir0cuit/claude-exchange/internal/remote"
+)
+
+// serverStub puts an ssh and an scp on PATH whose server "nas" is this
+// computer. While the file it returns exists, nothing answers.
+func (te *testEnv) serverStub(t *testing.T) (down string) {
+	t.Helper()
+	down = filepath.Join(te.pathDir, "down")
+	head := `PATH="` + te.pathDir + `/server:/usr/bin:/bin"
+[ ! -e "` + down + `" ] || { echo "ssh: connect to host nas port 22: Connection refused" >&2; exit 255; }
+while [ "$1" != -- ]; do shift; done
+shift
+`
+	stub(t, te.pathDir, "ssh", head+"shift\nexec \"$@\"\n")
+	stub(t, te.pathDir, "scp", head+"exec cp -r -p -- \"${1#nas:}\" \"${2#nas:}\"\n")
+	stub(t, filepath.Join(te.pathDir, "server"), "sync", "exit 0\n") // slow on a busy computer
+	for _, name := range []string{"ssh", "scp"} {
+		if got, err := exec.LookPath(name); err != nil || got != filepath.Join(te.pathDir, name) {
+			t.Fatalf("%s resolves to %q (%v), not the stub", name, got, err)
+		}
+	}
+	return down
+}
+
+// serverRelease is a release with the program that "runs" the setup.
+func serverRelease(t *testing.T, version string) (exe string) {
+	t.Helper()
+	exe = filepath.Join(newRelease(t, version), "cx-linux-amd64")
+	must(t, os.Chmod(exe, 0o755))
+	return exe
+}
+
+func setup(t *testing.T, f func(Options, *bytes.Buffer) error, o Options) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	o.run, o.goos, o.NoScheduler = newFakeRunner().run, "linux", true
+	err := f(o, &out)
+	return out.String(), err
+}
+
+func doInit(o Options, w *bytes.Buffer) error    { return Init(o, w) }
+func doInstall(o Options, w *bytes.Buffer) error { return Install(o, w) }
+
+// A server: one install creates the exchange, another joins it, both with a
+// local copy.
+func TestServerSetup(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "claude-exchange")
+	target := "nas:" + root
+	one := newTestEnv(t)
+	t.Setenv("CX_SHARE", "")
+	t.Setenv("USER", "alex")
+	one.fakeClaude(t)
+	down := one.serverStub(t)
+	exe := serverRelease(t, "3.0.0")
+	setVersion(t, "3.0.0")
+
+	// A dry run and a join without an exchange leave nothing behind.
+	out, err := setup(t, doInit, Options{Remote: target, DryRun: true, exe: exe})
+	if err != nil || fileExists(root) || fileExists(one.stateDir) {
+		t.Fatalf("dry run: %v\n%s", err, out)
+	}
+	if out, err = setup(t, doInstall, Options{Remote: target, exe: exe}); err == nil || !strings.Contains(err.Error(), "cx init --remote") {
+		t.Errorf("install without an exchange: %v\n%s", err, out)
+	}
+	if fileExists(filepath.Join(one.configDir, "config.json")) {
+		t.Error("a failed install wrote the config")
+	}
+
+	out, err = setup(t, doInit, Options{Remote: target, Method: "scp", exe: exe})
+	if err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	env := one.load(t)
+	first := env.Host
+	if !env.IsLocalCopy() || env.Config.ShareRoot != "" || env.Config.Remote == nil || env.Config.Remote.Target != target || env.Config.Remote.Method != "scp" {
+		t.Errorf("config = %+v, exchange %s", env.Config, env.ShareRoot)
+	}
+	for path, want := range map[string]string{
+		"bin/VERSION": "3.0.0\n", "bin/cx-linux-arm64": "3.0.0 cx-linux-arm64", "skill/exchange/SKILL.md": "skill 3.0.0\n",
+	} {
+		if got := readFile(t, filepath.Join(root, path)); got != want {
+			t.Errorf("on the server %s holds %q", path, got)
+		}
+	}
+	if !fileExists(filepath.Join(root, "hosts", first, ".mirror-id")) {
+		t.Errorf("the mirror is not on the server:\n%s", out)
+	}
+	if strings.Contains(out, "fstab") {
+		t.Errorf("an fstab line for the local copy:\n%s", out)
+	}
+
+	// A second run changes nothing and does not need the server.
+	writeFile(t, down, "")
+	out, err = setup(t, doInstall, Options{exe: exe})
+	if err == nil || !strings.Contains(out, "config.json unchanged") || !strings.Contains(out, "server nas not reachable") {
+		t.Errorf("install again without the server: %v\n%s", err, out)
+	}
+	must(t, os.Remove(down))
+
+	// The method alone can be changed later.
+	if out, err = setup(t, doInstall, Options{Method: "auto", exe: exe}); err != nil || one.load(t).Config.Remote.Method != "auto" {
+		t.Errorf("another method: %v\n%s", err, out)
+	}
+
+	// An exchange in another folder is not merged with the server by itself.
+	if _, err = setup(t, doInstall, Options{Share: one.share, exe: exe}); err == nil || !strings.Contains(err.Error(), "add --remote "+target) {
+		t.Errorf("another exchange: %v", err)
+	}
+
+	// Doctor asks the server.
+	var doc bytes.Buffer
+	_ = doctor(one.load(t), &doc, newFakeRunner().run, "linux")
+	if !strings.Contains(doc.String(), "ok       server "+target+" (scp, cx 3.0.0, 1 hosts)") {
+		t.Errorf("doctor:\n%s", doc.String())
+	}
+
+	// A deploy goes there at once; an older one does not win.
+	doc.Reset()
+	must(t, Deploy(one.load(t), filepath.Dir(serverRelease(t, "3.1.0")), &doc))
+	if got := readFile(t, filepath.Join(root, "bin", "cx-linux-amd64")); got != "3.1.0 cx-linux-amd64" {
+		t.Errorf("after the deploy the server has %q:\n%s", got, doc.String())
+	}
+	doc.Reset()
+	must(t, Deploy(one.load(t), filepath.Dir(exe), &doc))
+	if !strings.Contains(doc.String(), "keeps cx 3.1.0") || readFile(t, filepath.Join(one.load(t).ShareRoot, "bin", "VERSION")) != "3.1.0\n" {
+		t.Errorf("deploy of an older release:\n%s", doc.String())
+	}
+
+	// Another computer.
+	two := newTestEnv(t)
+	t.Setenv("CX_SHARE", "")
+	t.Setenv("USER", "sam")
+	two.fakeClaude(t)
+	two.serverStub(t)
+	out, err = setup(t, doInstall, Options{Remote: target, exe: exe})
+	if err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	env = two.load(t)
+	if env.Host == first || !strings.Contains(out, "the name "+first+" belongs to another install") {
+		t.Errorf("host = %s\n%s", env.Host, out)
+	}
+	if !fileExists(filepath.Join(env.ShareRoot, "hosts", first, "host.json")) || !fileExists(filepath.Join(root, "hosts", env.Host, ".mirror-id")) {
+		t.Errorf("the hosts do not have each other's mirror:\n%s", out)
+	}
+
+	// Its local copy is lost: the hooks start the sync that brings it back.
+	must(t, os.RemoveAll(env.ShareRoot))
+	env = two.load(t)
+	if !env.LocalCopyMissing() || !strings.Contains(core.ShareReason(env.ShareErr), "cx sync fetches it") {
+		t.Errorf("missing copy: %v", env.ShareErr)
+	}
+	started := 0
+	deps := hookDeps{goos: "linux", exe: exe, spawn: func(string, ...string) error { started++; return nil }}
+	sessionStart(env, strings.NewReader("{}"), &bytes.Buffer{}, nil, deps)
+	sessionEnd(env, deps)
+	if started != 2 {
+		t.Errorf("%d syncs were started, want 2", started)
+	}
+	doc.Reset()
+	if err := doctor(env, &doc, newFakeRunner().run, "linux"); err == nil || !strings.Contains(doc.String(), "fix: run cx sync") {
+		t.Errorf("doctor without the copy:\n%s", doc.String())
+	}
+}
+
+// A folder exchange gets a server; the next host of that folder is told.
+func TestServerForFolderExchange(t *testing.T) {
+	te := newTestEnv(t)
+	t.Setenv("CX_SHARE", "")
+	te.fakeClaude(t)
+	te.serverStub(t)
+	setVersion(t, "v2")
+	root := filepath.Join(t.TempDir(), "claude-exchange")
+	target := "nas:" + root
+	exe := filepath.Join(te.share, "bin", "cx-linux-amd64")
+	writeFile(t, filepath.Join(te.share, "memory", "note.md"), "older than the server\n")
+
+	// The program that runs is the one in the folder: no release is needed.
+	out, err := setup(t, doInit, Options{Remote: target, exe: exe, Host: "one"})
+	if err != nil || readFile(t, filepath.Join(root, "memory", "note.md")) != "older than the server\n" {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	if env := te.load(t); env.ShareRoot != te.share || env.Config.ShareRoot != te.share {
+		t.Errorf("exchange = %s, config %+v", env.ShareRoot, env.Config)
+	}
+	if got := remote.KnownTargets(te.share); len(got) != 1 || got[0] != target {
+		t.Errorf("KnownTargets = %q", got)
+	}
+	t.Setenv("CX_CONFIG_DIR", t.TempDir())
+	t.Setenv("CX_STATE_DIR", t.TempDir())
+	if out, err = setup(t, doInstall, Options{exe: exe, Host: "two"}); err != nil || !strings.Contains(out, "run cx install --remote "+target) {
+		t.Errorf("another host of the folder: %v\n%s", err, out)
+	}
+}
+
+func TestServerOptions(t *testing.T) {
+	newTestEnv(t)
+	t.Setenv("CX_SHARE", "")
+	for _, tt := range []struct {
+		o    Options
+		want string
+	}{
+		{Options{Remote: "/mnt/x"}, "needs a host and a folder"},
+		{Options{Remote: "nas:x", Method: "ftp"}, "use auto, rsync or scp"},
+		{Options{Method: "scp"}, "name it with --remote"},
+	} {
+		if _, err := setup(t, doInstall, tt.o); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%+v: %v, want %q", tt.o, err, tt.want)
+		}
+	}
+	t.Setenv("CX_REMOTE", "off")
+	if _, err := setup(t, doInstall, Options{Remote: "nas:x"}); err == nil || !strings.Contains(err.Error(), "CX_REMOTE") {
+		t.Errorf("with CX_REMOTE: %v", err)
+	}
+}

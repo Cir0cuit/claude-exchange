@@ -50,9 +50,10 @@ func openRelease(dir string) (release, error) {
 
 // Deploy runs `cx deploy` (DESIGN §10): it puts the release that the folder
 // from holds ("" means the folder of the running program) onto the exchange.
-// The other hosts update themselves from there.
+// The other hosts update themselves from there. With a server it is sent
+// there too.
 func Deploy(env *core.Env, from string, w io.Writer) error {
-	if err := env.RequireShare(); err != nil {
+	if err := env.EnsureLocalCopy(); err != nil {
 		return err
 	}
 	rel, err := findRelease(env, from, "")
@@ -61,6 +62,9 @@ func Deploy(env *core.Env, from string, w io.Writer) error {
 	}
 	if err := deploy(env, rel, w); err != nil {
 		return err
+	}
+	if env.HasRemote() || env.RemoteErr != nil {
+		sendDeploy(env, rel.version, w)
 	}
 	fmt.Fprintln(w, "Every host updates itself at its next session start or sync.")
 	return nil

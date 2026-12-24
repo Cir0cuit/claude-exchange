@@ -201,6 +201,8 @@ func newTestEnv(t *testing.T) *testEnv {
 	t.Setenv("CX_CLAUDE_JSON", te.claudeJSON)
 	t.Setenv("CX_SCRATCH", filepath.Join(root, "scratch"))
 	t.Setenv("CX_HOST", "")
+	t.Setenv("CX_REMOTE", "")
+	t.Setenv("CX_SSH_CONFIG", "")
 	t.Setenv("CX_NOW", "2026-12-19T10:00:00Z")
 	t.Setenv("PATH", te.pathDir)
 	return te

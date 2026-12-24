@@ -14,18 +14,25 @@ import (
 const layoutVersion = "1"
 
 // Init runs `cx init` (DESIGN §10): it creates a new exchange in the folder
-// opts.Share, puts the program and the skill there and installs this host. A
+// opts.Share or on the server opts.Remote, puts the program and the skill there and installs this host. A
 // folder that is an exchange already is joined and not changed.
 func Init(opts Options, w io.Writer) error {
 	in, err := newInstaller(opts, w)
 	if err != nil {
 		return err
 	}
-	if in.opts.Share == "" {
-		return errors.New("name the folder for the exchange: cx init --share PATH; every host must be able to reach it")
+	if in.opts.Share == "" && in.opts.Remote == "" {
+		return errors.New("name the folder for the exchange: cx init --share PATH; every host must be able to reach it. For a folder on a server that is reached over SSH: cx init --remote SERVER:PATH")
 	}
 	in.begin()
-	if err := in.createExchange(); err != nil {
+	if err := in.setServer(); err != nil {
+		return err
+	}
+	create := in.createExchange
+	if in.opts.Remote != "" {
+		create = in.createWithServer
+	}
+	if err := create(); err != nil {
 		return err
 	}
 	return in.setUpHost()
@@ -34,32 +41,25 @@ func Init(opts Options, w io.Writer) error {
 // createExchange makes opts.Share an exchange and leaves it in in.env.
 func (in *installer) createExchange() error {
 	root := userPath(in.env, in.opts.Share)
-	is, answered := core.LookAtShare(root, core.ShareWait)
-	if !answered {
-		return core.NoAnswer(root)
+	is, err := checkFolder(root)
+	if err != nil {
+		return err
 	}
-	in.env.ShareRoot, in.env.ShareErr = root, nil
+	if err := in.useFolder(root); err != nil {
+		return err
+	}
 	hasProgram := is && core.Exists(in.env.SharePath("bin", "VERSION"))
 	if hasProgram {
 		in.step("exchange", "%s is an exchange already; this host joins it", root)
 		return nil
 	}
 
-	// Both checks come before anything is created.
-	if !is {
-		if err := emptyFolder(root); err != nil {
-			return err
-		}
-	}
 	rel, err := findRelease(in.env, "", in.exe)
 	if err != nil {
 		return err
 	}
 	if !is && !in.opts.DryRun {
-		if err := core.MkdirShare(root); err != nil {
-			return err
-		}
-		if err := core.AtomicWrite(filepath.Join(root, core.MarkerFile), []byte(layoutVersion), 0o666); err != nil {
+		if err := makeFolder(root); err != nil {
 			return err
 		}
 	}
@@ -73,6 +73,27 @@ func (in *installer) createExchange() error {
 		return nil
 	}
 	return deploy(in.env, rel, in.w)
+}
+
+// checkFolder reports whether root is an exchange; if not, it must be able to
+// become one.
+func checkFolder(root string) (is bool, err error) {
+	is, answered := core.LookAtShare(root, core.ShareWait)
+	switch {
+	case !answered:
+		return false, core.NoAnswer(root)
+	case is:
+		return true, nil
+	}
+	return false, emptyFolder(root)
+}
+
+// makeFolder makes the checked folder root an empty exchange.
+func makeFolder(root string) error {
+	if err := core.MkdirShare(root); err != nil {
+		return err
+	}
+	return core.AtomicWrite(filepath.Join(root, core.MarkerFile), []byte(layoutVersion), 0o666)
 }
 
 // emptyFolder checks that root can become an exchange: it is empty, or does

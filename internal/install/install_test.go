@@ -192,7 +192,7 @@ func TestSchtasksArgs(t *testing.T) {
 // that runs only on mains power.
 func TestTaskXML(t *testing.T) {
 	cxw := `C:\Users\A & B\AppData\Local\claude-exchange\cxw.exe`
-	data := taskXML(cxw, testNow)
+	data := taskXML(cxw, testNow, false)
 	if data[0] != 0xFF || data[1] != 0xFE || len(data)%2 != 0 {
 		t.Fatal("not UTF-16LE with a byte order mark")
 	}
@@ -225,6 +225,9 @@ func TestTaskXML(t *testing.T) {
 	onBattery, right := taskRunsOnBattery(string(data), cxw)
 	if !onBattery || !right {
 		t.Errorf("taskRunsOnBattery(own XML) = %v, %v", onBattery, right)
+	}
+	if server := strings.ReplaceAll(string(taskXML(cxw, testNow, true)), "\x00", ""); !strings.Contains(server, "<ExecutionTimeLimit>PT6H<") {
+		t.Error("with a server the task has too little time for a slow line")
 	}
 	if ob, _ := taskRunsOnBattery("<DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries>", cxw); ob {
 		t.Error("an AC-only task counts as running on battery")

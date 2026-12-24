@@ -74,12 +74,13 @@ func sessionStart(env *core.Env, stdin io.Reader, stdout io.Writer, digest Diges
 			fmt.Fprintln(stdout, strings.TrimRight(text, "\n"))
 		}
 	}
-	if env.ShareRoot == "" {
+	if env.ShareRoot == "" && !env.LocalCopyMissing() {
 		return
 	}
 	// A digest that ran out of time (a cold cache) asks for a sync now,
-	// whenever the last one was: it fills the cache for the next start.
-	pause := true
+	// whenever the last one was: it fills the cache for the next start. So
+	// does a local copy that is gone.
+	pause := !env.LocalCopyMissing()
 	if late := filepath.Join(env.StateDir, core.NewsLateMarker); core.Exists(late) {
 		pause = false
 		_ = os.Remove(late)
@@ -92,7 +93,7 @@ func sessionStart(env *core.Env, stdin io.Reader, stdout io.Writer, digest Diges
 }
 
 func sessionEnd(env *core.Env, deps hookDeps) {
-	if env.ShareRoot == "" {
+	if env.ShareRoot == "" && !env.LocalCopyMissing() {
 		return
 	}
 	startSync(env, deps, false)

@@ -1,6 +1,7 @@
 package install
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Cir0cuit/claude-exchange/internal/core"
+	"github.com/Cir0cuit/claude-exchange/internal/remote"
 )
 
 // lowSpace is the free space below which doctor warns (DESIGN §8 status).
@@ -68,6 +70,8 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 	if err := env.RequireShare(); errors.As(err, &shareErr) && shareErr.NoAnswer {
 		c.bad("exchange not available: "+core.ShareReason(err),
 			"check the network and the server; if the server is gone for good, unmount the network drive and set share_root in "+env.ConfigPath())
+	} else if env.LocalCopyMissing() {
+		c.bad("exchange not available: "+core.ShareReason(err), "run cx sync")
 	} else if err != nil {
 		c.bad("exchange not available: "+core.ShareReason(err),
 			"mount the drive or network folder it is on, or set share_root in "+env.ConfigPath())
@@ -82,6 +86,7 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 		}
 		doctorShared(env, c)
 	}
+	doctorServer(env, c)
 
 	// Binary and version.
 	if core.Exists(env.LocalBin) {
@@ -158,6 +163,70 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 	}
 	fmt.Fprintln(w, "No problems found.")
 	return nil
+}
+
+// clockSlack is how far the clock of the server may be off. When a file was
+// changed on two hosts, the later change wins, so the clocks must be right.
+const clockSlack = 2 * time.Minute
+
+// doctorServer looks at the server now, with one connection, and tells what
+// the last sync left.
+func doctorServer(env *core.Env, c *checker) {
+	if env.RemoteErr != nil {
+		c.bad(env.RemoteErr.Error(), "correct \"remote\" in "+env.ConfigPath())
+		return
+	}
+	if !env.HasRemote() {
+		return
+	}
+	target := env.Remote.Target
+	last, synced := remote.ReadStatus(env)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	info, err := remote.Probe(ctx, env, remote.Options{})
+	switch e := remote.AsError(err); {
+	case errors.Is(err, context.DeadlineExceeded):
+		c.bad(fmt.Sprintf("server %s did not answer within 30 seconds", target.Host), "test it with: ssh "+target.Login())
+	case e != nil && e.Kind == remote.KindUnreachable:
+		// A computer away from home: the next sync catches up.
+		c.warn("%v; the work goes on here, a later sync catches up", err)
+	case e != nil && e.Fix() != "":
+		c.bad(e.Error(), e.Fix())
+	case err != nil:
+		c.bad(err.Error(), "see the message; test the connection with: ssh "+target.Login())
+	default:
+		c.ok("server %s (%s, cx %s, %d hosts)", target, info.Method, orNone(info.Version), len(info.Hosts))
+		if synced && last.LastError != "" {
+			c.warn("the last sync with it failed: %s; run cx sync", last.Problem())
+		}
+		if info.Free >= 0 && info.Free < lowSpace {
+			c.warn("only %s free on the server %s", core.HumanSize(info.Free), target.Host)
+		}
+		if off := info.ClockOff; off > clockSlack || off < -clockSlack {
+			c.warn("the clock of the server %s and the one of this host differ by %s; when a file was changed on two hosts the later change wins, so set both clocks", target.Host, off.Abs())
+		}
+	}
+	switch {
+	case !synced || last.LastSuccess.IsZero():
+		c.warn("this host was never synced with the server %s; run cx sync", target.Host)
+	case env.Now().Sub(last.LastSuccess) > staleSync:
+		c.warn("last sync with the server %s: %s", target.Host, core.FormatTime(last.LastSuccess))
+	default:
+		c.ok("last sync with the server %s: %s", target.Host, core.FormatTime(last.LastSuccess))
+	}
+	if n := len(last.Conflicts); n > 0 {
+		c.warn("%d other versions of files that were changed on two hosts at once are in %s; the skill /exchange settles them", n, env.SharePath(".conflicts"))
+	}
+	for _, n := range last.Notes {
+		c.warn("%s", n)
+	}
+}
+
+func orNone(version string) string {
+	if version == "" {
+		return "none"
+	}
+	return version
 }
 
 // doctorShared checks exchange.json. Without the file nothing is wrong.

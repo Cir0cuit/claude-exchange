@@ -4,22 +4,23 @@
 package install
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 
 	"github.com/Cir0cuit/claude-exchange/internal/core"
-	"github.com/Cir0cuit/claude-exchange/internal/mirror"
 )
 
 // Options are the flags of `cx init`, `cx install` and `cx uninstall`.
 type Options struct {
 	Host        string // --host: explicit host name
 	Share       string // --share: share root
+	Remote      string // --remote: server as [user@]host:path
+	Method      string // --method: how files go to the server
 	NoScheduler bool
 	DryRun      bool
 	// Status, when set, is printed after the first sync (app's status text).
@@ -40,6 +41,8 @@ type installer struct {
 	exe      string
 	goos     string
 	problems []string
+	// configRemote is the server in the config file, before setServer.
+	configRemote *core.RemoteConfig
 }
 
 func newInstaller(opts Options, w io.Writer) (*installer, error) {
@@ -67,7 +70,7 @@ func newInstaller(opts Options, w io.Writer) (*installer, error) {
 	if err != nil {
 		return nil, err
 	}
-	in.env = env
+	in.env, in.configRemote = env, env.Config.Remote
 	return in, nil
 }
 
@@ -111,7 +114,13 @@ func Install(opts Options, w io.Writer) error {
 
 func (in *installer) install() error {
 	in.begin()
+	if err := in.setServer(); err != nil {
+		return err
+	}
 	if err := in.resolveShare(); err != nil {
+		return err
+	}
+	if err := in.fetchServer(); err != nil {
 		return err
 	}
 	return in.setUpHost()
@@ -146,11 +155,16 @@ func (in *installer) setUpHost() error {
 	}
 	in.checkFstab()
 	in.firstSync()
+	if in.opts.Status != nil && !in.opts.DryRun {
+		fmt.Fprintln(in.w)
+		fmt.Fprintln(in.w, strings.TrimRight(in.opts.Status(in.env), "\n"))
+	}
 	return in.result()
 }
 
 // resolveShare: --share, else walk up from the program, else the share
-// already known to the config or found on a mounted partition.
+// already known to the config or found on a mounted partition; with a server
+// also its local copy (localSide).
 func (in *installer) resolveShare() error {
 	share := ""
 	switch {
@@ -164,20 +178,28 @@ func (in *installer) resolveShare() error {
 			return fmt.Errorf("%s is not an exchange: it has no %s file; to create one there, run cx init --share %s",
 				share, core.MarkerFile, quoteIfNeeded(share))
 		}
+	case in.env.HasRemote():
+		if err := in.localSide(); err != nil {
+			return err
+		}
+		in.stepExchange()
+		return nil
 	default:
 		if s, err := core.FindShareUp(in.exe); err == nil {
 			share = s
 		} else if in.env.ShareRoot != "" {
 			share = in.env.ShareRoot
 		} else {
-			return fmt.Errorf("cannot find the exchange: run cx install from <exchange>/bin, or pass --share PATH (%s)", core.ShareReason(in.env.RequireShare()))
+			return fmt.Errorf("cannot find the exchange: run cx install from <exchange>/bin, pass --share PATH, or --remote SERVER:PATH for one on a server (%s)", core.ShareReason(in.env.RequireShare()))
 		}
 	}
 	if abs, err := filepath.Abs(share); err == nil {
 		share = abs
 	}
-	in.env.ShareRoot, in.env.ShareErr = share, nil
-	in.step("exchange", "%s", share)
+	if err := in.useFolder(share); err != nil {
+		return err
+	}
+	in.stepExchange()
 	return nil
 }
 
@@ -260,12 +282,17 @@ func (in *installer) writeConfig() error {
 	// A Claude dir found through CLAUDE_CONFIG_DIR is recorded: the timer
 	// and the scheduled task do not see that variable.
 	recordClaude := in.env.ClaudeFromVar && cfg.ClaudeDir == ""
-	unchanged := core.Exists(in.env.ConfigPath()) && cfg.Host == in.env.Host && cfg.ShareRoot == in.env.ShareRoot && !recordClaude
+	share := in.env.ShareRoot
+	if cfg.Remote != nil && in.env.IsLocalCopy() {
+		share = "" // means the local copy
+	}
+	unchanged := core.Exists(in.env.ConfigPath()) && cfg.Host == in.env.Host && cfg.ShareRoot == share && !recordClaude &&
+		reflect.DeepEqual(cfg.Remote, in.configRemote)
 	if unchanged {
 		in.step("config", "%s unchanged", in.env.ConfigPath())
 		return nil
 	}
-	in.env.Config.Host, in.env.Config.ShareRoot = in.env.Host, in.env.ShareRoot
+	in.env.Config.Host, in.env.Config.ShareRoot = in.env.Host, share
 	if !in.opts.DryRun {
 		if err := in.env.SaveConfig(); err != nil {
 			return err
@@ -394,7 +421,7 @@ func (in *installer) installScheduler() {
 			in.step("scheduler", "would run: schtasks %s (a task that also runs on battery)", strings.Join(args, " "))
 			return
 		}
-		if err := core.AtomicWrite(xmlPath, taskXML(in.env.LocalBinW, in.env.Now()), 0o644); err != nil {
+		if err := core.AtomicWrite(xmlPath, taskXML(in.env.LocalBinW, in.env.Now(), in.env.HasRemote()), 0o644); err != nil {
 			in.fail("scheduler", err)
 			return
 		}
@@ -447,7 +474,7 @@ func (in *installer) installScheduler() {
 }
 
 func (in *installer) checkFstab() {
-	if in.goos != "linux" || runtime.GOOS != "linux" {
+	if in.goos != "linux" || runtime.GOOS != "linux" || in.env.IsLocalCopy() {
 		return
 	}
 	mounts, err := os.ReadFile("/proc/self/mounts")
@@ -467,31 +494,5 @@ func (in *installer) checkFstab() {
 		in.step("fstab", "%s is mounted from /etc/fstab", dir)
 	default:
 		in.step("fstab", "%s is not in /etc/fstab, so it may not be mounted after a reboot. Set that up now, not later: ask the user once, then add the mount to /etc/fstab yourself. The line for where it is mounted now:\n           %s", dir, line)
-	}
-}
-
-func (in *installer) firstSync() {
-	if in.opts.DryRun {
-		in.step("sync", "would run a first sync")
-		return
-	}
-	// An explicit --host takes the name over even when the share's
-	// host.json describes another install (see resolveHost).
-	rep, err := mirror.Run(in.env, mirror.Options{TakeOver: in.opts.Host != ""})
-	switch {
-	case errors.Is(err, mirror.ErrBusy):
-		in.step("sync", "another sync is running; skipped")
-	case err != nil:
-		in.fail("sync", err)
-	default:
-		in.step("sync", "%d copied, %d appended, %d deleted, %d unchanged, %d errors (%s)",
-			rep.Copied, rep.Appended, rep.Deleted, rep.Unchanged, rep.Errors, core.HumanSize(rep.Bytes))
-		if rep.Errors > 0 {
-			in.problems = append(in.problems, "sync")
-		}
-	}
-	if in.opts.Status != nil {
-		fmt.Fprintln(in.w)
-		fmt.Fprintln(in.w, strings.TrimRight(in.opts.Status(in.env), "\n"))
 	}
 }

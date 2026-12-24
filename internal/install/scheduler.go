@@ -92,9 +92,14 @@ func schtasksCreateArgs(xmlPath string) []string {
 
 // taskXML is the scheduled task definition: every 15 minutes, also on
 // battery (schtasks /SC MINUTE cannot turn off "start only on AC power"),
-// at most 10 minutes per run, never two at once. It is UTF-16 with a byte
+// never two at once, at most 10 minutes per run, or 6 hours when it also
+// sends to a server: a large batch must be able to finish over a slow line. It is UTF-16 with a byte
 // order mark, the encoding schtasks /XML expects.
-func taskXML(cxw string, now time.Time) []byte {
+func taskXML(cxw string, now time.Time, server bool) []byte {
+	limit := "PT10M"
+	if server {
+		limit = "PT6H"
+	}
 	var esc bytes.Buffer
 	_ = xml.EscapeText(&esc, []byte(cxw))
 	doc := `<?xml version="1.0" encoding="UTF-16"?>
@@ -123,7 +128,7 @@ func taskXML(cxw string, now time.Time) []byte {
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <StartWhenAvailable>true</StartWhenAvailable>
-    <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>
+    <ExecutionTimeLimit>` + limit + `</ExecutionTimeLimit>
     <Enabled>true</Enabled>
   </Settings>
   <Actions Context="Author">

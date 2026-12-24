@@ -32,9 +32,12 @@ Usage: cx <command> [--key value]… [--flag]
 Exchange commands (the same as the exchange_* MCP tools):
   ` + strings.Join(app.Commands(), ", ") + `
 Setup and plumbing:
-  init --share PATH [--host NAME] [--no-scheduler] [--dry-run]
-             create a new exchange in a folder and install this host
-  install [--share PATH] [--host NAME] [--no-scheduler] [--dry-run]
+  init --share PATH | --remote SERVER:PATH [--share PATH]
+       [--method auto|rsync|scp] [--host NAME] [--no-scheduler] [--dry-run]
+             create a new exchange in a folder, or on a server that is
+             reached over SSH, and install this host
+  install [--share PATH] [--remote SERVER:PATH] [--method auto|rsync|scp]
+       [--host NAME] [--no-scheduler] [--dry-run]
              join an exchange that exists
   deploy [--from DIR]
              put the release in DIR (default: the folder of this program) on
@@ -211,6 +214,8 @@ func runSetup(name string, setUp func(install.Options, io.Writer) error, argv []
 	}
 	fs.StringVar(&opts.Host, "host", "", "name of this host on the exchange (default: the operating system, e.g. fedora)")
 	fs.StringVar(&opts.Share, "share", "", share)
+	fs.StringVar(&opts.Remote, "remote", "", "folder of the exchange on a server, as [user@]host:path; host is a name that ssh knows. Without --share this host keeps a local copy of it")
+	fs.StringVar(&opts.Method, "method", "", "how files go to the server: auto, rsync or scp (default auto)")
 	fs.BoolVar(&opts.NoScheduler, "no-scheduler", false, "do not install the periodic sync")
 	fs.BoolVar(&opts.DryRun, "dry-run", false, "show what would be done")
 	if err := parseFlags(fs, argv, stderr); errors.Is(err, flag.ErrHelp) {
