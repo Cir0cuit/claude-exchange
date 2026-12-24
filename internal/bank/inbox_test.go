@@ -3,6 +3,7 @@ package bank
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -150,8 +151,8 @@ func TestInboxPutRefusesBadInput(t *testing.T) {
 
 // A put with overwrite whose copy fails leaves the existing entry intact.
 func TestInboxOverwriteFailureKeepsOldEntry(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root reads unreadable files")
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("no file is unreadable here")
 	}
 	newShare(t)
 	env := envAs(t, "fedora", "2026-12-19T10:00:00Z")

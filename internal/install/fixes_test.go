@@ -23,6 +23,9 @@ func TestSettingsSymlinkStaysALink(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
+	if st, err := os.Lstat(link); err != nil || st.Mode()&os.ModeSymlink == 0 {
+		t.Skip("symlinks do not work here")
+	}
 	res, err := updateSettings(link, "/x/claude-exchange/cx", "linux", testNow, false)
 	must(t, err)
 	if st, err := os.Lstat(link); err != nil || st.Mode()&os.ModeSymlink == 0 {
@@ -89,7 +92,7 @@ func TestDoctorWithoutScheduler(t *testing.T) {
 	_, err := runInstall(t, te, newFakeRunner(), Options{NoScheduler: true})
 	must(t, err)
 	env := te.load(t)
-	writeFile(t, te.claudeJSON, `{"mcpServers":{"exchange":{"type":"stdio","command":"`+env.LocalBin+`","args":["mcp"]}}}`)
+	writeFile(t, te.claudeJSON, `{"mcpServers":{"exchange":{"type":"stdio","command":"`+filepath.ToSlash(env.LocalBin)+`","args":["mcp"]}}}`)
 
 	for name, f := range map[string]*fakeRunner{"no units": newFakeRunner(), "no systemd": func() *fakeRunner {
 		f := newFakeRunner()

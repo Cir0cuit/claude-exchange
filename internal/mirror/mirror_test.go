@@ -111,6 +111,9 @@ func symlink(t *testing.T, target, link string) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
+	if st, err := os.Lstat(link); err != nil || st.Mode()&os.ModeSymlink == 0 {
+		t.Skip("symlinks do not work here")
+	}
 }
 
 func TestSkipList(t *testing.T) {
@@ -417,7 +420,7 @@ func TestScratch(t *testing.T) {
 	if got := read(t, f.mirrored("scratch/sess/same.txt")); got != "first" {
 		t.Errorf("same path in two scratch dirs: got %q, want the first dir's", got)
 	}
-	if os.Geteuid() != 0 && f.has("scratch/secret.txt") {
+	if os.Geteuid() != 0 && runtime.GOOS != "windows" && f.has("scratch/secret.txt") {
 		t.Error("an unreadable file was mirrored")
 	}
 

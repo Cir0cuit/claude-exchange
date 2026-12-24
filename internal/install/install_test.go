@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -51,10 +52,10 @@ func TestHostSelection(t *testing.T) {
 			want:     "myhost"},
 		{name: "collision with another host refused", config: "myhost",
 			existing: map[string]func(core.HostInfo) core.HostInfo{"myhost": func(h core.HostInfo) core.HostInfo {
-				h.OS, h.OSPretty = "windows", "Windows 11 Pro"
+				h.OS, h.OSPretty = "otheros", "Other OS 11"
 				return h
 			}},
-			wantErr: "already used on the exchange by Windows 11 Pro"},
+			wantErr: "already used on the exchange by Other OS 11"},
 		{name: "collision with another user refused", config: "myhost",
 			existing: map[string]func(core.HostInfo) core.HostInfo{"myhost": func(h core.HostInfo) core.HostInfo {
 				h.User = "root"
@@ -270,13 +271,13 @@ func TestInstallAndUninstall(t *testing.T) {
 
 	// Config, binary, skill.
 	cfg := readFile(t, filepath.Join(te.configDir, "config.json"))
-	if !strings.Contains(cfg, `"host": "`+env.Host+`"`) || !strings.Contains(cfg, te.share) {
+	if !strings.Contains(cfg, `"host": "`+env.Host+`"`) || !strings.Contains(strings.ReplaceAll(cfg, `\\`, `\`), te.share) {
 		t.Errorf("config: %s", cfg)
 	}
 	if readFile(t, env.LocalBin) != "binary v2" {
 		t.Error("binary not copied")
 	}
-	if st, _ := os.Stat(env.LocalBin); st.Mode().Perm() != 0o755 {
+	if st, _ := os.Stat(env.LocalBin); runtime.GOOS != "windows" && st.Mode().Perm() != 0o755 {
 		t.Errorf("binary mode %v", st.Mode())
 	}
 	if readFile(t, filepath.Join(te.claudeDir, "skills", "exchange", "ref", "notes.md")) != "notes\n" ||
@@ -334,7 +335,7 @@ func TestInstallAndUninstall(t *testing.T) {
 	}
 
 	// Doctor is happy once .claude.json has the server (as the CLI would write it).
-	writeFile(t, te.claudeJSON, `{"mcpServers":{"exchange":{"type":"stdio","command":"`+env.LocalBin+`","args":["mcp"]}}}`)
+	writeFile(t, te.claudeJSON, `{"mcpServers":{"exchange":{"type":"stdio","command":"`+filepath.ToSlash(env.LocalBin)+`","args":["mcp"]}}}`)
 	var doc bytes.Buffer
 	if err := doctor(te.load(t), &doc, newFakeRunner().run, "linux"); err != nil {
 		t.Fatalf("doctor after install: %v\n%s", err, doc.String())

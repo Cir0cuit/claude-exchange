@@ -3,6 +3,7 @@ package install
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -217,7 +218,11 @@ func (te *testEnv) load(t *testing.T) *core.Env {
 // fakeClaude puts a do-nothing "claude" in PATH so findClaude succeeds; the
 // fake runner never executes it.
 func (te *testEnv) fakeClaude(t *testing.T) string {
-	p := filepath.Join(te.pathDir, "claude")
+	name := "claude"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	p := filepath.Join(te.pathDir, name)
 	writeFile(t, p, "#!/bin/sh\nexit 0\n")
 	must(t, os.Chmod(p, 0o755))
 	return p
@@ -242,7 +247,7 @@ func newFakeRunner() *fakeRunner {
 func (f *fakeRunner) run(name string, args ...string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	line := strings.Join(append([]string{filepath.Base(name)}, args...), " ")
+	line := strings.Join(append([]string{strings.TrimSuffix(filepath.Base(name), ".exe")}, args...), " ")
 	f.calls = append(f.calls, line)
 	for prefix := range f.fail {
 		if strings.HasPrefix(line, prefix) {

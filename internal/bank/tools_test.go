@@ -135,7 +135,7 @@ func TestToolSaveRefusesEscapes(t *testing.T) {
 		{FileSpec{Src: file, Dest: "."}, "needs a file name"},
 		{FileSpec{Src: file, Dest: "tool.json"}, "reserved"},
 		{FileSpec{Src: file, Dest: ".prev/a.txt"}, "reserved"},
-		{FileSpec{Src: file, Dest: "a:b.txt"}, "must not contain"},
+		{FileSpec{Src: file, Dest: "sub/a:b.txt"}, "must not contain"},
 		{FileSpec{Src: "a.txt"}, "not an absolute path"},
 		{FileSpec{Src: filepath.Join(src, "missing")}, "does not exist"},
 	}
@@ -159,11 +159,11 @@ func TestToolsIndexAndQuery(t *testing.T) {
 		}
 	}
 	save(Manifest{Name: "zip-it", Description: "Pack folders", Language: "go", OS: []string{"linux", "windows"}})
-	save(Manifest{Name: "alpha", Description: "First tool", Language: "python", Notes: "needs FFMPEG"})
+	save(Manifest{Name: "alpha", Description: "First tool", Language: "python", OS: []string{"linux"}, Notes: "needs FFMPEG"})
 	if err := os.MkdirAll(env.SharePath("tools", "broken"), 0o777); err != nil {
 		t.Fatal(err)
 	}
-	save(Manifest{Name: "mid", Description: "Middle"})
+	save(Manifest{Name: "mid", Description: "Middle", OS: []string{"linux"}})
 
 	want := "- **alpha** (python; linux) — First tool\n" +
 		"- **broken** () — (no usable tool.json: " // prefix; the rest is the error

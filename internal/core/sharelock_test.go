@@ -190,7 +190,7 @@ func TestShareLockRenews(t *testing.T) {
 
 // A holder whose lock was taken over leaves the new holder's file alone.
 func TestShareLockTakenOver(t *testing.T) {
-	setDur(t, &shareLockRenew, time.Millisecond)
+	setDur(t, &shareLockRenew, 50*time.Millisecond)
 	env := lockEnv(t)
 	unlock, err := ShareLock(env, "bank")
 	if err != nil {
@@ -201,7 +201,7 @@ func TestShareLockTakenOver(t *testing.T) {
 	if err := AtomicWrite(path, []byte(theirs), 0o666); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(20 * time.Millisecond)
+	time.Sleep(150 * time.Millisecond)
 	unlock()
 	if data, _ := os.ReadFile(path); string(data) != theirs {
 		t.Errorf("the lock file of the new holder is %q", data)
