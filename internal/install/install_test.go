@@ -369,6 +369,11 @@ func TestInstallAndUninstall(t *testing.T) {
 	if readFile(t, filepath.Join(te.claudeDir, "settings.json")) != windowsSettings {
 		t.Error("uninstall did not restore settings.json")
 	}
+	for _, want := range []string{"the exchange " + te.share, "the settings " + te.configDir, "settings.json" + backupMark} {
+		if !strings.Contains(uout.String(), want) {
+			t.Errorf("the output does not name what stays: %q", want)
+		}
+	}
 	for _, p := range []string{env.LocalBin, filepath.Join(te.claudeDir, "skills", "claude-exchange"), filepath.Join(unitDir, unitTimer)} {
 		if fileExists(p) {
 			t.Errorf("%s still there", p)
@@ -498,10 +503,10 @@ func TestFstabSuggestion(t *testing.T) {
 		share, fstab, wantDir, wantLine string
 	}{
 		{"/mnt/exchange/claude-exchange", "UUID=x / btrfs defaults 0 0\n", "/mnt/exchange",
-			"UUID=ABCD1234 /mnt/exchange ntfs3 uid=1000,gid=1000,umask=022,windows_names,noatime,nofail 0 0"},
+			"UUID=ABCD1234 /mnt/exchange ntfs3 uid=1000,gid=1000,umask=077,windows_names,noatime,nofail 0 0"},
 		{"/mnt/exchange/claude-exchange", "# c\nUUID=ABCD1234 /mnt/exchange ntfs3 rw 0 0\n", "/mnt/exchange", ""},
 		{"/media/My Disk/claude-exchange", "", "/media/My Disk",
-			`/dev/sdb1 /media/My\040Disk exfat uid=1000,gid=1000,umask=022,noatime,nofail 0 0`},
+			`/dev/sdb1 /media/My\040Disk exfat uid=1000,gid=1000,umask=077,noatime,nofail 0 0`},
 		{"/home/u/claude-exchange", "", "", ""},
 		{"/tmp/x/claude-exchange", "", "", ""},
 		{"/mnt/smb/claude-exchange", "", "", ""},

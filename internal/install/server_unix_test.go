@@ -126,7 +126,7 @@ func TestServerSetup(t *testing.T) {
 	// Doctor asks the server.
 	var doc bytes.Buffer
 	_ = doctor(one.load(t), &doc, newFakeRunner().run, "linux")
-	if !strings.Contains(doc.String(), "ok       server "+target+" (scp, claude-exchange 3.0.0, 1 hosts)") {
+	if !strings.Contains(doc.String(), "ok       server "+target+" (scp, claude-exchange 3.0.0, 1 host)") {
 		t.Errorf("doctor:\n%s", doc.String())
 	}
 
@@ -320,6 +320,11 @@ func TestServerForFolderExchange(t *testing.T) {
 	}
 	if env := te.load(t); env.ShareRoot != te.share || env.Config.ShareRoot != te.share {
 		t.Errorf("exchange = %s, config %+v", env.ShareRoot, env.Config)
+	}
+	for _, want := range []string{" install --remote " + target + " --share FOLDER ", " install --remote " + target + "   (any other host)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output does not say %q:\n%s", want, out)
+		}
 	}
 	if got := remote.KnownTargets(te.share); len(got) != 1 || got[0] != target {
 		t.Errorf("KnownTargets = %q", got)

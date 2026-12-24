@@ -203,6 +203,10 @@ func renameHooks(settings *ojson.Object, known []string) {
 	}
 }
 
+// backupMark stands between the name of a settings file and the date of its
+// backup.
+const backupMark = ".bak-exchange-"
+
 // updateSettings applies editHooks to <claude dir>/settings.json. With
 // localBin == "" our hooks are removed. known are the paths of our program on
 // this host, besides localBin. The file is written only when its
@@ -267,7 +271,7 @@ func editSettings(path string, now time.Time, dryRun, create bool, edit func(*oj
 		if st, err := os.Stat(path); err == nil {
 			perm = st.Mode().Perm()
 		}
-		backup := link + ".bak-exchange-" + now.Format("20060102")
+		backup := link + backupMark + now.Format("20060102")
 		if !core.Exists(backup) {
 			if err := core.AtomicWrite(backup, orig, perm); err != nil {
 				return res, fmt.Errorf("cannot back up %s: %w", path, err)

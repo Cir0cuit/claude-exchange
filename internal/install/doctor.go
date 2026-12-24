@@ -245,7 +245,7 @@ func doctorServer(env *core.Env, c *checker) {
 	case err != nil:
 		c.bad(err.Error(), "see the message; test the connection with: ssh "+target.Login())
 	default:
-		c.ok("server %s (%s, claude-exchange %s, %d hosts)", target, info.Method, orNone(info.Version), len(info.Hosts))
+		c.ok("server %s (%s, claude-exchange %s, %s)", target, info.Method, orNone(info.Version), plural(len(info.Hosts), "host", "hosts"))
 		if synced && last.LastError != "" {
 			c.warn("the last sync with it failed: %s; run claude-exchange sync", last.Problem())
 		}

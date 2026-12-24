@@ -159,7 +159,7 @@ func (in *installer) fetchServer() error {
 		return nil
 	}
 	if in.opts.DryRun {
-		in.step("server", "would fetch what is on %s", in.env.Remote.Target)
+		in.step("server", "would fetch what is on %s; a dry run does not contact it, so the host name can still change", in.env.Remote.Target)
 		return nil
 	}
 	in.step("server", "getting the exchange from %s; the first time can take a while", in.env.Remote.Target)
@@ -228,7 +228,7 @@ func (in *installer) createWithServer() error {
 		if noRelease != nil {
 			return noRelease
 		}
-		in.step("server", "would create an exchange in %s, or join the one that is there", in.env.Remote.Target)
+		in.step("server", "would create an exchange in %s, or join the one that is there; a dry run does not contact the server", in.env.Remote.Target)
 		in.step("exchange", "would use %s on this side", in.env.ShareRoot)
 		return nil
 	}

@@ -33,8 +33,7 @@ func (in *installer) uninstall() error {
 	in.removeScheduler()
 	in.removeSkill()
 	in.removeBinary()
-	in.step("kept", "the exchange, %s and %s are left alone; delete them by hand if you no longer want them",
-		in.env.ConfigDir, in.env.StateDir)
+	in.step("kept", "%s; delete them by hand if you no longer want them", strings.Join(in.leftThere(), ", "))
 	if !in.env.HostIsDefault {
 		where := "on the exchange"
 		if in.env.HasRemote() {
@@ -43,6 +42,26 @@ func (in *installer) uninstall() error {
 		in.step("kept", "the other hosts go on listing this one; if it does not come back, delete hosts/%s %s", in.env.Host, where)
 	}
 	return in.result()
+}
+
+// leftThere names what uninstall does not delete.
+func (in *installer) leftThere() []string {
+	var left []string
+	root := in.env.ShareRoot
+	if root == "" {
+		root = in.env.Config.ShareRoot // not mounted now
+	}
+	if root != "" {
+		left = append(left, "the exchange "+root)
+	}
+	if in.env.HasRemote() {
+		left = append(left, "the exchange on the server "+in.env.Remote.Target.String())
+	}
+	left = append(left, "the settings "+in.env.ConfigDir, "the state "+in.env.StateDir)
+	if backups, _ := filepath.Glob(filepath.Join(in.env.ClaudeDir, "settings.json"+backupMark+"*")); len(backups) > 0 {
+		left = append(left, "the backups "+strings.Join(backups, ", "))
+	}
+	return left
 }
 
 func (in *installer) removeHooks() {

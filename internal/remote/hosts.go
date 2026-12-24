@@ -229,7 +229,7 @@ func (r *session) pushHost(ctx context.Context, host string) (err error) {
 		for _, p := range part {
 			r.res.BytesSent += here[p].Size
 		}
-		r.progress("sent %d of %d files of the host %s", sent, len(files.Copy), host)
+		r.progress("sent %d of %s of the host %s", sent, countFiles(len(files.Copy)), host)
 	}
 	if err := r.srv.finishHost(ctx, host, info, idLine); err != nil {
 		return err
@@ -444,10 +444,17 @@ func (r *session) bring(ctx context.Context, host string, files []string, there 
 		}
 		got += len(part) - missing
 		r.res.Fetched += len(part) - missing
-		r.progress("fetched %d of %d files of the host %s", got, len(files), host)
+		r.progress("fetched %d of %s of the host %s", got, countFiles(len(files)), host)
 		if missing > 0 {
-			return r.fault("%d files of the host %s changed on the server while they were fetched; the next sync goes on", missing, host)
+			return r.fault("%s of the host %s changed on the server while they were fetched; the next sync goes on", countFiles(missing), host)
 		}
 	}
 	return nil
+}
+
+func countFiles(n int) string {
+	if n == 1 {
+		return "1 file"
+	}
+	return fmt.Sprintf("%d files", n)
 }

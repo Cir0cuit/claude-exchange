@@ -187,11 +187,24 @@ func (in *installer) setUpHost() error {
 func (in *installer) next() {
 	fmt.Fprintln(in.w, "\nRestart Claude Code on this host: a session that runs already has neither the hooks nor the MCP server.")
 	if in.created {
-		where := "--share FOLDER (the folder of the exchange as that host sees it)"
+		fmt.Fprintln(in.w, "On every other host, unpack the release and run the program for its system, for example:")
+		const run, folder = "  ./claude-exchange-linux-amd64 install ", "--share FOLDER"
+		server := ""
 		if in.env.HasRemote() {
-			where = "--remote " + core.ShellWord(in.env.Remote.Target.String())
+			server = "--remote " + core.ShellWord(in.env.Remote.Target.String())
 		}
-		fmt.Fprintf(in.w, "On every other host, unpack the release and run the program for its system, for example: ./claude-exchange-linux-amd64 install %s\n", where)
+		switch {
+		case server == "":
+			fmt.Fprintln(in.w, run+folder)
+		case in.env.IsLocalCopy():
+			fmt.Fprintln(in.w, run+server)
+		default:
+			fmt.Fprintln(in.w, run+server+" "+folder+"   (a host that reaches the folder)")
+			fmt.Fprintln(in.w, run+server+"   (any other host)")
+		}
+		if !in.env.IsLocalCopy() {
+			fmt.Fprintln(in.w, "FOLDER is the folder of the exchange as that host sees it.")
+		}
 	}
 	if p, err := exec.LookPath("claude-exchange"); err != nil || !samePath(p, in.env.LocalBin) {
 		fmt.Fprintf(in.w, "The command claude-exchange is not on your PATH; run it as %s\n", core.ShellWord(in.env.LocalBin))
