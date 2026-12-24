@@ -472,13 +472,14 @@ func TestMigrateOldTwin(t *testing.T) {
 	h.checkMoved(t, "with the new twin")
 }
 
-func TestRenameRule(t *testing.T) {
+func TestFormerRule(t *testing.T) {
 	for rule, want := range map[string][2]string{ // the server is not known to be ours, is ours
 		"mcp__exchange__exchange_diff":       {"mcp__claude-exchange__diff", "mcp__claude-exchange__diff"},
 		"mcp__exchange__exchange_tool_save":  {"mcp__claude-exchange__tool_save", "mcp__claude-exchange__tool_save"},
 		"mcp__exchange__exchange_search(x)":  {"mcp__claude-exchange__search(x)", "mcp__claude-exchange__search(x)"},
 		"mcp__exchange__exchange_*":          {"", "mcp__claude-exchange__*"},
 		"mcp__exchange__*":                   {"", "mcp__claude-exchange__*"},
+		"mcp__exchange__sync":                {"", "mcp__claude-exchange__sync"},
 		"mcp__exchange":                      {"", "mcp__claude-exchange"},
 		"mcp__exchange__exchange_mail":       {"", ""},
 		"mcp__exchange__send":                {"", ""},
@@ -486,21 +487,117 @@ func TestRenameRule(t *testing.T) {
 		"mcp__claude-exchange__diff":         {"", ""},
 		"Bash(echo mcp__exchange__exchange)": {"", ""},
 	} {
-		for i, whole := range []bool{false, true} {
-			w := want[i]
-			if w == "" {
-				w = rule
+		for i, isOurs := range []bool{false, true} {
+			got := ""
+			if rest, ok := formerRule(rule, isOurs); ok {
+				got = serverRule + rest
 			}
-			if got := renameRule(rule, whole); got != w {
-				t.Errorf("renameRule(%q, %v) = %q, want %q", rule, whole, got, w)
+			if got != want[i] {
+				t.Errorf("formerRule(%q, %v) gives %q, want %q", rule, isOurs, got, want[i])
 			}
 		}
 	}
-	s, err := ojson.ParseObject([]byte(`{"permissions":{"allow":["mcp__exchange__exchange_diff","mcp__claude-exchange__diff"],"defaultMode":"default"}}`))
+	rules := func(edit func(*ojson.Object), list string) string {
+		s, err := ojson.ParseObject([]byte(`{"permissions":{"allow":[` + list + `],"defaultMode":"default"}}`))
+		must(t, err)
+		edit(s)
+		out, _ := ojson.MarshalCompact(s.Object("permissions").Array("allow"))
+		return strings.Trim(string(out), "[]")
+	}
+	present := func(s *ojson.Object) { presentRules(s, true) }
+	if got := rules(present, `"mcp__exchange__exchange_diff",7,"mcp__claude-exchange__diff"`); got != `7,"mcp__claude-exchange__diff"` {
+		t.Errorf("a rule that is there already: %s", got)
+	}
+	both := rules(func(s *ojson.Object) { bothRules(s, true) }, `"mcp__exchange__exchange_diff","mcp__exchange","Read"`)
+	if both != `"mcp__exchange__exchange_diff","mcp__exchange__diff","mcp__claude-exchange__diff","mcp__exchange","mcp__claude-exchange","Read"` {
+		t.Errorf("rules for both names: %s", both)
+	}
+	if again := rules(func(s *ojson.Object) { bothRules(s, true) }, both); again != both {
+		t.Errorf("the second time: %s", again)
+	}
+	if got := rules(present, both); got != `"mcp__claude-exchange__diff","mcp__claude-exchange","Read"` {
+		t.Errorf("after both: %s", got)
+	}
+}
+
+// rules are the entries of a permission list in settings.json.
+func (h *earlierHost) rules(t *testing.T, list string) string {
+	t.Helper()
+	s, err := ojson.ParseObject([]byte(h.read(filepath.Join(h.claudeDir, "settings.json"))))
 	must(t, err)
-	renamePermissions(s, true)
-	if out, _ := ojson.MarshalCompact(s); string(out) != `{"permissions":{"allow":["mcp__claude-exchange__diff"],"defaultMode":"default"}}` {
-		t.Errorf("a rule that is there already: %s", out)
+	var out []string
+	for _, r := range s.Object("permissions").Array(list) {
+		out = append(out, r.(string))
+	}
+	return strings.Join(out, " ")
+}
+
+// As long as our server has its former name, its tools have the short names
+// there, so a tool that is denied must be denied under both.
+func TestDeniedToolsStayDenied(t *testing.T) {
+	const former, both, present = "mcp__exchange__exchange_sync",
+		"mcp__exchange__exchange_sync mcp__exchange__sync mcp__claude-exchange__sync", "mcp__claude-exchange__sync"
+	for _, fail := range []string{"no claude", "claude mcp add-json", "claude mcp remove"} {
+		h := newEarlierHost(t, "linux")
+		h.fail = fail
+		if fail == "no claude" {
+			must(t, os.RemoveAll(h.pathDir))
+		}
+		for range 2 {
+			h.sync()
+			if got := h.rules(t, "deny"); got != both {
+				t.Errorf("%s: denied is %s", fail, got)
+			}
+		}
+		// The user runs the commands that the message names.
+		h.fail = ""
+		h.fakeClaude(t)
+		list, err := readServers(h.claudeJSON)
+		must(t, err)
+		if state, _ := serverState(list, mcpName, h.env); state == absent {
+			_, err = h.run("claude", mcpAddArgs(h.env.LocalBin)...)
+			must(t, err)
+		}
+		_, err = h.run("claude", mcpRemoveArgs(formerMCPName)...)
+		must(t, err)
+		h.sync()
+		if got := h.rules(t, "deny"); got != present {
+			t.Errorf("%s, then by hand: denied is %s", fail, got)
+		}
+	}
+	// Another server has the present name.
+	h := newEarlierHost(t, "linux")
+	writeFile(t, h.claudeJSON, servers(`"exchange":`+entry(h.env.FormerBins[0])+`,"claude-exchange":{"command":"/usr/bin/coins"}`))
+	h.sync()
+	if got := h.rules(t, "deny"); got != former+" mcp__exchange__sync" {
+		t.Errorf("beside another server: denied is %s", got)
+	}
+}
+
+// The user installs the new version by hand over the earlier one, before that
+// updated itself.
+func TestInstallOverEarlierVersion(t *testing.T) {
+	h := newEarlierHost(t, "linux")
+	path := filepath.Join(h.claudeDir, "settings.json")
+	writeFile(t, path, `{"permissions":{"allow":["mcp__exchange__*","mcp__exchange__exchange_remember"],"deny":["mcp__exchange"]}}`)
+	install := func(dryRun bool) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := Install(Options{run: h.run, exe: filepath.Join(h.share, "bin", "claude-exchange-linux-amd64"), goos: "linux", DryRun: dryRun}, &out); err != nil {
+			t.Fatalf("%v\n%s", err, out.String())
+		}
+		return out.String()
+	}
+	before := h.read(path)
+	if out := install(true); !strings.Contains(out, "would write the present names of the tools") || h.read(path) != before || fileExists(namesPath(h.env)) {
+		t.Errorf("dry run:\n%s\n%s", out, h.read(path))
+	}
+	out := install(false)
+	if got := h.rules(t, "allow") + ", " + h.rules(t, "deny"); got != "mcp__claude-exchange__* mcp__claude-exchange__remember, mcp__claude-exchange" {
+		t.Errorf("rules are %s\n%s", got, out)
+	}
+	if list, err := readServers(h.claudeJSON); err != nil || list.Has(formerMCPName) || !list.Has(mcpName) {
+		t.Errorf("servers: %v, %v", list.Keys(), err)
 	}
 }
 

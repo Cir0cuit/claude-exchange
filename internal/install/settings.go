@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -200,62 +199,6 @@ func renameHooks(settings *ojson.Object, known []string) {
 		}
 		if len(out) != len(list) {
 			hooks.Set(he.event, out)
-		}
-	}
-}
-
-// formerTools are the MCP tools of the versions before 1.4.0, which had
-// formerToolPrefix in front.
-var formerTools = []string{"status", "sync", "diff", "decide", "search", "sessions", "transcript", "remember", "tools", "tool_save", "handoff", "inbox"}
-
-const (
-	formerToolRule = "mcp__" + ours.FormerName + "__exchange_"
-	toolRule       = "mcp__" + ours.Name + "__"
-)
-
-// renameRule returns a permission rule for a tool of ours under its present
-// name. wholeServer says that the server with our former name is ours, so
-// that a rule for all of its tools is about them too.
-func renameRule(rule string, wholeServer bool) string {
-	if tool, ok := strings.CutPrefix(rule, formerToolRule); ok {
-		name, _, _ := strings.Cut(tool, "(")
-		if slices.Contains(formerTools, name) || (wholeServer && strings.Contains(name, "*")) {
-			return toolRule + tool
-		}
-	}
-	if wholeServer {
-		switch rule {
-		case "mcp__" + ours.FormerName:
-			return "mcp__" + ours.Name
-		case "mcp__" + ours.FormerName + "__*":
-			return toolRule + "*"
-		}
-	}
-	return rule
-}
-
-// renamePermissions applies renameRule to the permission lists, each rule at
-// its place. A rule that is in the list already is not repeated.
-func renamePermissions(settings *ojson.Object, wholeServer bool) {
-	permissions := settings.Object("permissions")
-	for _, name := range permissions.Keys() {
-		list := permissions.Array(name)
-		var out []any
-		changed := false
-		for _, v := range list {
-			if rule, ok := v.(string); ok {
-				if present := renameRule(rule, wholeServer); present != rule {
-					changed = true
-					if slices.Contains(list, any(present)) || slices.Contains(out, any(present)) {
-						continue
-					}
-					v = present
-				}
-			}
-			out = append(out, v)
-		}
-		if changed {
-			permissions.Set(name, out)
 		}
 	}
 }

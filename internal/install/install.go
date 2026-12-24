@@ -470,7 +470,7 @@ func (in *installer) registerMCP() {
 	state, current := serverState(read, mcpName, in.env)
 	if current {
 		in.step("mcp", "server %q already registered at user scope", mcpName)
-		in.removeServer(written, formerMCPName)
+		in.removeFormerServer(written, read)
 		return
 	}
 	there, _ := serverState(written, mcpName, in.env)
@@ -486,7 +486,7 @@ func (in *installer) registerMCP() {
 	}
 	if in.opts.DryRun {
 		in.step("mcp", "would run: %s", manual)
-		in.removeServer(written, formerMCPName)
+		in.removeFormerServer(written, read)
 		return
 	}
 	run := in.claudeRunner()
@@ -505,7 +505,48 @@ func (in *installer) registerMCP() {
 		msg += "; note: " + note
 	}
 	in.step("mcp", "%s", msg)
+	in.removeFormerServer(written, read)
+}
+
+// removeFormerServer removes our MCP entry from before 1.4.0, once the present
+// one is there, and gives the permission rules for its tools the present names.
+func (in *installer) removeFormerServer(written, read *ojson.Object) {
+	rec, recorded := readNames(in.env)
+	was, _ := serverState(written, formerMCPName, in.env)
+	if was == mine {
+		// First, so that no tool that is denied is allowed for a moment.
+		_, err := in.editUserSettings(func(s *ojson.Object) { bothRules(s, true) })
+		if err == nil && !in.opts.DryRun && !rec.Server {
+			rec.Server = true
+			err = rec.save(in.env)
+		}
+		if err != nil {
+			in.fail("mcp", fmt.Errorf("the server %q stays, because of the permission rules for its tools: %v", formerMCPName, err))
+			return
+		}
+	}
 	in.removeServer(written, formerMCPName)
+	if !in.opts.DryRun {
+		var err error
+		if written, err = readServers(claudeCLIJSON(in.env)); err != nil {
+			return // the next sync goes on
+		}
+		if samePath(claudeCLIJSON(in.env), in.env.ClaudeJSON) {
+			read = written
+		}
+		if ownerIn(formerMCPName, in.env, written, read) != absent {
+			return
+		}
+	} else if ownerIn(formerMCPName, in.env, written, read) == foreign {
+		return
+	}
+	changed, err := in.editUserSettings(func(s *ojson.Object) { presentRules(s, was == mine || (recorded && rec.Server)) })
+	if err != nil {
+		in.fail("mcp", fmt.Errorf("the permission rules for the tools: %v", err))
+	}
+	for _, p := range changed {
+		in.step("mcp", "%s the present names of the tools into the permission rules in %s", in.verb("wrote", "would write"), p)
+	}
 }
 
 // removeServer removes the MCP server name when servers, the entries that the

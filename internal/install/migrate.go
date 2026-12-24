@@ -39,6 +39,10 @@ type namesRecord struct {
 	Moved time.Time `json:"moved"`          // when something was moved last
 	Left  []string  `json:"left,omitempty"` // what could not be moved, and what to do
 	Told  bool      `json:"told"`           // a session start named the new names
+	// Server is true once the MCP entry with the former name was seen to be
+	// ours. After it is gone, nothing else proves whom the rules for all of
+	// its tools are about.
+	Server bool `json:"server,omitempty"`
 }
 
 func namesPath(env *core.Env) string { return filepath.Join(env.StateDir, namesFile) }
@@ -54,7 +58,11 @@ func readNames(env *core.Env) (rec namesRecord, exists bool) {
 	return rec, true
 }
 
-func (rec namesRecord) save(env *core.Env) error {
+// save writes the record. A session start may have told the names meanwhile.
+func (rec *namesRecord) save(env *core.Env) error {
+	if latest, ok := readNames(env); ok {
+		rec.Told = rec.Told || latest.Told
+	}
 	data, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
 		return err
@@ -80,8 +88,8 @@ func Migrate(env *core.Env) []string {
 // mover carries one run of Migrate.
 type mover struct {
 	*installer
+	rec        *namesRecord
 	done, left []string
-	rulesLeft  bool // the permission rules still have the former names
 }
 
 func (m *mover) moved(format string, args ...any) {
@@ -116,7 +124,8 @@ func (in *installer) migrate() []string {
 			return []string{fmt.Sprintf("Not moved to the present names: %v", err)}
 		}
 	}
-	m := &mover{installer: in}
+	before := rec
+	m := &mover{installer: in, rec: &rec}
 	for _, part := range m.parts() {
 		if !part() {
 			break
@@ -124,7 +133,6 @@ func (in *installer) migrate() []string {
 	}
 
 	hasFormer := m.hasFormer()
-	before := rec
 	now := env.Now()
 	if len(m.done) > 0 || rec.Moved.IsZero() || rec.Moved.After(now) {
 		rec.Moved = now.UTC()
@@ -135,12 +143,12 @@ func (in *installer) migrate() []string {
 		hasFormer = m.hasFormer()
 	}
 	if latest, ok := readNames(env); ok { // a session start may have told it meanwhile
-		rec.Told = latest.Told
+		rec.Told = rec.Told || latest.Told
 	}
 	switch {
 	case !hasFormer && len(rec.Left) == 0 && rec.Told:
 		_ = os.Remove(namesPath(env))
-	case !recorded || !rec.Moved.Equal(before.Moved) || !slices.Equal(rec.Left, before.Left):
+	case !recorded || rec.Server != before.Server || !rec.Moved.Equal(before.Moved) || !slices.Equal(rec.Left, before.Left):
 		if err := rec.save(env); err != nil {
 			m.keep("%v", err)
 		}
@@ -160,7 +168,6 @@ func (m *mover) parts() []func() bool {
 	return []func() bool{
 		m.moveProgram,
 		part(m.moveHooks),
-		part(m.moveRules),
 		part(m.moveScheduler),
 		part(m.moveSkill),
 		part(m.moveServer),
@@ -224,34 +231,6 @@ func (m *mover) moveHooks() {
 		m.keep("the hooks: %v", err)
 	case res.Changed:
 		m.moved("the hooks in %s", path)
-	}
-}
-
-// moveRules renames the permission rules of our tools in the user's settings.
-func (m *mover) moveRules() {
-	servers, err := readServers(m.env.ClaudeJSON)
-	state, _ := serverState(servers, formerMCPName, m.env)
-	if err != nil {
-		m.rulesLeft = true
-		m.keep("the permission rules: %v", err)
-		return
-	}
-	if other, _ := serverState(servers, mcpName, m.env); state == foreign || other == foreign {
-		return // the rules are about that server, or would be
-	}
-	for _, name := range []string{"settings.json", "settings.local.json"} {
-		path := filepath.Join(m.env.ClaudeDir, name)
-		res, err := editSettings(path, m.env.Now(), false, false, func(s *ojson.Object) error {
-			renamePermissions(s, state == mine)
-			return nil
-		})
-		switch {
-		case err != nil:
-			m.rulesLeft = true
-			m.keep("the permission rules: %v", err)
-		case res.Changed:
-			m.moved("the permission rules in %s", path)
-		}
 	}
 }
 
@@ -445,22 +424,80 @@ func setAside(dir, stateDir string) (string, error) {
 	return to, os.RemoveAll(dir)
 }
 
+// ownerIn says whose the MCP server name is in all of the lists: another
+// one's when it is that in any of them.
+func ownerIn(name string, env *core.Env, lists ...*ojson.Object) owner {
+	out := absent
+	for _, l := range lists {
+		switch state, _ := serverState(l, name, env); state {
+		case foreign:
+			return foreign
+		case mine:
+			out = mine
+		}
+	}
+	return out
+}
+
 // moveServer registers our MCP server under its present name, with what else
-// the user put into the entry, and then removes the former one.
+// the user put into the entry, and then removes the former one. The permission
+// rules for its tools have both names meanwhile, and the present ones only when
+// the former entry is gone.
 func (m *mover) moveServer() {
 	path := claudeCLIJSON(m.env)
 	servers, err := readServers(path)
+	read := servers // the file the sessions of this Claude dir read
+	if err == nil && !samePath(path, m.env.ClaudeJSON) {
+		read, err = readServers(m.env.ClaudeJSON)
+	}
 	if err != nil {
 		m.keep("the MCP server: %v", err)
 		return
 	}
-	if state, _ := serverState(servers, formerMCPName, m.env); state != mine {
-		if read, err := readServers(m.env.ClaudeJSON); err == nil {
-			if state, _ := serverState(read, formerMCPName, m.env); state == mine {
-				m.keep("the MCP server: %s", claudeJSONMismatch(m.env))
+	present := ownerIn(mcpName, m.env, servers, read)
+	switch ownerIn(formerMCPName, m.env, servers, read) {
+	case foreign:
+		return // the rules are about that server
+	case mine:
+		if !m.rec.Server {
+			m.rec.Server = true
+			if err := m.rec.save(m.env); err != nil {
+				m.keep("the MCP server: %v", err)
+				return
 			}
 		}
-		return
+		added, err := m.editUserSettings(func(s *ojson.Object) { bothRules(s, present != foreign) })
+		if err != nil {
+			m.keep("the MCP server, because of its permission rules: %v", err)
+			return
+		}
+		if !m.replaceServer(path, servers) {
+			if len(added) > 0 {
+				m.done = append(m.done, "Added permission rules with the present names of the MCP tools to "+strings.Join(added, " and ")+".")
+			}
+			return
+		}
+		present = mine
+	}
+	if present != mine {
+		return // no server has the present names
+	}
+	changed, err := m.editUserSettings(func(s *ojson.Object) { presentRules(s, m.rec.Server) })
+	if err != nil {
+		m.keep("the permission rules: %v", err)
+	}
+	for _, p := range changed {
+		m.moved("the permission rules in %s", p)
+	}
+}
+
+// replaceServer registers our server under its present name in path, whose
+// entries are servers, and removes the former entry. It reports whether that is
+// done.
+func (m *mover) replaceServer(path string, servers *ojson.Object) bool {
+	if state, _ := serverState(servers, formerMCPName, m.env); state != mine {
+		m.keep("the MCP server: %s", claudeJSONMismatch(m.env))
+		return false
 	}
 	add := mcpAddArgs(m.env.LocalBin)
 	def := servers.Object(formerMCPName)
@@ -473,21 +510,21 @@ func (m *mover) moveServer() {
 	switch {
 	case state == foreign:
 		m.keep("the MCP server: another one is registered as %q; %s", mcpName, foreignMCPFix(m.env, m.goos))
-		return
+		return false
 	case claude == "":
 		remove := manualMCPRemove(m.env, m.goos, formerMCPName)
 		if !current {
 			remove = m.manualAdd(add) + " and then: " + remove
 		}
 		m.keep("the MCP server: the claude command was not found; run: %s", remove)
-		return
+		return false
 	}
 	run := m.claudeRunner()
 	if !current {
 		if state == mine { // with an earlier path; add-json replaces nothing
 			if _, err := run(claude, mcpRemoveArgs(mcpName)...); err != nil {
 				m.keep("the MCP server: %v", err)
-				return
+				return false
 			}
 		}
 		_, err := run(claude, add...)
@@ -499,17 +536,15 @@ func (m *mover) moveServer() {
 		}
 		if err != nil {
 			m.keep("the MCP server: %v; run it by hand: %s", err, m.manualAdd(add))
-			return
+			return false
 		}
-	}
-	if m.rulesLeft {
-		return // the rules are read as ours only while the entry proves it
 	}
 	if _, err := run(claude, mcpRemoveArgs(formerMCPName)...); err != nil {
 		m.keep("the MCP server: %v; remove the former entry by hand: %s", err, manualMCPRemove(m.env, m.goos, formerMCPName))
-		return
+		return false
 	}
 	m.moved("the MCP server is %q", mcpName)
+	return true
 }
 
 // manualAdd is the command for the user that registers the server with args.

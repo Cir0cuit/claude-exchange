@@ -1446,20 +1446,25 @@ there, so a run that was stopped is finished by the next one:
    does not, nothing else is done.
 2. The hooks in `settings.json`: only the name of the program in the command
    changes. Backup and formatting as in install.
-3. The permission rules for our tools in `settings.json` and
-   `settings.local.json` of the Claude dir, each at its place:
-   `mcp__exchange__exchange_<tool>` becomes `mcp__claude-exchange__<tool>`. A
-   rule for the whole server `exchange` changes only when that entry is ours.
-   When another program has one of the two server names, no rule changes.
-4. The program in our services, then `daemon-reload`; when that fails the
+3. The program in our services, then `daemon-reload`; when that fails the
    services are put back. Whether a unit is enabled does not change. On Windows
    the scheduled task is made again for `claude-exchangew.exe`; one that was
    switched off stays off.
-5. The skill: the present one is installed, the former folder moves to `<state
+4. The skill: the present one is installed, the former folder moves to `<state
    dir>/former-skill`, because the user may have changed it.
-6. The MCP server: the entry with its other fields is added under the present
-   name through the claude CLI, `.claude.json` is read again, and only then the
-   former entry is removed.
+5. The MCP server and the permission rules for its tools in `settings.json` and
+   `settings.local.json` of the Claude dir (`install/rename.go`). First each rule
+   gets its other names beside it: `mcp__exchange__exchange_<tool>` also
+   `mcp__exchange__<tool>`, which is the tool while our server still has the
+   former name, and `mcp__claude-exchange__<tool>`. Then the entry with its other
+   fields is added under the present name through the claude CLI, `.claude.json`
+   is read again, and the former entry is removed. Only after that the rules have
+   the present name alone. So whatever fails, a tool that is denied stays denied.
+   A rule for the whole server `exchange` changes only when that entry is ours;
+   `names.json` remembers that (`server`) for a user who removes the entry by
+   hand. When another program is the server `exchange`, no rule changes; when
+   another one is `claude-exchange`, no rule gets that name. `claude-exchange
+   install` changes the rules the same way before it removes the former entry.
 
 What cannot be moved stays as it is and works; `names.json` in the state dir
 holds it with the command to run, for example when there is no claude command.
