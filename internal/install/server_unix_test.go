@@ -185,6 +185,73 @@ func TestServerSetup(t *testing.T) {
 	}
 }
 
+// A computer is cloned. The messages of cx lead both computers out of it.
+func TestServerCopiedComputer(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "claude-exchange")
+	one := newTestEnv(t)
+	t.Setenv("CX_SHARE", "")
+	one.fakeClaude(t)
+	one.serverStub(t)
+	exe := serverRelease(t, "3.0.0")
+	setVersion(t, "3.0.0")
+	rules := func(te *testEnv, now, text string) {
+		t.Helper()
+		t.Setenv("CX_CONFIG_DIR", te.configDir)
+		t.Setenv("CX_STATE_DIR", te.stateDir)
+		t.Setenv("CX_CLAUDE_DIR", te.claudeDir)
+		t.Setenv("CX_NOW", "2026-12-19T"+now+":00Z")
+		writeFile(t, filepath.Join(te.claudeDir, "CLAUDE.md"), text)
+	}
+	install := func(o Options) string {
+		t.Helper()
+		o.exe = exe
+		out, err := setup(t, doInstall, o)
+		if err != nil {
+			t.Fatalf("install: %v\n%s", err, out)
+		}
+		return out
+	}
+	rules(one, "10:00", "rules")
+	if out, err := setup(t, doInit, Options{Remote: "nas:" + root, exe: exe}); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	name := one.load(t).Host
+	top := filepath.Join(t.TempDir(), "clone")
+	if out, err := exec.Command("/bin/cp", "-a", filepath.Dir(one.home), top).CombinedOutput(); err != nil {
+		t.Fatalf("cp: %v: %s", err, out)
+	}
+	two := &testEnv{claudeDir: filepath.Join(top, "home", ".claude"), configDir: filepath.Join(top, "config"), stateDir: filepath.Join(top, "state")}
+	server := func(host, want string) {
+		t.Helper()
+		if got := readFile(t, filepath.Join(root, "hosts", host, "claude", "CLAUDE.md")); got != want {
+			t.Errorf("the server has %q of %s, want %q", got, host, want)
+		}
+	}
+
+	rules(two, "10:10", "rules of the clone")
+	install(Options{})
+	rules(one, "10:20", "rules of the first computer")
+	if out := install(Options{}); !strings.Contains(out, "cloned disk") || !strings.Contains(out, "cx install --host "+name) {
+		t.Errorf("the first computer is not told:\n%s", out)
+	}
+	server(name, "rules of the clone")
+
+	rules(two, "10:30", "rules of the clone")
+	install(Options{Host: "laptop"})
+	server("laptop", "rules of the clone")
+	rules(one, "10:40", "rules of the first computer")
+	install(Options{Host: name})
+	server(name, "rules of the first computer")
+	for i, te := range []*testEnv{two, one, two, one} {
+		text := map[*testEnv]string{one: "the first computer goes on", two: "the clone goes on"}[te]
+		rules(te, "11:0"+string(rune('0'+i)), text)
+		if out := install(Options{}); strings.Contains(out, "cloned disk") {
+			t.Errorf("told again:\n%s", out)
+		}
+		server(map[*testEnv]string{one: name, two: "laptop"}[te], text)
+	}
+}
+
 // A host stops using the server and keeps the exchange it has.
 func TestLeaveTheServer(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "claude-exchange")

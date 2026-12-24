@@ -390,7 +390,7 @@ func (r *session) run(ctx context.Context, runMirror func() error) error {
 	r.own = nil
 	if t := v.Hosts[own]; r.opts.TakeOver && mirrorErr == nil && t.ID != "" && !(r.mine().Has(t.ID) && r.mine().Wrote(t.ID, t.Gen, t.Info.LastSync)) {
 		if err := mirror.Renew(r.env, t.ID, t.Info.LastSync); err != nil {
-			back = errors.Join(back, err)
+			back = joinErrors(back, err)
 			r.opts.TakeOver = false
 		}
 		r.own = nil

@@ -1584,8 +1584,10 @@ Never sent: `.cx-*`, `.*.tmp`, `.locks`, `.remote`, `.remote-trash`,
 `memory/MEMORY.md`, `tools/INDEX.md` (written again on every host).
 
 **Tests.** `plan_test.go`: tables. `model_test.go` and `mirrormodel_test.go`:
-worlds of random edits, breaks, kills, restores and losses, after which nothing
-may be lost or come back; `CX_MODEL_SECS` plays more of them. `sync_test.go`: whole syncs with real scripts,
+worlds of random edits, breaks, kills, losses, restores of a whole side or of one
+shared folder, and two computers that take one host name from each other. After
+that nothing may be lost or come back, and only the last owner writes the name;
+`CX_MODEL_SECS` plays more of them. `sync_test.go`: whole syncs with real scripts,
 the server being a second folder, broken at every command. `server_unix_test.go`
 in `internal/install` and `sync_unix_test.go` in `internal/app`: setup and sync
 with an ssh and scp that run on the same computer. `test/remote/run.sh`: real SSH
