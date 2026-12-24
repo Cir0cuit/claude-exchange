@@ -172,6 +172,11 @@ func (m *mworld) mstep() {
 		}
 		m.agelocks(c)
 		m.say("%s: sync killed after %d ms", h, ms)
+		if len(core.OwnMirrorIDs(env.StateDir)) == 0 {
+			// The very first run did not get to its manifest: what it copied
+			// looks like files that somebody put there, which stay.
+			m.went = true
+		}
 	case k < 88: // local only
 		c.run.hook = nil
 		m.msync(c, h, func(int, bool) error { return os.ErrClosed })
