@@ -4,6 +4,13 @@
 search the conversations of the others, take over their setup, continue their work, and use the same memory and
 tools.
 
+[![MCP server and skill for Claude Code](https://img.shields.io/badge/Claude%20Code-MCP%20server%20%2B%20skill-d97757?logo=claude&logoColor=white)](https://code.claude.com/docs/en/mcp)
+[![Platforms: Linux x86-64 and ARM64, Windows x86-64](https://img.shields.io/badge/platforms-Linux%20%7C%20Linux%20ARM64%20%7C%20Windows-lightgrey)](https://github.com/Cir0cuit/claude-exchange#install)
+[![Server sync over SSH with rsync or scp](https://img.shields.io/badge/server%20sync-rsync%20%7C%20scp-orange)](https://github.com/Cir0cuit/claude-exchange/blob/main/docs/SETUPS.md)
+[![Latest release](https://img.shields.io/github/v/release/Cir0cuit/claude-exchange)](https://github.com/Cir0cuit/claude-exchange/releases)
+[![Build status](https://img.shields.io/github/actions/workflow/status/Cir0cuit/claude-exchange/ci.yml?branch=main&event=push&label=build&logo=github&logoColor=white)](https://github.com/Cir0cuit/claude-exchange/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/Cir0cuit/claude-exchange/blob/main/LICENSE)
+
 Claude Code keeps everything it knows about your work on the machine it runs on. With a laptop that starts Windows
 and Linux, a workstation and a home server, you have several Claudes, and none knows what the others did.
 claude-exchange gives them one common place: a folder all of them can reach, or a folder on a server or NAS over
