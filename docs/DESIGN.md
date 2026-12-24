@@ -180,6 +180,15 @@ can still run in a session that was open during the update, and when nothing
 changed it writes only a new `last_sync`. So a `last_sync` alone, with the
 generation of the manifest and a `cx_version` before 1.4.0, is accepted too.
 
+**A mirror that stands still.** Most runs are in the background, where nobody
+sees an error. `<state dir>/sync-error.json` holds the host, the time of the
+first run that failed and the last error, until a run works. `mirror.Problem`
+makes one sentence of it for `claude-exchange doctor` (a problem), `status` and
+the start of every session. A run that was interrupted, that found another one
+at work or that found no exchange neither writes nor removes it. When only the
+mirror on the server is refused, `refused` in `remote-status.json` does the
+same (§12).
+
 **Locks for every host: `.locks/`.** Two computers can write to one exchange at
 the same moment. Every writer of a shared area (`memory/ tools/ handoffs/
 inbox/`) holds `core.ShareLock(env, "bank")` meanwhile; `claude-exchange
@@ -828,6 +837,7 @@ returns their keys.
 | `hash-cache-2.json` | file hashes with home folder references and a skill's OS marker counts | keeps its own `hash-cache.json` |
 | `seen.json` | `announced_keys` hold `ask <id> <hash>` (§7) | a host put back on an earlier version announces once |
 | `names.json`, `former-skill/` | the move to the present names (§10, Former names) | — |
+| `sync-error.json` | why the mirror of this host stands still (§3) | — |
 | `review/last.json` | result of the last review page, mode 0600 | — |
 
 Only `seen.json` and `decisions.json` are mirrored. The one cross-host read
@@ -990,6 +1000,8 @@ New from other hosts since this host last looked: 3 to review (2 CLAUDE.md rules
   the last sync with it, what went wrong at the last try with what to do about
   it, how many changes wait here, and how many files were changed on two hosts.
   It comes from `remote-status.json`; hooks never use the network.
+- When every sync of this host fails, the header has a line `PROBLEM, tell the
+  user: …` with the reason and the command to run (`mirror.Problem`, §3).
 - The memory index is built from the files in `memory/`: one line per
   memory, those of type `feedback` (the user's rules) first, then the
   others, each part sorted by name.

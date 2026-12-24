@@ -124,7 +124,12 @@ func (r *session) syncHost(ctx context.Context, p HostPlan, there Mirror) error 
 		return r.fetchHost(ctx, p.Host, false)
 	case HostRefuse, HostGone:
 		r.settled[p.Host] = true
-		r.lasting("%s", p.Why)
+		if p.Act == HostRefuse && p.Host == r.env.Host {
+			r.refused = core.NoControls(p.Why)
+			r.note("%s", p.Why)
+		} else {
+			r.lasting("%s", p.Why)
+		}
 	}
 	return nil
 }

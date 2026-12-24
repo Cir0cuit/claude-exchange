@@ -48,6 +48,9 @@ func runStatus(env *core.Env, _ args) (string, error) {
 	}
 	b.WriteString(".\n")
 	writeServer(&b, env)
+	if s := mirror.Problem(env); s != "" {
+		b.WriteString("PROBLEM: " + s + "\n")
+	}
 
 	writeHosts(&b, env)
 	writePending(&b, env)
@@ -118,7 +121,7 @@ func writeHosts(b *strings.Builder, env *core.Env) {
 	}
 	now := env.Now()
 	b.WriteString("Hosts:\n")
-	self := false
+	self, failed := false, mirror.Problem(env) != ""
 	for _, h := range hosts {
 		label := h.Host
 		if h.Host == env.Host {
@@ -144,7 +147,9 @@ func writeHosts(b *strings.Builder, env *core.Env) {
 		if h.CxVersion != "" {
 			fmt.Fprintf(b, ", claude-exchange %s", h.CxVersion)
 		}
-		if h.Host == env.Host && (h.LastSync.IsZero() || now.Sub(h.LastSync) > staleSync) {
+		if h.Host == env.Host && failed {
+			b.WriteString(" — not written by this host now, see PROBLEM")
+		} else if h.Host == env.Host && (h.LastSync.IsZero() || now.Sub(h.LastSync) > staleSync) {
 			b.WriteString(" — mirror is old; run the sync tool")
 		}
 		b.WriteString("\n")

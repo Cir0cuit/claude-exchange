@@ -116,6 +116,7 @@ type session struct {
 	staged   bool // there may be a staging folder of ours on the server
 	free     int64
 	lasts    []string // notes for the status
+	refused  string   // why the mirror of this host is not sent
 	problems []error  // shared files that could not be written here
 
 	locked  bool             // the ShareLock "remote" is ours
@@ -739,7 +740,10 @@ func (r *session) finish(mirrorErr error) {
 	old, _ := ReadStatus(r.env)
 	now := r.env.Now()
 	s := Status{Target: res.Target, Method: res.Method, LastTry: now, LastSuccess: old.LastSuccess,
-		Waiting: res.Waiting, Conflicts: r.conflicts(), Notes: compact(r.lasts), ClockOff: r.clock}
+		Waiting: res.Waiting, Conflicts: r.conflicts(), Notes: compact(r.lasts), Refused: r.refused, ClockOff: r.clock}
+	if !r.done && s.Refused == "" {
+		s.Refused = old.Refused // nobody looked
+	}
 	if s.Method == "" {
 		s.Method = old.Method
 	}

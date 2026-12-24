@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Cir0cuit/claude-exchange/internal/core"
+	"github.com/Cir0cuit/claude-exchange/internal/mirror"
 	"github.com/Cir0cuit/claude-exchange/internal/remote"
 )
 
@@ -190,7 +191,9 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 
 	// Last sync.
 	if shareOK {
-		if h, err := core.ReadHostInfo(filepath.Join(env.HostDir(env.Host), "host.json")); err != nil || h.LastSync.IsZero() {
+		if s := mirror.Problem(env); s != "" {
+			c.bad(s, "do what the message says; it is settled when claude-exchange sync works")
+		} else if h, err := core.ReadHostInfo(filepath.Join(env.HostDir(env.Host), "host.json")); err != nil || h.LastSync.IsZero() {
 			c.bad("this host has never synced to the exchange", "run claude-exchange sync")
 		} else if age := env.Now().Sub(h.LastSync); age > staleSync {
 			c.warn("last sync %s ago (%s)", age.Round(time.Minute), core.FormatTime(h.LastSync))
@@ -257,6 +260,9 @@ func doctorServer(env *core.Env, c *checker) {
 		c.warn("last sync with the server %s: %s", target.Host, core.FormatTime(last.LastSuccess))
 	default:
 		c.ok("last sync with the server %s: %s", target.Host, core.FormatTime(last.LastSuccess))
+	}
+	if last.Refused != "" {
+		c.bad("nothing new of this host reaches the server: "+last.Refused, "do what the message says; it is settled when claude-exchange sync works")
 	}
 	if n := len(last.Conflicts); n > 0 {
 		c.warn("%s on two hosts at once; the other version is in %s; the skill /claude-exchange settles that", plural(n, "file was changed", "files were changed"), env.SharePath(".conflicts"))

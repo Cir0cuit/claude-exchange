@@ -183,8 +183,10 @@ type Status struct {
 	Waiting int `json:"waiting"`
 	// Conflicts are the copies in .conflicts/, relative to the share root.
 	Conflicts []string `json:"conflicts,omitempty"`
+	// Refused says why the mirror of this host is not sent, "" when it is.
+	Refused string `json:"refused,omitempty"`
 	// Notes are lasting facts, such as a host that was removed on the
-	// server or one that was refused.
+	// server or another host that was refused.
 	Notes []string `json:"notes,omitempty"`
 	// ClockOff is the server's clock minus this host's, in seconds.
 	ClockOff int64 `json:"clock_off,omitempty"`
@@ -271,6 +273,9 @@ func Summary(env *core.Env) string {
 		text += " Problem at the last try: " + p + "."
 	} else if s.Waiting > 0 {
 		text += " " + plural(s.Waiting, "change waits", "changes wait") + " for the next sync."
+	}
+	if s.Refused != "" {
+		text += " PROBLEM, tell the user: nothing new of this host reaches the server: " + s.Refused + "."
 	}
 	if n := len(s.Conflicts); n > 0 {
 		text += fmt.Sprintf(" %s on two hosts at once; the other version is in %s; the skill /claude-exchange settles that.",

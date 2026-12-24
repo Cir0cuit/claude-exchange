@@ -828,8 +828,8 @@ func TestCopiedHome(t *testing.T) {
 			if notes := strings.Join(res.Notes, "\n"); strings.Contains(notes, "copied home folder") != refused {
 				t.Errorf("refused is not %v: %q", refused, notes)
 			}
-			if st, _ := ReadStatus(env); refused && len(st.Notes) == 0 {
-				t.Error("the status does not say it")
+			if st, _ := ReadStatus(env); strings.Contains(st.Refused, "copied home folder") != refused || strings.Contains(Summary(env), "PROBLEM") != refused {
+				t.Errorf("refused is not %v in the status: %+v", refused, st)
 			}
 		}
 

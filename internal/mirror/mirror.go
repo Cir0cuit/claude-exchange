@@ -156,9 +156,8 @@ type run struct {
 }
 
 // Run mirrors this host's Claude data to hosts/<host>/ on the share.
-func Run(env *core.Env, opts Options) (Report, error) {
+func Run(env *core.Env, opts Options) (rep Report, err error) {
 	start := time.Now()
-	var rep Report
 	if err := env.RequireShare(); err != nil {
 		return rep, err
 	}
@@ -167,14 +166,15 @@ func Run(env *core.Env, opts Options) (Report, error) {
 			return rep, ErrBusy
 		}
 	} else {
-		unlock, err := core.Lock(env.StateDir, lockName)
-		if errors.Is(err, core.ErrLocked) {
+		unlock, lockErr := core.Lock(env.StateDir, lockName)
+		if errors.Is(lockErr, core.ErrLocked) {
 			return rep, ErrBusy
 		}
-		if err != nil {
-			return rep, err
+		if lockErr != nil {
+			return rep, lockErr
 		}
 		defer unlock()
+		defer func() { recordOutcome(env, err) }()
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

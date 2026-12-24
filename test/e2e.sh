@@ -568,6 +568,25 @@ check "deploy puts a release on the exchange" "$out" \
 	eval 'test $rc -eq 0 && test "$(cat "$NEW/bin/VERSION")" = e2e-4 && test "$(cat "$NEW/skill/VERSION")" = e2e-4 && cmp -s "$NEW/bin/$NATIVE" "$RELEASE/$NATIVE"'
 out=$(on delta "$DELTAPROG" sync); rc=$?
 check "the next sync updates the host from there" "$out" eval 'test $rc -eq 0 && cmp -s "$DELTAPROG" "$RELEASE/$NATIVE"'
+# The state of a host comes back from a backup that is older than its mirror.
+wait_syncs
+cp -r "$ROOT/delta/state" "$ROOT/delta.backup"
+for i in 1 2; do echo "Rule $i." >>"$ROOT/delta/claude/CLAUDE.md"; on delta "$DELTAPROG" sync --quiet; done
+rm -r "$ROOT/delta/state" && mv "$ROOT/delta.backup" "$ROOT/delta/state"
+echo "Rule 3." >>"$ROOT/delta/claude/CLAUDE.md"
+out=$(on delta "$DELTAPROG" sync --quiet); rc=$?
+check "a sync with an older state is refused" "$out" eval 'test $rc -ne 0 && has "$out" "restored from an older backup"'
+told() { has "$1" PROBLEM && has "$1" "nothing new of this host reaches the exchange" && has "$1" "claude-exchange install --host $SECOND"; }
+out=$(on delta "$DELTAPROG" doctor)
+check "doctor says that the host is not mirrored" "$out" eval 'told "$out" && lacks "$out" "No problems found"'
+out=$(on delta "$DELTAPROG" status)
+check "status says it too" "$out" eval 'told "$out" && has "$out" "not written by this host now"'
+out=$(echo '{"source":"startup"}' | on delta "$DELTAPROG" hook session-start)
+check "and so does the session start" "$out" told "$out"
+wait_syncs
+out=$(on delta "$NEW/bin/$NATIVE" install --host "$SECOND"); rc=$?
+check "the command in the message settles it" "$out" \
+	eval 'test $rc -eq 0 && grep -q "Rule 3" "$NEW/hosts/$SECOND/claude/CLAUDE.md" && ! has "$(on delta "$DELTAPROG" status; on delta "$DELTAPROG" doctor)" "nothing new of this host"'
 check "no lock is left on the exchange" "$(ls -A "$NEW/.locks" "$SHARE/.locks" 2>&1)" \
 	eval 'test -d "$SHARE/.locks" && test -z "$(ls -A "$SHARE/.locks")$(ls -A "$NEW/.locks")"'
 mkdir -p "$SHARE/.locks"

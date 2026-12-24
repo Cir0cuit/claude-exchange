@@ -15,6 +15,7 @@ import (
 
 	"github.com/Cir0cuit/claude-exchange/internal/bank"
 	"github.com/Cir0cuit/claude-exchange/internal/core"
+	"github.com/Cir0cuit/claude-exchange/internal/mirror"
 	"github.com/Cir0cuit/claude-exchange/internal/remote"
 )
 
@@ -56,6 +57,9 @@ func sessionStart(env *core.Env, source, cwd string, budget time.Duration) strin
 	header := headerLine(env, hostInfos)
 	if s := remote.Summary(env); s != "" {
 		header += "\n" + s
+	}
+	if s := mirror.Problem(env); s != "" {
+		header += "\nPROBLEM, tell the user: " + s
 	}
 
 	tail := ""

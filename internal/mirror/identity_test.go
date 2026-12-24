@@ -305,3 +305,48 @@ func TestFileBecomesFolder(t *testing.T) {
 		}
 	}
 }
+
+// What made a run fail is kept until one works, for doctor, status and the
+// session start.
+func TestProblem(t *testing.T) {
+	f := newFixture(t)
+	write(t, filepath.Join(f.claude, "CLAUDE.md"), "rules")
+	f.run(t, Options{})
+	id := read(t, f.mirrored(mirrorIDFile))
+	write(t, f.mirrored(mirrorIDFile), "0123456789abcdef 7\n") // another install took the name
+	fail := func(now string) string {
+		t.Helper()
+		t.Setenv("CLAUDE_EXCHANGE_NOW", now)
+		if _, err := Run(f.env(t), Options{}); err == nil {
+			t.Fatal("the run was not refused")
+		}
+		return Problem(f.env(t))
+	}
+	first := fail("2026-12-20T10:00:00Z")
+	if !strings.Contains(first, "claude-exchange install --host "+testHost) || strings.Contains(first, "\n") {
+		t.Errorf("problem = %q", first)
+	}
+	if later := fail("2026-12-22T10:00:00Z"); later != first {
+		t.Errorf("two days later: %q, want the time of the first failure", later)
+	}
+	env := f.env(t)
+	for _, err := range []error{ErrBusy, ErrInterrupted, &core.ShareError{Reason: "not mounted"}} {
+		if recordOutcome(env, err); Problem(env) != first {
+			t.Errorf("after %v: %q", err, Problem(env))
+		}
+	}
+	other := *env
+	other.Host = "another"
+	if got := Problem(&other); got != "" {
+		t.Errorf("under another name: %q", got)
+	}
+	write(t, f.mirrored(mirrorIDFile), id)
+	f.run(t, Options{DryRun: true})
+	if Problem(env) != first {
+		t.Error("a dry run changed the record")
+	}
+	f.run(t, Options{})
+	if got := Problem(env); got != "" {
+		t.Errorf("after a run that worked: %q", got)
+	}
+}

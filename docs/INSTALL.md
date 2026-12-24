@@ -71,7 +71,8 @@ when no other computer uses that name.
 **A copied home folder or a cloned disk** brings the name of the first computer
 along. Run `claude-exchange install --host NAME` with a new name on the copy, before
 its first sync if possible. `claude-exchange` stops syncing a mirror that two
-computers write and says so.
+computers write; `claude-exchange doctor`, `claude-exchange status` and every new
+session then say so.
 
 **To stop using a server** on one host: `claude-exchange install --remote none`. The
 exchange stays where it is on this side, and nothing is deleted.
