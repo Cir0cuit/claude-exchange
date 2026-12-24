@@ -192,7 +192,7 @@ func TestShapePerSource(t *testing.T) {
 			if ls[0] != wantHeader {
 				t.Errorf("header\n got %q\nwant %q", ls[0], wantHeader)
 			}
-			wantMem := "Shared memory bank (each note is " + filepath.Join(f.share, "memory", "<name>.md") +
+			wantMem := "Shared notes (each is " + filepath.Join(f.share, "memory", "<name>.md") +
 				" — read a file when it is relevant; save facts that hold on every host with the claude-exchange tool remember):"
 			if ls[1] != wantMem {
 				t.Errorf("memory header\n got %q\nwant %q", ls[1], wantMem)
@@ -778,7 +778,7 @@ func TestNewsBudget(t *testing.T) {
 	f.host("windows", time.Time{})
 	f.tool("title-card", "windows")
 	out := sessionStart(f.env, "startup", "", 0)
-	if newsOf(out) != "" || !strings.Contains(out, "Shared memory bank") {
+	if newsOf(out) != "" || !strings.Contains(out, "Shared notes") {
 		t.Errorf("over budget:\n%s", out)
 	}
 	if _, err := os.Stat(filepath.Join(f.state, "seen.json")); err == nil {

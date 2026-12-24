@@ -77,7 +77,7 @@ const (
 const (
 	TierLikely = "likely"  // the user's preferences and feedback
 	TierOther  = "other"   // the rest
-	TierInBank = "in_bank" // the shared bank has a note of this name with another text
+	TierInBank = "in_bank" // the shared notes have one of this name with another text
 )
 
 // NoteInfoOnly is the note of a record that holds no decision, only the
@@ -97,6 +97,14 @@ const (
 // HiddenGroups lists the groups of hidden config items in display order.
 func HiddenGroups() []string {
 	return []string{HiddenWorksHere, HiddenOSSpecific, HiddenNothing}
+}
+
+// HiddenCount words n hidden items of a group: "2 specific to one host".
+func HiddenCount(group string, n int) string {
+	if n == 1 && group == HiddenWorksHere {
+		group = "other version of something that already works here"
+	}
+	return fmt.Sprintf("%d %s", n, group)
 }
 
 // HiddenGroup names the group a hidden item with this reason is counted in.
@@ -1534,7 +1542,7 @@ func memTriage(ctx *triageCtx, cands []*cand) []*node {
 			it.Disposition, it.Reason, it.Why = DispHidden, ReasonOneProject, "a note of one project"
 		case c.loc != nil:
 			it.Disposition, it.Reason, it.Tier = DispInfo, ReasonMemoryNote, TierInBank
-			it.Why = "the shared bank has a note of this name with another text"
+			it.Why = "the shared notes have one of this name with another text"
 		case personal && homeProject:
 			it.Disposition, it.Reason, it.Tier = DispInfo, ReasonMemoryNote, TierLikely
 			it.Why = "a preference or feedback of the user; likely worth sharing"

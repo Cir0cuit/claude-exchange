@@ -53,8 +53,8 @@ func Sync(env *core.Env, c CLIArgs, progress func(string)) (string, error) {
 	case c.Quiet:
 		mode.again = 2 * time.Minute
 	}
-	return call(env, lookup("sync"), c.Args, func(env *core.Env, a args) (string, error) {
-		return syncNow(env, a, mode)
+	return call(env, lookup("sync"), c.Args, fromTerminal, func(env *core.Env, a request) (string, error) {
+		return syncNow(env, a.args, mode)
 	})
 }
 
@@ -67,7 +67,7 @@ func waitForSync(env *core.Env) {
 	}
 }
 
-func runSync(env *core.Env, a args) (string, error) { return syncNow(env, a, toolSync) }
+func runSync(env *core.Env, a request) (string, error) { return syncNow(env, a.args, toolSync) }
 
 func syncNow(env *core.Env, a args, mode syncMode) (string, error) {
 	var rep mirror.Report

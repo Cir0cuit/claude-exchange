@@ -28,7 +28,7 @@ const (
 var memorySections = []string{
 	"Likely worth sharing: the user's preferences and feedback",
 	"Other notes",
-	"Already in the shared bank under the same name, text differs: read the bank's note first; saving replaces it, so save again only what adds something, merged into the bank's text",
+	"Already in the shared notes under the same name, text differs: read the shared note first; saving replaces it, so save again only what adds something, merged into its text",
 	"Hidden: " + items.HiddenOneProject,
 }
 
@@ -141,7 +141,7 @@ func memoryPages(rows []memoryRow) []string {
 // memoryList prints the memory notes of other hosts that are still to sort,
 // one page at a time. Nobody is asked about them: the model sorts them and
 // saves what holds on every host. showAll also lists the notes claude-exchange left out.
-func memoryList(f items.Filter, all []items.Item, showAll bool, page int) (string, error) {
+func memoryList(f items.Filter, all []items.Item, showAll bool, page int, from caller) (string, error) {
 	var rows []memoryRow
 	toSort, later, hidden := 0, 0, 0
 	for _, it := range all {
@@ -184,7 +184,7 @@ func memoryList(f items.Filter, all []items.Item, showAll bool, page int) (strin
 	case hidden > 0 && showAll:
 		aside = append(aside, fmt.Sprintf("%d hidden: %s, listed last", hidden, items.HiddenOneProject))
 	case hidden > 0:
-		aside = append(aside, fmt.Sprintf("%d more hidden: %s; show=all lists them", hidden, items.HiddenOneProject))
+		aside = append(aside, fmt.Sprintf("%d more hidden: %s; %s lists them", hidden, items.HiddenOneProject, from.arg("show", "all")))
 	}
 	left := ""
 	if len(aside) > 0 {
@@ -194,38 +194,38 @@ func memoryList(f items.Filter, all []items.Item, showAll bool, page int) (strin
 	var b strings.Builder
 	switch {
 	case toSort == 0 && later > 0:
-		fmt.Fprintf(&b, "No memory notes of %s to sort%s. The ones left for later are listed here: when you have sorted them, record them with decide kind=memory, as before.", who, left)
+		fmt.Fprintf(&b, "No memory notes of %s to sort%s. The ones left for later are listed here: when you have sorted them, record them with %s, as before.", who, left, from.call("decide", "kind", "memory"))
 	case toSort == 0:
 		fmt.Fprintf(&b, "No memory notes of %s to sort%s.", who, left)
 	case len(f.Hosts) > 0:
-		fmt.Fprintf(&b, "%s of %s to sort%s. Do not ask the user about them: save what holds on every host with the remember tool, then record them in one call: decide kind=memory merged=[ids you saved] declined=[the other ids]. Do not use rest for this list: rest also covers the notes of the hosts this list leaves out.",
-			plural(toSort, "memory note", "memory notes"), who, left)
+		fmt.Fprintf(&b, "%s of %s to sort%s. Do not ask the user about them: save what holds on every host with the remember tool, then record them in one call: %s. Do not use rest for this list: rest also covers the notes of the hosts this list leaves out.",
+			plural(toSort, "memory note", "memory notes"), who, left, from.call("decide", "kind", "memory", "merged", "[ids you saved]", "declined", "[the other ids]"))
 	default:
-		fmt.Fprintf(&b, "%s of %s to sort%s. Do not ask the user about them: save what holds on every host with the remember tool, then record all of them in one call: decide kind=memory merged=[ids you saved] rest=declined.",
-			plural(toSort, "memory note", "memory notes"), who, left)
+		fmt.Fprintf(&b, "%s of %s to sort%s. Do not ask the user about them: save what holds on every host with the remember tool, then record all of them in one call: %s.",
+			plural(toSort, "memory note", "memory notes"), who, left, from.call("decide", "kind", "memory", "merged", "[ids you saved]", "rest", "declined"))
 	}
 	b.WriteString("\n")
 	if len(pages) == 0 {
 		return b.String(), nil
 	}
-	b.WriteString("Each line: id [type] description. One note in full: diff item=<id>; its file is in the folder named above it.\n\n")
+	b.WriteString("Each line: id [type] description. One note in full: " + from.call("diff", "item", "<id>") + "; its file is in the folder named above it.\n\n")
 	b.WriteString(pages[page-1])
 	if len(pages) > 1 {
 		if page == len(pages) {
 			fmt.Fprintf(&b, "[page %d of %d; this is the last page]\n", page, len(pages))
 		} else {
-			next := "diff kind=memory"
+			next := []string{"kind", "memory"}
 			if len(f.Hosts) > 0 {
-				next += " host=" + strings.Join(f.Hosts, ",")
+				next = append(next, "host", strings.Join(f.Hosts, ","))
 			}
 			switch {
 			case f.IncludeDecided:
-				next += " include_decided=true"
+				next = append(next, "include_decided", "true")
 			case showAll:
-				next += " show=all"
+				next = append(next, "show", "all")
 			}
-			fmt.Fprintf(&b, "[page %d of %d; next: %s page=%d. Read every page before you record anything: rest covers the notes of every page.]\n",
-				page, len(pages), next, page+1)
+			fmt.Fprintf(&b, "[page %d of %d; next: %s. Read every page before you record anything: rest covers the notes of every page.]\n",
+				page, len(pages), from.call("diff", append(next, "page", fmt.Sprint(page+1))...))
 		}
 	}
 	return b.String(), nil

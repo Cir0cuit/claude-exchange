@@ -101,7 +101,7 @@ func TestMemoryList(t *testing.T) {
 		"- memory:<here>-tool/habit [no type] Runs the tests before a commit\n" +
 		folder("windows", "C--Users-wu") +
 		"- memory:C--Users-wu/locker [project] The locker has two shelves, one for each of the two groups, and a third drawer that every…\n"
-	inBank := "Already in the shared bank under the same name, text differs: read the bank's note first; saving replaces it, so save again only what adds something, merged into the bank's text (1)\n" +
+	inBank := "Already in the shared notes under the same name, text differs: read the shared note first; saving replaces it, so save again only what adds something, merged into its text (1)\n" +
 		folder("windows", "C--Users-wu") +
 		"- memory:C--Users-wu/Tone_Rule [user] How to talk\n"
 	hidden := "Hidden: notes of one project (1)\n" +
@@ -129,7 +129,7 @@ func TestMemoryList(t *testing.T) {
 		"--- theirs (fedora) ---\n", "Prefers short answers.",
 		"Do not ask the user about memory notes.", "decide kind=memory merged=[ids you saved] rest=declined.")
 	out = w.out("diff", map[string]any{"item": "memory:C--Users-wu/Tone_Rule"})
-	wantContains(t, out, "Memory note: the shared bank has a note of this name with another text. From windows.\n", "--- diff (debian → windows) ---\n", "+Be direct and brief.")
+	wantContains(t, out, "Memory note: the shared notes have one of this name with another text. From windows.\n", "--- diff (debian → windows) ---\n", "+Be direct and brief.")
 
 	// The memory list is never part of the review list, and page belongs to it.
 	if out := w.out("diff", nil); strings.Contains(out, "memory:") || !strings.Contains(out, "Memory notes of other hosts: kind=memory.") {
@@ -343,7 +343,7 @@ func TestMemoryDecide(t *testing.T) {
 		"- memory:<here>-tool/habit [no type] Runs the tests before a commit (left for later on 2026-12-19)\n"+
 		folder("windows", "C--Users-wu")+
 		"- memory:C--Users-wu/locker [project] The locker has two shelves, one for each of the two groups, and a third drawer that every… (left for later on 2026-12-19)\n"+
-		"Already in the shared bank under the same name, text differs: read the bank's note first; saving replaces it, so save again only what adds something, merged into the bank's text (1)\n"+
+		"Already in the shared notes under the same name, text differs: read the shared note first; saving replaces it, so save again only what adds something, merged into its text (1)\n"+
 		folder("windows", "C--Users-wu")+
 		"- memory:C--Users-wu/Tone_Rule [user] How to talk (left for later on 2026-12-19)\n")
 	wantContains(t, w.out("diff", map[string]any{"kind": "memory", "include_decided": true}),
@@ -370,7 +370,7 @@ func TestMemoryDecide(t *testing.T) {
 	wantContains(t, w.out("diff", map[string]any{"kind": "memory"}), "1 memory note of other hosts to sort. ", "- memory:C--Users-wu/new-one [feedback] Likes tables\n")
 	w.bank("new-one", "Likes tables.")
 	wantText(t, w.out("decide", map[string]any{"kind": "memory", "merged": []any{"memory:C--Users-wu/new-one"}, "rest": "declined"}),
-		"No memory notes were left to record.\nAlready in the shared bank with the same text, nothing to record (1): memory:C--Users-wu/new-one.\n")
+		"No memory notes were left to record.\nAlready in the shared notes with the same text, nothing to record (1): memory:C--Users-wu/new-one.\n")
 
 	parsed, err = ParseCLI("diff", []string{"--kind", "memory", "--page", "1", "--show", "all"})
 	if err != nil || parsed.Args["page"] != 1 {

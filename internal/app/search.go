@@ -22,8 +22,8 @@ func parseSince(a args) (time.Time, error) {
 	return t, nil
 }
 
-func runSearch(env *core.Env, a args) (string, error) {
-	since, err := parseSince(a)
+func runSearch(env *core.Env, a request) (string, error) {
+	since, err := parseSince(a.args)
 	if err != nil {
 		return "", err
 	}
@@ -47,7 +47,7 @@ func runSearch(env *core.Env, a args) (string, error) {
 	var b strings.Builder
 	shareNotice(&b, env, "searched")
 	if len(hits) == 0 {
-		fmt.Fprintf(&b, "No matches for %q in %s. Try other or fewer words, or regex=true", query, areas)
+		fmt.Fprintf(&b, "No matches for %q in %s. Try other or fewer words, or %s", query, areas, a.from.arg("regex", "true"))
 		var rest []string
 		for _, area := range []string{search.InTranscripts, search.InHistory, search.InMemory, search.InTools, search.InScratch, search.InConfig} {
 			if !contains(searched, area) {
@@ -55,7 +55,11 @@ func runSearch(env *core.Env, a args) (string, error) {
 			}
 		}
 		if len(rest) > 0 {
-			fmt.Fprintf(&b, ", or in=[%s]", strings.Join(rest, ", "))
+			more := "in=[" + strings.Join(rest, ", ") + "]"
+			if a.from == fromTerminal {
+				more = "--in " + strings.Join(rest, ",")
+			}
+			b.WriteString(", or " + more)
 		}
 		b.WriteString(".\n")
 		return b.String(), nil
@@ -74,7 +78,8 @@ func runSearch(env *core.Env, a args) (string, error) {
 		fmt.Fprintf(&b, "Showing the first %d; there may be more: raise limit (max 100) or narrow with hosts, in, project or since.\n", len(hits))
 	}
 	if transcripts {
-		b.WriteString("Read a session with transcript host=<host> session=<session>; grep=<word> keeps the matching entries, from_line=<line> starts at a hit.\n")
+		fmt.Fprintf(&b, "Read a session with %s; %s keeps the matching entries, %s starts at a hit.\n",
+			a.from.call("transcript", "host", "<host>", "session", "<session>"), a.from.arg("grep", "<word>"), a.from.arg("from_line", "<line>"))
 	} else {
 		b.WriteString("Read a file with your normal file tools at the path shown.\n")
 	}
@@ -117,8 +122,8 @@ func shareNotice(b *strings.Builder, env *core.Env, what string) {
 	}
 }
 
-func runSessions(env *core.Env, a args) (string, error) {
-	since, err := parseSince(a)
+func runSessions(env *core.Env, a request) (string, error) {
+	since, err := parseSince(a.args)
 	if err != nil {
 		return "", err
 	}
@@ -187,7 +192,7 @@ func endTime(start, end time.Time) string {
 	return core.FormatTime(end)
 }
 
-func runTranscript(env *core.Env, a args) (string, error) {
+func runTranscript(env *core.Env, a request) (string, error) {
 	host, session := a.str("host"), a.str("session")
 	opts := search.RenderOpts{
 		FromLine: a.num("from_line"), MaxChars: a.num("max_chars"),
@@ -218,13 +223,14 @@ func runTranscript(env *core.Env, a args) (string, error) {
 		b.WriteString(strings.TrimRight(text, "\n") + "\n")
 	}
 	if next > 0 {
-		cont := fmt.Sprintf("transcript host=%s session=%s from_line=%d", host, session, next)
+		more := []string{"host", host, "session", session, "from_line", fmt.Sprint(next)}
 		if opts.Grep != "" {
-			cont += fmt.Sprintf(" grep=%q", opts.Grep)
+			more = append(more, "grep", opts.Grep)
 		}
 		if opts.IncludeResults {
-			cont += " results=true"
+			more = append(more, "results", "true")
 		}
+		cont := a.from.call("transcript", more...)
 		if capped {
 			cont += fmt.Sprintf(" (pages hold at most %d characters)", maxTranscriptChars)
 		}

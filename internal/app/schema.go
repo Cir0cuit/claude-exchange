@@ -277,6 +277,12 @@ func contains(list []string, s string) bool {
 	return false
 }
 
+// request is one call of a tool: its arguments and the way it came in.
+type request struct {
+	args
+	from caller
+}
+
 // args gives typed access to validated arguments.
 type args map[string]any
 

@@ -46,7 +46,7 @@ func TestStatusReviewLine(t *testing.T) {
 	write(t, filepath.Join(f.share, core.SharedFile), `{"blocked": ["suspect"], "skip": ["addon/copies", 3]}`)
 	wantContains(t, status(), core.SharedFile+` has entries that are ignored: "skip" is not a list of texts; fix the file.`)
 	write(t, filepath.Join(f.share, core.SharedFile), `{"blocked": ["suspect"], "skip": ["addon/copies", "logs-*"]}`)
-	wantContains(t, status(), "Also not mirrored, from exchange.json: addon/copies, logs-*.\n")
+	wantContains(t, status(), "Not copied, from exchange.json: addon/copies, logs-*.\n")
 
 	win := filepath.Join(f.share, "hosts", "windows", "claude")
 	write(t, filepath.Join(f.claude, "settings.json"), `{"model": "opus"}`)

@@ -33,7 +33,7 @@ type tool struct {
 	desc   string
 	hints  *Hints
 	params []param
-	run    func(env *core.Env, a args) (string, error)
+	run    func(env *core.Env, a request) (string, error)
 	narrow string // how to get shorter output, shown when it is cut
 	// positional lists the arguments the CLI fills from bare words, in order.
 	positional []string
@@ -49,7 +49,10 @@ var (
 	replaces = &Hints{Destructive: true, Idempotent: true}
 )
 
-var registry = buildRegistry()
+// registry is filled at start: the tools themselves look calls up in it.
+var registry []*tool
+
+func init() { registry = buildRegistry() }
 
 func buildRegistry() []*tool {
 	kinds := append([]string{"all"}, items.AllKinds()...)
@@ -101,7 +104,7 @@ func buildRegistry() []*tool {
 			hints: replaces, // an earlier decision and its note
 			desc: "Record what the user decided about the setup differences between their Claude Code hosts, the items that the diff tool listed, in one call: merged (after you applied them), declined and later each take a list of item ids; one id covers every host that has the item with the content that was shown, and everything that comes with it (the hooks of a skill, the setting that switches a plugin on); another version of the item on another host is not covered and is listed again by itself. Name the item itself: the id of something that only comes with it is not recorded. " +
 				"Use it once after the user answered the grouped prompt. An item the user left unticked or did not answer is undecided: put it in later, never in declined. " +
-				"Also use it once for the memory notes of other hosts, which you sort yourself (listed by the diff tool with kind=memory): kind=memory, merged for the notes you saved to the shared bank, rest=declined for every other note on the list.",
+				"Also use it once for the memory notes of other hosts, which you sort yourself (listed by the diff tool with kind=memory): kind=memory, merged for the notes you saved as shared notes, rest=declined for every other note on the list.",
 			params: []param{
 				strList("merged", "ids of the items the user approved and you have applied on this host"),
 				strList("declined", "ids of the items the user said no to; only an explicit no counts"),
@@ -304,11 +307,21 @@ func Call(env *core.Env, name string, raw map[string]any) (string, error) {
 	if t == nil {
 		return "", fmt.Errorf("%w %q; the tools are: %s", ErrUnknownTool, short(name), strings.Join(toolNames(), ", "))
 	}
-	return call(env, t, raw, t.run)
+	return call(env, t, raw, fromMCP, t.run)
+}
+
+// CallFromTerminal is Call for the command line: the calls that the output
+// suggests are written as commands.
+func CallFromTerminal(env *core.Env, name string, raw map[string]any) (string, error) {
+	t := lookup(name)
+	if t == nil {
+		return "", fmt.Errorf("%w %q", ErrUnknownTool, short(name))
+	}
+	return call(env, t, raw, fromTerminal, t.run)
 }
 
 // call checks the arguments and calls run for the tool t.
-func call(env *core.Env, t *tool, raw map[string]any, run func(*core.Env, args) (string, error)) (out string, err error) {
+func call(env *core.Env, t *tool, raw map[string]any, from caller, run func(*core.Env, request) (string, error)) (out string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			out, err = "", fmt.Errorf("internal error in %s: %s", t.name, short(fmt.Sprint(r)))
@@ -327,7 +340,7 @@ func call(env *core.Env, t *tool, raw map[string]any, run func(*core.Env, args) 
 	if env == nil {
 		return "", errors.New("no environment loaded")
 	}
-	out, err = run(env, args(a))
+	out, err = run(env, request{args(a), from})
 	if err != nil {
 		return "", plainError(err)
 	}

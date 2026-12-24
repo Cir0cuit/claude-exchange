@@ -19,7 +19,7 @@ import (
 // what does not fit is counted at its end.
 const maxInfoLine = 600
 
-func filterFor(a args) items.Filter {
+func filterFor(a request) items.Filter {
 	f := items.Filter{IncludeDecided: a.flag("include_decided")}
 	if k := a.str("kind"); k != "" {
 		f.Kinds = []string{k}
@@ -30,9 +30,9 @@ func filterFor(a args) items.Filter {
 	return f
 }
 
-func runDiff(env *core.Env, a args) (string, error) {
+func runDiff(env *core.Env, a request) (string, error) {
 	if id := a.str("item"); id != "" {
-		return diffItem(env, id, a.str("host"))
+		return diffItem(env, id, a.str("host"), a.from)
 	}
 	if err := env.RequireShare(); err != nil {
 		return "", err
@@ -47,7 +47,7 @@ func runDiff(env *core.Env, a args) (string, error) {
 	f := filterFor(a)
 	memory := len(f.Kinds) == 1 && f.Kinds[0] == items.KindMemory
 	if a.num("page") > 1 && !memory {
-		return "", fmt.Errorf("page is only for the list of memory notes (kind=memory); the other lists are never split")
+		return "", fmt.Errorf("page is only for the list of memory notes (%s); the other lists are never split", a.from.arg("kind", "memory"))
 	}
 	all, err := items.Diff(env, f)
 	if err != nil {
@@ -55,15 +55,15 @@ func runDiff(env *core.Env, a args) (string, error) {
 	}
 	showAll := a.str("show") == "all" || f.IncludeDecided
 	if memory {
-		return memoryList(f, all, showAll, a.num("page"))
+		return memoryList(f, all, showAll, a.num("page"), a.from)
 	}
-	return reviewList(env, f, all, showAll), nil
+	return reviewList(env, f, all, showAll, a.from), nil
 }
 
 // reviewList prints what claude-exchange sorted: the items to review grouped by kind,
 // then one line of information and a count of what was left out. With
 // showAll the last two are listed line by line, with the reason.
-func reviewList(env *core.Env, f items.Filter, all []items.Item, showAll bool) string {
+func reviewList(env *core.Env, f items.Filter, all []items.Item, showAll bool, from caller) string {
 	var asks, info, hidden []items.Item
 	toReview, later, infoOpen, hiddenOpen := 0, 0, 0, 0
 	groups := map[string]int{}
@@ -182,31 +182,31 @@ func reviewList(env *core.Env, f items.Filter, all []items.Item, showAll bool) s
 			b.WriteString("\n")
 		}
 		if infoOpen > 0 {
-			b.WriteString(infoLine(info) + "\n")
+			b.WriteString(infoLine(info, from) + "\n")
 		}
 		if hiddenOpen > 0 {
 			var parts []string
 			for _, g := range items.HiddenGroups() {
 				if n := groups[g]; n > 0 {
-					parts = append(parts, fmt.Sprintf("%d %s", n, g))
+					parts = append(parts, items.HiddenCount(g, n))
 				}
 			}
-			fmt.Fprintf(&b, "%d hidden (%s): show with show=all.\n", hiddenOpen, strings.Join(parts, ", "))
+			fmt.Fprintf(&b, "%d hidden (%s): show with %s.\n", hiddenOpen, strings.Join(parts, ", "), from.arg("show", "all"))
 		}
 	}
 
 	var tail []string
 	if len(all) > 0 {
-		tail = append(tail, "One item in full: diff item=<id>.")
+		tail = append(tail, "One item in full: "+from.call("diff", "item", "<id>")+".")
 	}
 	switch {
 	case toReview+later > 0:
 		tail = append(tail, "Ask the user once, in groups (skill /claude-exchange), then record every choice in one decide call.",
 			"An item the user leaves unanswered stays undecided: record it as later, never as declined.")
 	case infoOpen > 0:
-		tail = append(tail, "Tell the user what is listed for information, then note it as seen with decide dismiss_info=true.")
+		tail = append(tail, "Tell the user what is listed for information, then note it as seen with "+from.call("decide", "dismiss_info", "true")+".")
 	}
-	tail = append(tail, "Memory notes of other hosts: kind=memory.")
+	tail = append(tail, "Memory notes of other hosts: "+from.arg("kind", "memory")+".")
 	b.WriteString(strings.Join(tail, " ") + "\n")
 	return b.String()
 }
@@ -468,7 +468,7 @@ var infoReasons = []struct{ reason, label string }{
 // infoLine is the one line about the items that need no decision: the
 // reasons in a fixed order, and under each the items by kind. It is cut at
 // maxInfoLine characters.
-func infoLine(info []items.Item) string {
+func infoLine(info []items.Item, from caller) string {
 	var open []items.Item
 	for _, it := range info {
 		if !it.Decided {
@@ -537,7 +537,7 @@ func infoLine(info []items.Item) string {
 		return full
 	}
 	// Keep as many items as fit together with the note that counts the rest.
-	more := func(n int) string { return fmt.Sprintf(" … (+%d more: show=all).", n) }
+	more := func(n int) string { return fmt.Sprintf(" … (+%d more: %s).", n, from.arg("show", "all")) }
 	kept, used := 0, utf8.RuneCountInString(prefix)
 	for i, piece := range pieces {
 		if used+utf8.RuneCountInString(piece)+utf8.RuneCountInString(more(len(pieces)-i-1)) > maxInfoLine {
@@ -593,7 +593,7 @@ func dateOf(rfc string) string {
 
 // diffItem shows one item in full: what it is, why claude-exchange placed it where it
 // did, what comes with it, the content and how to apply it.
-func diffItem(env *core.Env, id, host string) (string, error) {
+func diffItem(env *core.Env, id, host string, by caller) (string, error) {
 	it, err := items.Find(env, id, host)
 	if err != nil {
 		return "", err
@@ -646,7 +646,7 @@ func diffItem(env *core.Env, id, host string) (string, error) {
 		b.WriteString("Noted as seen on " + dateOf(it.SeenBefore) + "; it changed since.\n")
 	}
 	if len(others) > 0 && it.PartOf == "" {
-		fmt.Fprintf(&b, "Another version is on %s: diff item=%s host=%s shows it. A decision covers only the version shown here; the other one is looked at again afterwards.\n", andList(others), items.Printable(it.ID), others[0])
+		fmt.Fprintf(&b, "Another version is on %s: %s shows it. A decision covers only the version shown here; the other one is looked at again afterwards.\n", andList(others), by.call("diff", "item", items.Printable(it.ID), "host", others[0]))
 	}
 
 	parts := distinctParts(it)
@@ -694,7 +694,7 @@ func diffItem(env *core.Env, id, host string) (string, error) {
 		b.WriteString("(Shortened; read the full source file above.)\n")
 	}
 	b.WriteString("---\n")
-	b.WriteString(closing(it) + "\n")
+	b.WriteString(closing(it, by) + "\n")
 	return b.String(), nil
 }
 
@@ -738,7 +738,7 @@ func detailNotes(it items.Item, parts []items.Part) []string {
 }
 
 // closing is the last line of an item's detail: what to do with it.
-func closing(it items.Item) string {
+func closing(it items.Item, from caller) string {
 	const record = "record the whole review in one decide call."
 	byName := "Bring it here only when the user asks for this item by name"
 	switch it.Kind {
@@ -749,13 +749,13 @@ func closing(it items.Item) string {
 	}
 	switch {
 	case it.Class == items.ClassBanned:
-		return "Do not install it and do not offer it to the user. The call decide dismiss_info=true notes it as seen."
+		return "Do not install it and do not offer it to the user. The call " + from.call("decide", "dismiss_info", "true") + " notes it as seen."
 	case it.Kind == items.KindMemory:
-		return "Do not ask the user about memory notes. When this one holds on every host, save it with the remember tool (name, description, body). Then record all notes in one call: decide kind=memory merged=[ids you saved] rest=declined."
+		return "Do not ask the user about memory notes. When this one holds on every host, save it with the remember tool (name, description, body). Then record all notes in one call: " + from.call("decide", "kind", "memory", "merged", "[ids you saved]", "rest", "declined") + "."
 	case it.PartOf != "":
-		return fmt.Sprintf("It is applied and recorded together with %s: see diff item=%s.", it.PartOf, it.PartOf)
+		return fmt.Sprintf("It is applied and recorded together with %s: see %s.", it.PartOf, from.call("diff", "item", it.PartOf))
 	case it.Disposition == items.DispInfo:
-		return "For information only: no decision is needed and nothing is applied. " + byName + ". The call decide dismiss_info=true notes the information items as seen."
+		return "For information only: no decision is needed and nothing is applied. " + byName + ". The call " + from.call("decide", "dismiss_info", "true") + " notes the information items as seen."
 	case it.Disposition != items.DispAsk:
 		return "claude-exchange left this out of the review: there is nothing to decide and nothing to apply. " + byName + "."
 	}
@@ -849,7 +849,7 @@ func marketplaceSource(theirs string) string {
 // lists merged, declined and later (and dismiss_info), or the older single
 // form item + decision (+ host). With kind=memory the call is about memory
 // notes only, and rest records every listed note that no list names.
-func runDecide(env *core.Env, a args) (string, error) {
+func runDecide(env *core.Env, a request) (string, error) {
 	note := strings.TrimSpace(a.raw("note"))
 	single := a.has("item") || a.has("decision") || a.has("host")
 	lists := []struct{ name, decision string }{
@@ -863,7 +863,7 @@ func runDecide(env *core.Env, a args) (string, error) {
 	var choices []items.Choice
 	switch {
 	case rest != "" && !memory:
-		return "", fmt.Errorf("rest is only for memory notes: give kind=memory with it. Items of a review are named one by one in merged, declined or later")
+		return "", fmt.Errorf("rest is only for memory notes: give %s with it. Items of a review are named one by one in merged, declined or later", a.from.arg("kind", "memory"))
 	case single && batch:
 		return "", fmt.Errorf("give either the lists merged, declined and later (a whole review), or item with decision (one item), not both")
 	case single:
@@ -894,17 +894,17 @@ func runDecide(env *core.Env, a args) (string, error) {
 			return "", fmt.Errorf("nothing to record: the lists merged, declined and later are empty")
 		}
 	case memory:
-		return "", fmt.Errorf("nothing to record: give the ids of the memory notes you saved in merged, and rest=declined for every other note on the list")
+		return "", fmt.Errorf("nothing to record: give the ids of the memory notes you saved in merged, and %s for every other note on the list", a.from.arg("rest", "declined"))
 	default:
 		return "", fmt.Errorf("nothing to record: give item ids in merged, declined or later (an item the user did not answer goes in later)")
 	}
 	if memory {
 		if a.flag("dismiss_info") {
-			return "", fmt.Errorf("dismiss_info belongs to the review of settings, skills and the like, not to memory notes; leave it out of a kind=memory call. Nothing was recorded")
+			return "", fmt.Errorf("dismiss_info belongs to the review of settings, skills and the like, not to memory notes; leave it out of a call with %s. Nothing was recorded", a.from.arg("kind", "memory"))
 		}
 		for _, c := range choices {
 			if !strings.HasPrefix(c.ID, items.KindMemory+":") {
-				return "", fmt.Errorf("kind=memory records memory notes only, and %s is not one (their ids start with \"memory:\"); record it in a call without kind. Nothing was recorded", short(c.ID))
+				return "", fmt.Errorf("%s records memory notes only, and %s is not one (their ids start with \"memory:\"); record it in a call without kind. Nothing was recorded", a.from.arg("kind", "memory"), short(c.ID))
 			}
 		}
 	}
@@ -980,11 +980,11 @@ func runDecide(env *core.Env, a args) (string, error) {
 		fmt.Fprintf(&b, "Already the same here, nothing to record (%d): %s.\n", n, strings.Join(sameHere, ", "))
 	}
 	if n := len(sameInBank); n > 0 {
-		fmt.Fprintf(&b, "Already in the shared bank with the same text, nothing to record (%d): %s.\n", n, strings.Join(sameInBank, ", "))
+		fmt.Fprintf(&b, "Already in the shared notes with the same text, nothing to record (%d): %s.\n", n, strings.Join(sameInBank, ", "))
 	}
 	if n := len(res.Incomplete); n > 0 {
-		fmt.Fprintf(&b, "Not recorded as merged for every host (%d): %s. Entries of that list are still missing here: diff item=<id> shows them under \"adds\". Add them, or record the item as later.\n",
-			n, items.Printable(strings.Join(res.Incomplete, ", ")))
+		fmt.Fprintf(&b, "Not recorded as merged for every host (%d): %s. Entries of that list are still missing here: %s shows them under \"adds\". Add them, or record the item as later.\n",
+			n, items.Printable(strings.Join(res.Incomplete, ", ")), a.from.call("diff", "item", "<id>"))
 	}
 	if n := len(res.Parts); n > 0 {
 		fmt.Fprintf(&b, "Not recorded (%d): %s.\n", n, items.PartsSentence(res.Parts))

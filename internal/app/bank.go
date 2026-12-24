@@ -28,9 +28,9 @@ func only(a args, what string, allowed ...string) error {
 	return nil
 }
 
-func runRemember(env *core.Env, a args) (string, error) {
+func runRemember(env *core.Env, a request) (string, error) {
 	if a.has("forget") {
-		if err := only(a, "forget", "forget"); err != nil {
+		if err := only(a.args, "forget", "forget"); err != nil {
 			return "", err
 		}
 		name := a.str("forget")
@@ -59,7 +59,7 @@ func runRemember(env *core.Env, a args) (string, error) {
 	return fmt.Sprintf("Saved shared memory %q (%s, %s); every host's next session lists it in its memory index.\n", m.Name, m.Type, m.Path), nil
 }
 
-func runTools(env *core.Env, a args) (string, error) {
+func runTools(env *core.Env, a request) (string, error) {
 	q := a.str("query")
 	list, err := bank.Tools(env, q)
 	if err != nil {
@@ -141,7 +141,7 @@ func toolLines(m bank.Manifest) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-func runToolSave(env *core.Env, a args) (string, error) {
+func runToolSave(env *core.Env, a request) (string, error) {
 	name := a.str("name")
 	if err := checkKebab("tool name", name); err != nil {
 		return "", err
@@ -152,12 +152,12 @@ func runToolSave(env *core.Env, a args) (string, error) {
 		SideEffects: a.raw("side_effects"), Notes: a.raw("notes"), OriginSession: a.str("origin_session"),
 		Status: a.str("status"),
 	}
-	if deps, ok := a["deps"].(map[string]any); ok {
+	if deps, ok := a.args["deps"].(map[string]any); ok {
 		d := args(deps)
 		m.Deps = bank.Deps{Python: d.list("python"), Npm: d.list("npm"), Programs: d.list("programs")}
 	}
 	var files []bank.FileSpec
-	if list, ok := a["files"].([]map[string]any); ok {
+	if list, ok := a.args["files"].([]map[string]any); ok {
 		for _, f := range list {
 			fa := args(f)
 			files = append(files, bank.FileSpec{Src: fa.str("src"), Dest: fa.str("dest")})
@@ -177,20 +177,23 @@ func runToolSave(env *core.Env, a args) (string, error) {
 		fmt.Fprintf(&b, "Skipped: %s\n", strings.Join(rep.Skipped, ", "))
 	}
 	if saved.Description == "" || (saved.Run == "" && saved.Entry == "") {
-		b.WriteString("The manifest lacks a description or run/entry; add them with tool_save name=" + saved.Name + " so other hosts know how to use it.\n")
+		b.WriteString("The manifest lacks a description or run/entry; add them with " + a.from.call("tool_save", "name", saved.Name) + " so other hosts know how to use it.\n")
 	}
 	b.WriteString("Sessions on every host find it in the list of shared tools.\n")
 	return b.String(), nil
 }
 
-func runHandoff(env *core.Env, a args) (string, error) {
+func runHandoff(env *core.Env, a request) (string, error) {
+	next := func(action string, kv ...string) string {
+		return a.from.call("handoff", append([]string{"action", action}, kv...)...)
+	}
 	switch a.str("action") {
 	case "create":
-		if err := only(a, "action=create", "action", "title", "to", "body"); err != nil {
+		if err := only(a.args, next("create"), "action", "title", "to", "body"); err != nil {
 			return "", err
 		}
 		if a.str("title") == "" || a.str("body") == "" {
-			return "", fmt.Errorf("action=create needs title and body (the brief: goal, what was done, procedure, rules, lessons)")
+			return "", fmt.Errorf("%s needs title and body (the brief: goal, what was done, procedure, rules, lessons)", next("create"))
 		}
 		to := a.str("to")
 		if to != "" && to != bank.ToAll && !core.ValidHost(to) {
@@ -206,7 +209,7 @@ func runHandoff(env *core.Env, a args) (string, error) {
 		}
 		return out, nil
 	case "list":
-		if err := only(a, "action=list", "action", "status", "to"); err != nil {
+		if err := only(a.args, next("list"), "action", "status", "to"); err != nil {
 			return "", err
 		}
 		status := a.str("status")
@@ -232,14 +235,14 @@ func runHandoff(env *core.Env, a args) (string, error) {
 			}
 			fmt.Fprintf(&b, "- %s [%s] %s → %s, %s: %s%s\n", h.ID, h.Status, h.From, h.To, dateOf(h.Created), h.Title, mark)
 		}
-		b.WriteString("Read one with handoff action=show id=<id>; when its task is done, action=close id=<id> note=<outcome>.\n")
+		fmt.Fprintf(&b, "Read one with %s; when its task is done, close it with %s.\n", next("show", "id", "<id>"), next("close", "id", "<id>", "note", "<outcome>"))
 		return b.String(), nil
 	case "show":
-		if err := only(a, "action=show", "action", "id"); err != nil {
+		if err := only(a.args, next("show"), "action", "id"); err != nil {
 			return "", err
 		}
 		if a.str("id") == "" {
-			return "", fmt.Errorf("action=show needs id (from handoff action=list)")
+			return "", fmt.Errorf("%s needs id (from %s)", next("show"), next("list"))
 		}
 		h, err := bank.HandoffGet(env, a.str("id"))
 		if err != nil {
@@ -252,15 +255,15 @@ func runHandoff(env *core.Env, a args) (string, error) {
 		}
 		fmt.Fprintf(&b, ".\nFile: %s\n---\n%s\n---\n", h.Path, strings.TrimRight(h.Body, "\n"))
 		if h.Status == bank.StatusOpen {
-			fmt.Fprintf(&b, "When the task is done, close it with handoff action=close id=%s note=<outcome>.\n", h.ID)
+			fmt.Fprintf(&b, "When the task is done, close it with %s.\n", next("close", "id", h.ID, "note", "<outcome>"))
 		}
 		return b.String(), nil
 	case "close":
-		if err := only(a, "action=close", "action", "id", "note"); err != nil {
+		if err := only(a.args, next("close"), "action", "id", "note"); err != nil {
 			return "", err
 		}
 		if a.str("id") == "" {
-			return "", fmt.Errorf("action=close needs id (from handoff action=list) and a note with the outcome")
+			return "", fmt.Errorf("%s needs id (from %s) and a note with the outcome", next("close"), next("list"))
 		}
 		h, err := bank.HandoffClose(env, a.str("id"), a.raw("note"))
 		if err != nil {
@@ -284,10 +287,13 @@ func hostKnown(env *core.Env, name string) bool {
 	return false
 }
 
-func runInbox(env *core.Env, a args) (string, error) {
+func runInbox(env *core.Env, a request) (string, error) {
+	next := func(action string, kv ...string) string {
+		return a.from.call("inbox", append([]string{"action", action}, kv...)...)
+	}
 	switch a.str("action") {
 	case "list":
-		if err := only(a, "action=list", "action", "to"); err != nil {
+		if err := only(a.args, next("list"), "action", "to"); err != nil {
 			return "", err
 		}
 		host := a.str("to")
@@ -318,11 +324,11 @@ func runInbox(env *core.Env, a args) (string, error) {
 			fmt.Fprintf(&b, "\n  %s\n", e.Path)
 		}
 		if host == env.Host {
-			b.WriteString("Copy what you need from the paths shown, then remove each handled entry with inbox action=remove name=<name>.\n")
+			fmt.Fprintf(&b, "Copy what you need from the paths shown, then remove each handled entry with %s.\n", next("remove", "name", "<name>"))
 		}
 		return b.String(), nil
 	case "put":
-		if err := only(a, "action=put", "action", "to", "paths", "note", "overwrite"); err != nil {
+		if err := only(a.args, next("put"), "action", "to", "paths", "note", "overwrite"); err != nil {
 			return "", err
 		}
 		to := a.str("to")
@@ -349,12 +355,12 @@ func runInbox(env *core.Env, a args) (string, error) {
 		}
 		return b.String(), nil
 	case "remove":
-		if err := only(a, "action=remove", "action", "name"); err != nil {
+		if err := only(a.args, next("remove"), "action", "name"); err != nil {
 			return "", err
 		}
 		name := a.str("name")
 		if name == "" {
-			return "", fmt.Errorf("action=remove needs name (as listed by inbox action=list)")
+			return "", fmt.Errorf("%s needs name (as listed by %s)", next("remove"), next("list"))
 		}
 		if err := bank.InboxRemove(env, name); err != nil {
 			return "", err

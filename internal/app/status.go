@@ -22,10 +22,10 @@ const lowSpace = 1 << 30
 // staleSync is the age after which this host's mirror counts as old.
 const staleSync = 24 * time.Hour
 
-// mirrorExclusions summarises DESIGN §3 for the status output.
-const mirrorExclusions = "Not mirrored: credentials, caches, session/telemetry/daemon state, plugin caches (only the plugin lists), *.lock *.key *.tmp *.sock files, node_modules/__pycache__/.git folders; from scratch folders: build, cache and environment folders, compiled files, files over 2 MB, and what is over the limit of 32 MB per session; .claude.json is reduced to MCP servers, usage counts and per-project tool settings."
+// whatIsCopied is where the lists of DESIGN §3 are for the reader of status.
+const whatIsCopied = "What is copied and what never is: https://github.com/Cir0cuit/claude-exchange/blob/main/docs/PRIVACY.md"
 
-func runStatus(env *core.Env, _ args) (string, error) {
+func runStatus(env *core.Env, a request) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "This host: %s (claude-exchange %s).\n", env.Host, core.Version)
 	if err := env.RequireShare(); err != nil {
@@ -52,14 +52,14 @@ func runStatus(env *core.Env, _ args) (string, error) {
 		b.WriteString("PROBLEM: " + s + "\n")
 	}
 
-	writeHosts(&b, env)
+	writeHosts(&b, env, a.from)
 	writePending(&b, env)
-	writeHandoffs(&b, env)
-	writeInbox(&b, env)
+	writeHandoffs(&b, env, a.from)
+	writeInbox(&b, env, a.from)
 
 	mems, _ := bank.Memories(env)
 	tools, _ := bank.Tools(env, "")
-	fmt.Fprintf(&b, "Shared bank: %s, %s.\n", plural(len(mems), "memory", "memories"), plural(len(tools), "tool", "tools"))
+	fmt.Fprintf(&b, "Shared: %s, %s.\n", plural(len(mems), "note", "notes"), plural(len(tools), "tool", "tools"))
 
 	shareVer := "none"
 	if data, err := os.ReadFile(env.SharePath("bin", "VERSION")); err == nil && strings.TrimSpace(string(data)) != "" {
@@ -76,10 +76,10 @@ func runStatus(env *core.Env, _ args) (string, error) {
 		b.WriteString(" (the local copy updates itself at the next session start or sync)")
 	}
 	b.WriteString(".\n")
-	b.WriteString(mirrorExclusions + "\n")
+	b.WriteString(whatIsCopied + "\n")
 	shared := env.Shared()
 	if len(shared.Skip) > 0 {
-		fmt.Fprintf(&b, "Also not mirrored, from exchange.json: %s.\n", strings.Join(shared.Skip, ", "))
+		fmt.Fprintf(&b, "Not copied, from exchange.json: %s.\n", strings.Join(shared.Skip, ", "))
 	}
 	if shared.Problem != "" {
 		fmt.Fprintf(&b, "%s %s; fix the file.\n", env.SharePath(core.SharedFile), shared.Problem)
@@ -113,7 +113,7 @@ func writeServer(b *strings.Builder, env *core.Env) {
 	}
 }
 
-func writeHosts(b *strings.Builder, env *core.Env) {
+func writeHosts(b *strings.Builder, env *core.Env, from caller) {
 	hosts, err := env.Hosts()
 	if err != nil {
 		fmt.Fprintf(b, "Hosts: cannot be listed (%v).\n", err)
@@ -150,12 +150,12 @@ func writeHosts(b *strings.Builder, env *core.Env) {
 		if h.Host == env.Host && failed {
 			b.WriteString(" — not written by this host now, see PROBLEM")
 		} else if h.Host == env.Host && (h.LastSync.IsZero() || now.Sub(h.LastSync) > staleSync) {
-			b.WriteString(" — mirror is old; run the sync tool")
+			b.WriteString(" — mirror is old; run " + from.tool("sync"))
 		}
 		b.WriteString("\n")
 	}
 	if !self {
-		fmt.Fprintf(b, "- %s (this host): not mirrored yet; run the sync tool\n", env.Host)
+		fmt.Fprintf(b, "- %s (this host): not mirrored yet; run %s\n", env.Host, from.tool("sync"))
 	}
 }
 
@@ -198,7 +198,7 @@ func reviewLine(sum items.Summary) string {
 	return line
 }
 
-func writeHandoffs(b *strings.Builder, env *core.Env) {
+func writeHandoffs(b *strings.Builder, env *core.Env, from caller) {
 	list, err := bank.HandoffList(env, bank.StatusOpen, env.Host)
 	if err != nil {
 		fmt.Fprintf(b, "Open handoffs: cannot be listed (%v).\n", err)
@@ -214,17 +214,17 @@ func writeHandoffs(b *strings.Builder, env *core.Env) {
 		b.WriteString("Open handoffs for this host: none.\n")
 		return
 	}
-	fmt.Fprintf(b, "Open handoffs for this host (%d; read with handoff action=show id=<id>):\n", len(mine))
+	fmt.Fprintf(b, "Open handoffs for this host (%d; read with %s):\n", len(mine), from.call("handoff", "action", "show", "id", "<id>"))
 	for i, h := range mine {
 		if i == 5 {
-			fmt.Fprintf(b, "- … %d more (handoff action=list)\n", len(mine)-5)
+			fmt.Fprintf(b, "- … %d more (%s)\n", len(mine)-5, from.call("handoff", "action", "list"))
 			break
 		}
 		fmt.Fprintf(b, "- %s: %s (from %s)\n", h.ID, h.Title, h.From)
 	}
 }
 
-func writeInbox(b *strings.Builder, env *core.Env) {
+func writeInbox(b *strings.Builder, env *core.Env, from caller) {
 	entries, err := bank.InboxList(env, "")
 	if err != nil {
 		fmt.Fprintf(b, "Inbox: cannot be listed (%v).\n", err)
@@ -234,7 +234,7 @@ func writeInbox(b *strings.Builder, env *core.Env) {
 		b.WriteString("Inbox: empty.\n")
 		return
 	}
-	fmt.Fprintf(b, "Inbox: %s waiting (inbox action=list).\n", plural(len(entries), "entry", "entries"))
+	fmt.Fprintf(b, "Inbox: %s waiting (%s).\n", plural(len(entries), "entry", "entries"), from.call("inbox", "action", "list"))
 }
 
 func plural(n int, one, many string) string {

@@ -67,7 +67,7 @@ func sessionStart(env *core.Env, source, cwd string, budget time.Duration) strin
 		tail = startupNews(env, budget)
 	}
 
-	memHeader := "Shared memory bank (each note is " + filepath.Join(env.ShareRoot, "memory", "<name>.md") +
+	memHeader := "Shared notes (each is " + filepath.Join(env.ShareRoot, "memory", "<name>.md") +
 		" — read a file when it is relevant; save facts that hold on every host with the claude-exchange tool remember):"
 
 	fixed := []string{header, memHeader}

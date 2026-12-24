@@ -155,7 +155,7 @@ func TestArgumentValidation(t *testing.T) {
 		{"bool as text", "sync", map[string]any{"verify": "yes"}, `true or false`},
 		{"nested unknown", "tool_save", map[string]any{"name": "t", "files": []any{map[string]any{"src": "/x", "to": "y"}}}, `unknown argument "to"`},
 		{"bad since", "search", map[string]any{"query": "x", "since": "yesterday"}, `YYYY-MM-DD`},
-		{"action arg mismatch", "handoff", map[string]any{"action": "list", "body": "b"}, `"body" is not used with action=list`},
+		{"action arg mismatch", "handoff", map[string]any{"action": "list", "body": "b"}, `"body" is not used with handoff action=list`},
 		{"not kebab", "remember", map[string]any{"name": "My Note", "description": "d", "body": "b"}, `kebab-case`},
 		{"forget plus fields", "remember", map[string]any{"forget": "a", "body": "b"}, `not used with forget`},
 		{"bad item id", "decide", map[string]any{"item": "nonsense", "decision": "merged"}, `is not an item id`},
@@ -209,7 +209,7 @@ func TestStatusAndSync(t *testing.T) {
 	wantContains(t, out, "Synced fedora to the exchange", "copied")
 	out = f.mustCall("status", nil)
 	wantContains(t, out, "Exchange: "+f.share, "Hosts:", "- fedora (this host)", "- windows [Windows 11, user u]: last sync 2026-12-18",
-		"Open handoffs for this host: none.", "Inbox: empty.", "Shared bank: 0 memories, 0 tools.", "Not mirrored:")
+		"Open handoffs for this host: none.", "Inbox: empty.", "Shared: 0 notes, 0 tools.", "docs/PRIVACY.md")
 	if strings.Contains(out, "not mirrored yet") {
 		t.Errorf("this host was synced but status says otherwise:\n%s", out)
 	}

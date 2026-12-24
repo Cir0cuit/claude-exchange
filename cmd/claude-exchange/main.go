@@ -170,7 +170,7 @@ func runTool(tool string, argv []string, stdout, stderr io.Writer) int {
 		}
 		out, err = app.Sync(env, parsed, progress)
 	} else {
-		out, err = app.Call(env, tool, parsed.Args)
+		out, err = app.CallFromTerminal(env, tool, parsed.Args)
 	}
 	if err != nil {
 		// A quiet sync (timer, logout) without the share is normal when
@@ -241,7 +241,7 @@ func runSetup(name string, setUp func(install.Options, io.Writer) error, argv []
 	fs.StringVar(&opts.Share, "share", "", share)
 	fs.StringVar(&opts.Remote, "remote", "", "folder of the exchange on a server, as [user@]host:path; host is a name that ssh knows. Without --share this host keeps a local copy of it. For install, none ends the use of a server")
 	fs.StringVar(&opts.Method, "method", "", "how files go to the server: auto, rsync or scp (default auto)")
-	fs.BoolVar(&opts.NoScheduler, "no-scheduler", false, "do not install the periodic sync")
+	fs.BoolVar(&opts.NoScheduler, "no-scheduler", false, "no sync every 15 minutes and none at logout; the session hooks still sync")
 	fs.BoolVar(&opts.DryRun, "dry-run", false, "show what would be done")
 	if err := parseFlags(fs, argv, stderr); errors.Is(err, flag.ErrHelp) {
 		return 0
@@ -249,7 +249,7 @@ func runSetup(name string, setUp func(install.Options, io.Writer) error, argv []
 		return 1
 	}
 	opts.Status = func(env *core.Env) string {
-		out, err := app.Call(env, "status", nil)
+		out, err := app.CallFromTerminal(env, "status", nil)
 		if err != nil {
 			return err.Error()
 		}

@@ -332,7 +332,7 @@ func Usage(toolName string) string {
 	}
 	if toolName == "sync" {
 		b.WriteString("  --quiet: print nothing unless there is an error; an exchange that is not available is no error then\n")
-		b.WriteString("  --wait: for logout: when another sync is running, wait for it and then sync, a minute in all\n")
+		b.WriteString("  --wait: used at logout: wait for a sync that is running, then sync; give up after one minute in total\n")
 	}
 	b.WriteString("  --json '<object>': pass every argument as one JSON object\n")
 	return b.String()

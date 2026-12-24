@@ -11,7 +11,7 @@ or another computer. Every host mirrors its Claude data to the exchange: a
 folder that all of them can reach, or a folder on a server that is reached over
 SSH. With a server the exchange here is a folder on this host, and each sync
 brings the two together. The tools of the MCP server `claude-exchange` read
-those mirrors and the shared areas (memory bank, tools, handoffs, inbox). This
+those mirrors and the shared areas (notes, tools, handoffs, inbox). This
 skill calls them by their short names: `status`, `diff`, `tool_save` and so on;
 Claude Code puts `mcp__claude-exchange__` in front. A session that was open
 during an update from an older version still has them as
@@ -186,9 +186,9 @@ user answers once, you apply and record. Never ask one question per item.
    names when the description is not enough. Save each chosen note with
    the `remember` tool (tighten it, merge duplicates, drop details of one
    host, never copy keys or passwords). For a note in the group "Already in
-   the shared bank under the same name": read the bank's note first.
-   Saving under that name replaces the bank's text, so save again only
-   when the other host's note adds something, merged into the bank's text.
+   the shared notes under the same name": read the shared note first.
+   Saving under that name replaces its text, so save again only when the
+   other host's note adds something, merged into the shared text.
    Otherwise leave it out. Then make one call:
    `decide kind=memory merged=[<ids you saved>] rest=declined`.
    Use `rest=declined` only after you read every page; `rest=later` when
@@ -207,7 +207,7 @@ user answers once, you apply and record. Never ask one question per item.
   round to confirm an adaptation: the adapted text is part of what the user
   approves.
 - Nothing is applied to this host before the user's answer. Recording
-  answers, sorting memory notes and saving them to the shared bank need no
+  answers, sorting memory notes and saving them as shared notes need no
   approval.
 - No answer is not a no. An item the user left unticked, skipped or did
   not answer is undecided and is recorded as later. `declined` is only for

@@ -179,7 +179,7 @@ func TestReviewList(t *testing.T) {
 	// filtered list.
 	out := w.out("diff", map[string]any{"kind": "setting", "host": "windows"})
 	wantContains(t, out, "1 to review on debian (from windows; kind setting). Nothing is applied until the user agrees.",
-		"Settings (1)\n- setting:worktree — ", "3 hidden (1 other versions of things that already work here, 1 specific to one host, 1 nothing to merge): show with show=all.")
+		"Settings (1)\n- setting:worktree — ", "3 hidden (1 other version of something that already works here, 1 specific to one host, 1 nothing to merge): show with show=all.")
 	if strings.Contains(out, "For information") || strings.Contains(out, "CLAUDE.md rules") {
 		t.Errorf("a list of settings shows other kinds:\n%s", out)
 	}
@@ -194,7 +194,7 @@ func TestReviewList(t *testing.T) {
 	out = w.out("diff", map[string]any{"kind": "mcp", "host": "windows"})
 	wantText(t, out, "Nothing to review on debian (from windows; kind mcp).\n"+
 		"For information, no decision needed (2): made for another OS only: MCP servers flatbed, winpanel.\n"+
-		"1 hidden (1 other versions of things that already work here): show with show=all.\n"+
+		"1 hidden (1 other version of something that already works here): show with show=all.\n"+
 		"One item in full: diff item=<id>. Tell the user what is listed for information, then note it as seen with decide dismiss_info=true. Memory notes of other hosts: kind=memory.\n")
 }
 
@@ -260,7 +260,7 @@ func TestInfoLineIsCut(t *testing.T) {
 		info = append(info, items.Item{ID: fmt.Sprintf("skill:a-windows-only-skill-%02d", i), Kind: items.KindSkill,
 			Disposition: items.DispInfo, Reason: items.ReasonOtherOSOnly, Why: "made for Windows only", Sources: []string{"windows"}})
 	}
-	line := infoLine(info)
+	line := infoLine(info, fromMCP)
 	if n := utf8.RuneCountInString(line); n > maxInfoLine {
 		t.Errorf("the line has %d characters:\n%s", n, line)
 	}
@@ -273,7 +273,7 @@ func TestInfoLineIsCut(t *testing.T) {
 		t.Errorf("%d shown + %d more, want 60:\n%s", shown, more, line)
 	}
 	// A reason without wording of its own uses the item's sentence.
-	line = infoLine([]items.Item{{ID: "agent:x.md", Kind: items.KindAgent, Disposition: items.DispInfo, Reason: "some_new_reason", Why: "a new reason", Sources: []string{"fedora"}}})
+	line = infoLine([]items.Item{{ID: "agent:x.md", Kind: items.KindAgent, Disposition: items.DispInfo, Reason: "some_new_reason", Why: "a new reason", Sources: []string{"fedora"}}}, fromMCP)
 	if line != "For information, no decision needed (1): a new reason: agent x.md." {
 		t.Errorf("line = %q", line)
 	}
