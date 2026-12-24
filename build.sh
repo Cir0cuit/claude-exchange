@@ -65,7 +65,7 @@ build() {
     cp -R skill/exchange "$RELEASE/skill/exchange"
     local doc
     for doc in README.md docs/INSTALL.md LICENSE; do
-        if [[ -f $doc ]]; then cp "$doc" "$RELEASE/"; fi
+        cp "$doc" "$RELEASE/" || die "$doc is missing; the release holds it"
     done
     # VERSION is written last: a folder without it cannot be deployed, so a
     # build that failed half way never reaches the exchange.
@@ -127,8 +127,7 @@ deploy() {
     snap=$(mktemp -d)
     trap 'rm -rf "$snap"' EXIT
     mkdir "$snap/src"
-    cp -R go.mod cmd internal skill docs test build.sh LICENSE "$snap/src/"
-    if [[ -f README.md ]]; then cp README.md "$snap/src/"; fi
+    cp -R go.mod cmd internal skill docs test build.sh README.md LICENSE "$snap/src/"
     replace_dir "$snap/src" "$share/src"
     echo "source:    $share/src"
 

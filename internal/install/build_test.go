@@ -57,6 +57,7 @@ func newBuildTree(t *testing.T) *buildTree {
 		"cmd/cx/main.go":          "package main\n",
 		"internal/core/x.go":      "package core\n",
 		"LICENSE":                 "licence\n",
+		"README.md":               "readme\n",
 		"docs/INSTALL.md":         "install v2\n",
 		"test/e2e.sh":             "test\n",
 		"skill/exchange/SKILL.md": "skill v2\n",
@@ -207,7 +208,7 @@ func TestReleaseArchives(t *testing.T) {
 	}
 
 	want := []string{
-		"claude-exchange/", "claude-exchange/INSTALL.md", "claude-exchange/LICENSE", "claude-exchange/VERSION",
+		"claude-exchange/", "claude-exchange/INSTALL.md", "claude-exchange/LICENSE", "claude-exchange/README.md", "claude-exchange/VERSION",
 		"claude-exchange/cx-linux-amd64", "claude-exchange/cx-linux-arm64",
 		"claude-exchange/cx-windows-amd64.exe", "claude-exchange/cxw-windows-amd64.exe",
 		"claude-exchange/skill/", "claude-exchange/skill/exchange/", "claude-exchange/skill/exchange/SKILL.md",
@@ -228,11 +229,10 @@ func TestReleaseArchives(t *testing.T) {
 	if again := build(); again != sums {
 		t.Errorf("a second build differs:\n%s\nfirst:\n%s", again, sums)
 	}
-	// A README in the root becomes part of the release.
-	writeFile(t, filepath.Join(bt.dir, "README.md"), "readme\n")
-	build()
-	if got := readFile(t, filepath.Join(dist, "claude-exchange", "README.md")); got != "readme\n" {
-		t.Errorf("README.md holds %q", got)
+	// A release without one of its documents is not built.
+	must(t, os.Remove(filepath.Join(bt.dir, "README.md")))
+	if out, err := bt.run(t, nil, "2.0.0"); err == nil || !strings.Contains(out, "README.md is missing") {
+		t.Errorf("build without README.md: %v\n%s", err, out)
 	}
 }
 

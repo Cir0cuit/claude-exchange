@@ -1,33 +1,115 @@
-# Installing claude-exchange on this OS
+# Install claude-exchange
 
-This file is for a Claude Code session on an operating system where the
-exchange is not installed yet. Follow it step by step and report each result
-to the user. You carry out every step yourself, in this order, the mount of
-the shared partition included. Commands that need administrator rights need
-the user's yes first: ask once, as step 1 says, then run them yourself.
+For a person or for a Claude Code session. A session carries out the steps
+itself and reports each result; it asks the user once before it uses
+administrator rights.
 
-The exchange folder is `claude-exchange` at the top of a partition labelled
-`SHARED`. Below, `<share>` means that folder, for example
-`/mnt/shared/claude-exchange` on Linux or `E:\claude-exchange` on Windows.
+A *host* is one Claude Code install: an operating system on a computer. The
+*exchange* is the folder that connects the hosts. It can be
 
-## 1. Check the shared partition
+- a folder that every host can reach: a partition that the operating systems of
+  one computer share, or a mounted network drive, or
+- a folder on a server that is reached over SSH, for example a NAS.
 
-The partition must be mounted and writable.
+Below, `cx` stands for the program of the release: `./cx-linux-amd64`,
+`./cx-linux-arm64` or `.\cx-windows-amd64.exe` in the unpacked folder.
+
+## 1. Prepare the place
+
+- **Server**: `ssh -o BatchMode=yes nas true` must work without a question,
+  with `nas` being a name from `~/.ssh/config` or `user@address`. Port, key and
+  user belong into that file. The folder above the new one must exist.
+- **Network drive**: mount it on every host, always at the same place, before
+  Claude Code starts.
+- **Shared partition**: see "A partition for several operating systems" below.
+
+Use a folder on a server either over SSH or as a network drive, not both.
+
+## 2. Create the exchange, once, on the first host
+
+    cx init --share /mnt/data/claude-exchange
+    cx init --remote nas:/share/claude-exchange
+
+One of the two lines. The folder must be new or empty. With `--remote` this
+host keeps a local copy; add `--share FOLDER` to sync a folder exchange with
+the server, for example a shared partition that other computers join through the
+server.
+
+## 3. Join from every other host
+
+Unpack the release there too, then run the same form:
+
+    cx install --share /mnt/data/claude-exchange
+    cx install --remote nas:/share/claude-exchange
+
+## 4. Check
+
+1. Run the doctor with the installed program: Linux
+   `~/.local/share/claude-exchange/cx doctor`, Windows
+   `%LOCALAPPDATA%\claude-exchange\cx.exe doctor`. Every `PROBLEM` comes with
+   its fix.
+2. Restart Claude Code: hooks and MCP servers load at session start. The new
+   session starts with a `[claude-exchange]` block.
+3. Run `/exchange` in it for the first comparison.
+
+## Options of init and install
+
+- `--host NAME`: the name of this host. Without it the name is the operating
+  system (`fedora`, `windows`, with `-root` for root). When the exchange has an
+  entry of that name already, the computer's name is added, or a number.
+- `--method auto|rsync|scp`: how files go to the server.
+- `--no-scheduler`: no sync every 15 minutes; the session hooks still sync.
+- `--dry-run`: show what would be done.
+
+Both can be run again at any time; every step checks first.
+
+**After a new installation of a computer** its old entry is still on the
+exchange. `cx install --host NAME` with the old name takes it over. Do that only
+when no other computer uses that name.
+
+**To stop using a server** on one host: `cx install --remote none`. The exchange
+stays where it is on this side, and nothing is deleted.
+
+## What the installer changes
+
+- `config.json` in `~/.config/claude-exchange/`, on Windows
+  `%APPDATA%\claude-exchange\`
+- the program in `~/.local/share/claude-exchange/`, on Windows
+  `%LOCALAPPDATA%\claude-exchange\`
+- the skill in `~/.claude/skills/exchange`
+- two hooks in `settings.json` (SessionStart, SessionEnd), after a backup as
+  `settings.json.bak-exchange-YYYYMMDD`
+- the MCP server `exchange` at user scope, through `claude mcp add-json`. When the
+  `claude` command is not found, the installer prints the line to run.
+- a systemd user timer and a last sync at logout, on Windows the scheduled task
+  `ClaudeExchangeSync`
+
+The user's own rules for installing skills and MCP servers, for example in
+`CLAUDE.md`, come first: a session applies them before it runs the installer.
+
+## Update
+
+Unpack a new release on one host and run `cx deploy` in it. Every host updates
+itself at its next session start or sync.
+
+## A partition for several operating systems
+
+Use a partition that all of them can write, for example NTFS with the label
+`SHARED`. The exchange is then `claude-exchange` at its top. In the steps,
+`<share>` is that folder.
 
 **Linux**
 
 The partition has to be mounted at `/mnt/shared` from `/etc/fstab`, so that
-it is there after every boot. Setting this up is part of the install and it
-is your job: you ask the user once, then you run the commands yourself, now.
-Do not hand the commands to the user as a suggestion, and do not leave the
-mount for the end of the install. The installer records the folder it is run
-from, so the mount must be final before step 3.
+it is there after every boot. The installer records the folder, so the mount
+must be final before step 2. For a Claude Code session: this is part of the
+install. Ask the user once, then run the commands yourself.
 
 1. Check what is there: `findmnt /mnt/shared` and
    `grep -n /mnt/shared /etc/fstab`. If the partition is mounted at
-   `/mnt/shared` and `/etc/fstab` has a line for it, check that
-   `<share>/.cx-root` exists and that `touch <share>/.write-test && rm
-   <share>/.write-test` works, then go to step 2.
+   `/mnt/shared`, `/etc/fstab` has a line for it, and `touch
+   /mnt/shared/.write-test && rm /mnt/shared/.write-test` works, go to step 2,
+   or to step 3 when `<share>/.cx-root` exists: then the exchange is there.
 2. Otherwise find the partition: `lsblk -f` (or `blkid -L SHARED`) gives the
    device and its UUID. `findmnt -S LABEL=SHARED` shows whether the desktop
    has mounted it somewhere else for now, for example under `/run/media`.
@@ -60,7 +142,7 @@ from, so the mount must be final before step 3.
    If `sudo` cannot ask for its password inside this session, give the user
    these commands as one block to run in a terminal, wait until the user
    says it is done, and go on from there. That is still now, not at the end.
-   Then check as in point 1: mounted at `/mnt/shared`, `.cx-root` there,
+   Then check as in point 1: mounted at `/mnt/shared` and
    writable.
 6. If the user says no: do not change `/etc/fstab`. Say in one line that
    the exchange then works only while the partition happens to be mounted.
@@ -74,96 +156,12 @@ from, so the mount must be final before step 3.
 
 **Windows**
 
-PowerShell `Get-Volume -FileSystemLabel SHARED` shows the drive letter
-Windows assigned; `<share>` is then `<drive>:\claude-exchange`, and
-`<share>\.cx-root` must exist.
+PowerShell `Get-Volume -FileSystemLabel SHARED` shows the drive letter; the
+exchange is then `<drive>:\claude-exchange`.
 
-## 2. Follow the user's own install rules
+## What is copied, and what never leaves the host
 
-Read the user's global `CLAUDE.md` (`~/.claude/CLAUDE.md`). If it has rules
-for installing skills or MCP servers (a check before installing, for
-example), apply them first; what the user built themselves is installed
-directly, without such a check. The installer adds:
-
-- the skill in `<share>/skill/exchange` (one `SKILL.md` file),
-- a user-scope MCP server named `exchange` that runs the local `cx mcp`,
-- two hooks in `settings.json` (SessionStart, SessionEnd).
-
-The complete source of `cx` is in `<share>/src` for inspection. Stop and ask
-the user if their rules reject anything.
-
-## 3. Run the installer
-
-- Linux: `<share>/bin/cx-linux-amd64 install`
-- Windows: `<drive>:\claude-exchange\bin\cx-windows-amd64.exe install`
-
-Add `--dry-run` first to see what it would do without changing anything.
-Options:
-
-- `--host NAME`: the name this OS uses on the share. The default is the
-  distribution ID from `/etc/os-release` on Linux (with `-root` added when
-  run as root), and `windows` on Windows. Choose another name when two
-  installs would get the same one, for example a second Linux user or a
-  second Linux distribution with the same ID. Names use `a-z`, `0-9` and `-`.
-  The installer refuses a name the share already uses for another OS or user
-  unless you pass `--host` with it explicitly.
-- `--share PATH`: the share folder, when the installer is not run from it.
-- `--no-scheduler`: no periodic sync; the session hooks still sync.
-
-The installer prints one line per step:
-
-1. **share, host**: finds `<share>` and picks the host name.
-2. **config**: writes `config.json` (Linux `~/.config/claude-exchange/`,
-   Windows `%APPDATA%\claude-exchange\`). When Claude Code's folder comes
-   from the `CLAUDE_CONFIG_DIR` variable, its path is recorded there, so the
-   timer and the scheduled task, which do not see that variable, sync the
-   same folder.
-3. **binary**: copies `cx` to Linux `~/.local/share/claude-exchange/cx`,
-   Windows `%LOCALAPPDATA%\claude-exchange\cx.exe` and `cxw.exe` (the same
-   program without a console window, for the scheduled task).
-4. **skill**: copies the skill to `~/.claude/skills/exchange`.
-5. **hooks**: backs up `settings.json` and adds the SessionStart and
-   SessionEnd hooks. Nothing else in the file changes. If `settings.json` is
-   a link (into a dotfiles folder, for example), the file it points to is
-   edited and the link stays.
-6. **mcp**: runs `claude mcp add-json --scope user exchange …`. If the
-   `claude` command is not found it prints the exact command; run it (in
-   PowerShell, type `claude --%` followed by the rest of the printed line).
-7. **scheduler**: Linux: systemd user timer `claude-exchange-sync.timer`
-   (every 15 minutes) and `claude-exchange-final.service` (a last sync at
-   logout, after waiting for a sync that is still running). Windows:
-   scheduled task `ClaudeExchangeSync` (every 15 minutes, also on battery).
-8. **fstab** (Linux): says whether the share's mount point is in
-   `/etc/fstab`. After step 1 it is. If it prints a line to add instead, the
-   mount is not permanent yet: do step 1 now (ask once, then run the
-   commands yourself) and run the installer again from `/mnt/shared`. Do not
-   pass the line on to the user as something to do later. The installer
-   itself never edits system files.
-9. **sync**: mirrors this OS to the share for the first time and prints the
-   status. If this OS's folder on the share was filled by an earlier mirror
-   tool, the first sync removes from it what `cx` never copies (backups,
-   account files, login tokens, caches) and files whose source is gone, and
-   lists each removal. Every OS cleans only its own folder, at its own first
-   sync.
-
-Running `install` again is safe: every step checks before it changes anything.
-
-## 4. Verify
-
-1. Run the local binary's doctor: Linux `~/.local/share/claude-exchange/cx
-   doctor`, Windows `%LOCALAPPDATA%\claude-exchange\cx.exe doctor`. Lines
-   read `ok` or `warning` (for example: no periodic sync after
-   `--no-scheduler`); each `PROBLEM` line comes with its fix.
-2. `claude mcp list` shows `exchange` as connected.
-3. Tell the user to restart Claude Code: hooks and MCP servers load only at
-   session start. The new session starts with a `[claude-exchange]` block.
-4. In the new session, run `/exchange`. It lists only the real choices and
-   asks once; the first review on an OS can open a local page in the
-   browser.
-
-## What is mirrored, and what never leaves this OS
-
-Copied to `<share>/hosts/<host>/`, readable by every OS on this computer:
+Copied to `hosts/<host>/` on the exchange, readable by every host:
 
 - the Claude config folder: `CLAUDE.md`, `settings.json`, skills, agents,
   commands, rules, hooks, memories, plugin lists, transcripts, history
@@ -173,7 +171,7 @@ Copied to `<share>/hosts/<host>/`, readable by every OS on this computer:
   rules, agents, commands and skills
 - scripts, notes and results from session scratch folders: files up to 2 MB,
   up to 32 MB per session (48 MB with scripts and notes), and only while more
-  than 1 GB is free on the partition
+  than 1 GB is free on the exchange
 
 Never copied:
 
@@ -186,38 +184,35 @@ Never copied:
 - from scratch folders: build folders, compiled files, Python environments,
   package caches and browser profiles; `hosts/<host>/state/scratch-left-out.json`
   lists what was left out
-- the scratchpad backups in `resurrect/scratch`
 - `*.key`, `*.lock`, `*.sock`, `*.tmp` files, and `.git`, `node_modules`,
   `__pycache__` folders
 
+Links in a project folder are followed only inside the project, and from an
+instruction file to another `.md` file. `skip` in `exchange.json` at the top of
+the exchange leaves out more, for example `{"skip": ["skills/private"]}`.
+
 ## Uninstall
 
-Run `uninstall` with the local binary or the one in `<share>/bin`. It
-removes the hooks, the MCP registration, the scheduler, the local binary and
-the skill. On Windows a copy that is still running cannot be deleted; it is
-renamed to `cx.exe.old` and listed, and the next install or update removes
-it. It keeps this OS's mirror on the share and the local config and
-state; delete those by hand if they are no longer wanted.
+`cx uninstall` removes the hooks, the MCP server, the scheduler, the program and
+the skill. The exchange, `config.json` and the state stay. If the host does not
+come back, delete its folder `hosts/<host>` on the exchange, on a server and in
+each local copy too.
 
 ## Troubleshooting
 
-- **"cannot find the shared partition"**: run the installer from
-  `<share>/bin`, or pass `--share <share>`. The folder must contain `.cx-root`.
-- **Linux cannot mount the partition, or mounts it read-only**: Windows left
-  it in use (hibernation or Fast Startup). Shut Windows down fully and try
-  again; never force the mount.
-- **The partition is gone after a reboot**: the `/etc/fstab` line of step 1
-  was never added. Do step 1 now: ask once, then add the line and mount it.
-- **Something went wrong in `settings.json`**: the installer's backup is
-  `settings.json.bak-exchange-YYYYMMDD` next to it in the Claude config folder
-  (`~/.claude`). Compare before restoring.
-- **The host name is wrong**: run `install --host NAME` again with the right
-  name. The mirror under the old name stays on the share until deleted by hand.
-- **"the share folder … belongs to another install"**: the host name in the
-  config (or in `CX_HOST`) is the name of another OS on the share, so `cx`
-  refuses to sync rather than overwrite that OS's mirror. Give this OS its
-  own name with `install --host NAME`, or take the name over with
-  `install --host <that name>` when the other install is gone.
-- **The share was restored from an image or repaired by chkdsk**: nothing to
-  do; the next sync notices and copies what is missing or old. A sync also
-  compares every file against the share once a day.
+- **The server refuses the login**: `cx` cannot type a password or a passphrase.
+  Set up a key that works without a question, or load it into ssh-agent, and
+  test it with `ssh -o BatchMode=yes nas true`.
+- **The server is not known to ssh yet**: connect once by hand with `ssh nas` and
+  check the key it shows.
+- **"... belongs to another install"**: another host uses this name. Give this
+  one its own with `cx install --host NAME`, or take the name over with
+  `cx install --host <that name>` when the other install is gone.
+- **Linux cannot mount the partition, or mounts it read-only**: Windows left it in
+  use (hibernation or Fast Startup). Shut Windows down fully and try again; never
+  force the mount.
+- **The partition is gone after a reboot**: its line in `/etc/fstab` is missing.
+- **Something is wrong in `settings.json`**: compare it with the backup beside it.
+- **The exchange was restored from a backup or repaired**: nothing to do; the next
+  sync brings back what is missing. Files that were deleted since the backup can
+  be back too.
