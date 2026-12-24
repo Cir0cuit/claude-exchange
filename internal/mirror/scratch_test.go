@@ -49,6 +49,7 @@ func TestScratchLeavesOutBuilds(t *testing.T) {
 	write(t, filepath.Join(pad, "work", "main.cpp"), "m")
 	write(t, filepath.Join(pad, "work", "main.o"), "o")
 	write(t, filepath.Join(pad, "home", ".claude.json"), "{}")
+	write(t, filepath.Join(pad, "server.key"), "k")
 	// The scratchpad itself is never left out, even when used as a build
 	// folder or an environment.
 	write(t, filepath.Join(pad, "pyvenv.cfg"), "v")
@@ -56,7 +57,7 @@ func TestScratchLeavesOutBuilds(t *testing.T) {
 	rep := f.run(t, Options{})
 	for key, want := range map[string]bool{
 		"make_images.py": true, "report.md": true, "work/main.cpp": true, "pyvenv.cfg": true,
-		"work/bld-x": false, "work/main.o": false, "home/.claude.json": false,
+		"work/bld-x": false, "work/main.o": false, "home/.claude.json": false, "server.key": false,
 	} {
 		if got := f.has("scratch/s/1/scratchpad/" + key); got != want {
 			t.Errorf("%s archived = %v, want %v", key, got, want)

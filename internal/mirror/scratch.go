@@ -61,21 +61,21 @@ type LeftOut struct {
 func (l LeftOut) Summary() string {
 	var parts []string
 	if n := len(l.Folders) + l.MoreFolders; n > 0 {
-		parts = append(parts, fmt.Sprintf("%d build, cache or environment folders", n))
+		parts = append(parts, fmt.Sprintf("%s", plural(n, "build, cache or environment folder", "build, cache or environment folders")))
 	}
 	files := 0
 	for _, n := range l.Files {
 		files += n
 	}
 	if files > 0 {
-		parts = append(parts, fmt.Sprintf("%d single files (compiled, account data, over 2 MB or outside a session)", files))
+		parts = append(parts, fmt.Sprintf("%s (compiled, keys, account data, over 2 MB or outside a session)", plural(files, "single file", "single files")))
 	}
 	if len(l.OverLimit) > 0 {
 		n := 0
 		for _, c := range l.OverLimit {
 			n += c
 		}
-		parts = append(parts, fmt.Sprintf("%d files of %d sessions over the limit per session", n, len(l.OverLimit)))
+		parts = append(parts, fmt.Sprintf("%s of %s over the limit per session", plural(n, "file", "files"), plural(len(l.OverLimit), "session", "sessions")))
 	}
 	if l.LowSpace {
 		parts = append(parts, "new scratch files, because the exchange is nearly full")

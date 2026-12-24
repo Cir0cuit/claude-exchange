@@ -23,6 +23,7 @@ const (
 	WinePrefix     = "Wine prefix"
 	Compiled       = "compiled or packaged file"
 	Account        = "account file"
+	Key            = "key file"
 )
 
 // Dir looks at what a folder holds and returns why the whole folder is
@@ -152,6 +153,9 @@ func File(full, name string, size int64) string {
 		return Account
 	}
 	ext := strings.ToLower(path.Ext(name))
+	if ext == ".key" {
+		return Key
+	}
 	if ambiguousExt[ext] {
 		if hasNUL(full) {
 			return Compiled

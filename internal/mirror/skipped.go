@@ -166,9 +166,11 @@ func (r *run) expandSkip(pattern string) []string {
 	return found
 }
 
-func countFiles(n int) string {
+func countFiles(n int) string { return plural(n, "file", "files") }
+
+func plural(n int, one, many string) string {
 	if n == 1 {
-		return "1 file"
+		return "1 " + one
 	}
-	return fmt.Sprintf("%d files", n)
+	return fmt.Sprintf("%d %s", n, many)
 }

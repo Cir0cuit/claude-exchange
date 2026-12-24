@@ -30,6 +30,8 @@ var pluginKeep = setOf("plugins/installed_plugins.json", "plugins/known_marketpl
 // directory symlinks are followed.
 var followParents = setOf("skills", "agents", "commands")
 
+var setupDirs = setOf("skills", "agents", "commands", "rules", "hooks")
+
 var anywhereSkipDirs = setOf("node_modules", "__pycache__", ".git")
 
 var anywhereSkipSuffixes = []string{".lock", ".key", ".tmp", ".sock"}
@@ -44,6 +46,17 @@ func setOf(names ...string) map[string]bool {
 		m[n] = true
 	}
 	return m
+}
+
+// setupLink reports whether rel, in the Claude dir, is part of the setup that
+// other hosts compare: a file at the top, one of these folders, or an entry
+// directly in it.
+func setupLink(rel string) bool {
+	top, rest, below := strings.Cut(rel, "/")
+	if below {
+		return setupDirs[top] && !strings.Contains(rest, "/")
+	}
+	return setupDirs[top] || strings.HasSuffix(top, ".md") || strings.HasSuffix(top, ".json")
 }
 
 // skipAnywhere applies the rules that hold at any depth of the Claude dir
@@ -188,18 +201,26 @@ func (w *walker) dir(path, rel, key string, stack []string) {
 // link follows a directory symlink where allowed, else skips it.
 func (w *walker) link(path, parentRel, rel, key string, stack []string) {
 	r := w.r
-	if w.follow == nil || !w.follow(parentRel) {
+	skip := func() {
 		r.rep.Skipped++
+		// Whoever keeps the setup elsewhere and links it from here would not
+		// notice that it is missing on the exchange.
+		if w.follow != nil && setupLink(rel) {
+			r.detail("skipped %s: it is a link; put the file or folder itself there to have it on the exchange", path)
+		}
+	}
+	if w.follow == nil || !w.follow(parentRel) {
+		skip()
 		return
 	}
 	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		r.rep.Skipped++
+		skip()
 		return
 	}
 	st, err := os.Stat(target)
 	if err != nil || !st.IsDir() {
-		r.rep.Skipped++
+		skip()
 		return
 	}
 	for _, s := range stack {

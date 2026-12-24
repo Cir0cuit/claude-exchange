@@ -211,7 +211,19 @@ func TestSymlinks(t *testing.T) {
 	// A link inside a followed folder is not followed again.
 	symlink(t, f.root, filepath.Join(ext, "inner-link"))
 
-	f.run(t, Options{})
+	symlink(t, extFile, filepath.Join(f.claude, "CLAUDE.local.md"))
+	symlink(t, ext, filepath.Join(f.claude, "rules"))
+	rep := f.run(t, Options{})
+	for _, rel := range []string{"CLAUDE.local.md", "rules", "agents/file-link.md", "hooks/dir-link"} {
+		if want := "skipped " + filepath.Join(f.claude, rel) + ": it is a link;"; !strings.Contains(details(rep), want) {
+			t.Errorf("the report lacks %q:\n%s", want, details(rep))
+		}
+	}
+	for _, rel := range []string{"top-link", "linked", "nested-link"} {
+		if strings.Contains(details(rep), rel+": it is a link;") {
+			t.Errorf("the report names %s:\n%s", rel, details(rep))
+		}
+	}
 	for key, want := range map[string]bool{
 		"claude/skills/real/SKILL.md":                 true,
 		"claude/skills/linked/SKILL.md":               true,
@@ -382,7 +394,7 @@ func TestScratch(t *testing.T) {
 	for _, d := range []string{".git", "node_modules", "__pycache__", "Cache", "Code Cache", "GPUCache", "Service Worker", "ShaderCache", "GrShaderCache", "Crashpad"} {
 		write(t, filepath.Join(f.scratch, "s", "1", "app", d, "f"), "x")
 	}
-	// Scratch keeps what the Claude dir skips.
+	// Scratch keeps lock files, such as uv.lock, which the Claude dir skips.
 	write(t, filepath.Join(f.scratch, "s", "1", "app", "x.lock"), "x")
 	big := filepath.Join(f.scratch, "s", "1", "big.bin")
 	exact := filepath.Join(f.scratch, "s", "1", "exact.bin")
