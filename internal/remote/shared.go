@@ -82,17 +82,19 @@ func (r *session) markArea(area string) (string, error) {
 }
 
 // markAreas gives the shared folders of this side new marks. Whatever the sync
-// learns from now on, a folder from an older backup does not have them.
-func (r *session) markAreas() error {
+// learns from now on, a folder from an older backup does not have them. One that
+// cannot be marked counts as lost, and does not hold up the others.
+func (r *session) markAreas() (failed []string) {
 	for _, a := range markedAreas {
 		if st, err := os.Lstat(r.path(a)); err == nil && isLink(st.Mode()) {
 			continue
 		}
 		if _, err := r.markArea(a); err != nil {
-			return err
+			failed = append(failed, a)
+			r.lasting("the folder %s of the exchange here cannot be written, so nothing in it counts as deleted; give this user the right to write there (%v)", a, err)
 		}
 	}
-	return nil
+	return failed
 }
 
 // marks joins the latest marks of both sides, "" for an area that lacks one.
@@ -195,12 +197,21 @@ func (r *session) syncShared(ctx context.Context) (err error) {
 	if v.Unsure != "" {
 		return r.fault("the folder %s on server %s cannot be read completely, so no shared file was changed", v.Unsure, r.srv.target.Host)
 	}
-	if err := errors.Join(r.ours(), r.markAreas()); err != nil {
+	if err := r.ours(); err != nil {
 		return err
 	}
+	failed := r.markAreas()
 	here, lerr := r.listShared()
 	if lerr != nil {
 		return lerr
+	}
+	for _, a := range failed {
+		delete(here.areas, a)
+	}
+	for _, a := range markedAreas {
+		if v.Areas[a] == "" && !v.Odd[a] {
+			r.lasting("the folder %s on server %s cannot be written, so nothing in it counts as deleted; give the login there the right to write to it", a, r.srv.target.Host)
+		}
 	}
 	if v.SentDone && r.st.Sent != nil {
 		for p, f := range r.st.Sent.Files {

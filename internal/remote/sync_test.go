@@ -822,6 +822,59 @@ func TestUnwritableFolder(t *testing.T) {
 	wantFile(t, filepath.Join(dir, "2.md"), "2")
 }
 
+// A shared folder that belongs to another account, on either side, does not hold
+// up the others either.
+func TestUnwritableArea(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes everywhere")
+	}
+	for _, marked := range []bool{false, true} {
+		for _, where := range []string{"here", "server"} {
+			t.Run(fmt.Sprint(where, marked), func(t *testing.T) {
+				s := newFakeServer(t, false)
+				one, two := newComputer(t, s), newComputer(t, s)
+				a, b := one.host("fedora"), two.host("windows")
+				write(t, one.file("handoffs/x/1.md"), "1", 1)
+				dir := one.file("handoffs")
+				if where == "server" {
+					dir = filepath.Join(s.root, "handoffs")
+				}
+				if marked {
+					one.sync(a)
+					two.sync(b)
+				}
+				if err := os.Chmod(dir, 0o555); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { os.Chmod(dir, 0o755) })
+				write(t, one.file("memory/a.md"), "a", 1)
+				for range 2 {
+					res, err := one.try(a)
+					if err != nil || res.Err != nil {
+						t.Fatalf("sync = %+v, %v", res, err)
+					}
+				}
+				wantFile(t, filepath.Join(s.root, "memory/a.md"), "a")
+				if st, _ := ReadStatus(a); (where == "here" || !marked) && !strings.Contains(strings.Join(st.Notes, "\n"), "the folder handoffs") {
+					t.Errorf("notes = %q", st.Notes)
+				}
+				// It works again as soon as the folder can be written.
+				if err := os.Chmod(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				write(t, one.file("memory/b.md"), "b", 1)
+				one.sync(a)
+				two.sync(b)
+				wantFile(t, two.file("handoffs/x/1.md"), "1")
+				remove(t, two.file("handoffs/x/1.md"))
+				two.sync(b)
+				one.sync(a)
+				wantGone(t, one.file("handoffs/x/1.md"))
+			})
+		}
+	}
+}
+
 func TestServerLock(t *testing.T) {
 	eachMethod(t, func(t *testing.T, s *fakeServer) {
 		one := newComputer(t, s)

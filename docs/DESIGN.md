@@ -1503,8 +1503,10 @@ executable tools 0700.
   in it counts as deleted, and different versions are conflicts. A folder that
   lacks the word, or a version of a file that the state learns without a
   transfer, makes the sync take the lock and write new marks. The list keeps the
-  last 1000 words here and 200000 on the server. `.conflicts/` has none. A folder
-  that cannot be listed completely stops the shared areas.
+  last 1000 words here and 200000 on the server. A folder that cannot be marked,
+  because it belongs to another account, counts as lost and gets a lasting note;
+  the others go on. `.conflicts/` has no marks. A folder that cannot be listed
+  completely stops the shared areas.
 - A link, or anything else that is neither a file nor a folder, is left alone with
   all that would be below it, and a lasting note names it. Nothing is written
   through a link in the exchange.
