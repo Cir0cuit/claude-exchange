@@ -8,7 +8,9 @@ argument-hint: "[review | find <what> | save-tool | handoff | inbox | sync | sta
 
 A host is one Claude Code install: an operating system on a multiboot
 computer, or another computer. Every host mirrors its Claude data to the
-exchange, a folder that all of them can reach. The `exchange_*` MCP tools
+exchange: a folder that all of them can reach, or a folder on a server that is
+reached over SSH. With a server the exchange here is a folder on this host, and
+each sync brings the two together. The `exchange_*` MCP tools
 read those mirrors and the shared areas (memory bank, tools, handoffs,
 inbox). When the MCP server is not loaded, the same commands
 run in a shell through the installed program, which is not on PATH: Linux
@@ -22,6 +24,11 @@ crosses between hosts goes through the exchange.
 Pick the procedure from the argument: none or `review` → Review;
 `find <what>` → Find; `save-tool` → Save a tool; `handoff` → Handoffs;
 `inbox` → Inbox; `sync`, `status`, `doctor` → Maintenance.
+
+With a server, what this host saves (a memory, a tool, a handoff, a file for an
+inbox) reaches the other computers with its next sync, every 15 minutes, and
+they fetch it with theirs. Call `exchange_sync` after saving something the user
+wants to go on with elsewhere now.
 
 ## Review (no argument, or `review`)
 
@@ -350,26 +357,48 @@ partition to do this.
   when any sync ran in the last two minutes). Once a day, and whenever the
   exchange went back in time (restored from an image), a sync re-checks every
   file against the exchange by itself; `verify` true does it now, for example
-  after the exchange was edited by hand.
+  after the exchange was edited by hand. With a server it also sends and
+  fetches; `local` true leaves the server out. A server that does not answer is
+  no error: the work goes on here and a later sync catches up.
 - `status`: `exchange_status`, then summarise in a few lines: hosts and last
-  sync, free space (warn below 1 GB), items to review, open handoffs, inbox.
+  sync, the server and what is wrong with it, free space (warn below 1 GB),
+  items to review, open handoffs, inbox. When it lists files that were changed
+  on two hosts, go on with Conflicts.
 - `doctor`: run `cx doctor` in a shell (the local binary: Linux
   `~/.local/share/claude-exchange/cx`, Windows
   `%LOCALAPPDATA%\claude-exchange\cx.exe`). For each PROBLEM it prints the
   fix; explain it and ask before running anything that needs sudo or changes
-  the system.
-
+  the system. It also tests the connection to the server.
+- A problem with the server: `cx doctor` names it. A refused key or an unknown
+  host key is settled by the user in a terminal (`ssh <server>` once by hand);
+  never accept a host key, change `known_hosts` or `~/.ssh/config`, or store a
+  password without the user's explicit agreement.
 - Update cx: when the user has a new release, unpack its archive in a folder
   of its own and run `deploy` with the program in it, for example
   `./cx-linux-amd64 deploy`. It puts the release on the exchange; every host
-  then updates itself at its next session start or sync.
+  then updates itself at its next session start or sync. With a server it also
+  sends the release there.
+
+### Conflicts
+
+With a server, two hosts can change the same shared file between two syncs. The
+later change is then in place, and the other version is kept in `.conflicts/`
+on the exchange, under the same path with the host and its time at the end.
+`exchange_status` lists both paths. For each of them:
+
+1. Read both versions. Merge what only the other one has into the one in place:
+   a memory with `exchange_remember`, a tool with `exchange_tool_save`, any other
+   file by editing it on the exchange. Ask the user only when the two
+   contradict each other and the files do not say which one is right.
+2. Delete the copy in `.conflicts/`. The next sync deletes it on every host.
 
 ## Exchange not available
 
 The tools then answer with a one-line reason. Do this:
 
 1. Tell the user in one line that the exchange is not mounted or not
-   writable, with the reason given.
+   writable, with the reason given. When it says that there is no local copy
+   yet, run `sync`: it fetches the exchange from the server. Then go on.
 2. Look at how it is mounted, without changing anything: on Linux `findmnt`
    for the mount point and `lsblk -f` for the partitions. A folder on a
    network drive needs the server and the network; say which of them does
