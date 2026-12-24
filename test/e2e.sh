@@ -505,19 +505,19 @@ check "init creates the exchange and installs the host" "$out" \
 	eval 'test $rc -eq 0 && test -f "$NEW/.cx-root" && test "$(cat "$NEW/bin/VERSION")" = e2e-3 && test -f "$NEW/INSTALL.md" &&
 	cmp -s "$NEW/bin/$NATIVE" "$CX" && test -x "$ROOT/gamma/home/.local/share/claude-exchange/cx" && test -f "$ROOT/gamma/claude/skills/exchange/SKILL.md"'
 FIRST=$(ls "$NEW/hosts")
-# The same user and system on another computer: the default name is taken.
-sed -i 's/"hostname": ".*"/"hostname": "another-computer"/' "$NEW/hosts/$FIRST/host.json"
+# A second computer that looks exactly the same (user, system, computer name)
+# does not get the entry of the first one.
 out=$(on delta "$NEW/bin/$NATIVE" install); rc=$?
 # shellcheck disable=SC2034 # used by check
 SECOND=$(find "$NEW/hosts" -mindepth 1 -maxdepth 1 ! -name "$FIRST" -printf '%f\n')
 check "a second computer joins under a free name and is told why" "$out" \
-	eval 'test $rc -eq 0 && test -n "$SECOND" && has "$out" "$SECOND (the name $FIRST belongs to another install" &&
+	eval 'test $rc -eq 0 && test -n "$SECOND" && has "$out" "$SECOND (the name $FIRST is taken on the exchange by" && has "$out" "take it back with: cx install --host $FIRST)" &&
 	grep -q "Rules of delta" "$NEW/hosts/$SECOND/claude/CLAUDE.md" && grep -q "Rules of gamma" "$NEW/hosts/$FIRST/claude/CLAUDE.md"'
 printf '\n#next release\n' >>"$RELEASE/$NATIVE"
 echo e2e-4 >"$RELEASE/VERSION"
 DELTACX=$ROOT/delta/home/.local/share/claude-exchange/cx
 out=$(on delta "$DELTACX" deploy); rc=$?
-check "deploy without a release says what is missing" "$out" eval 'test $rc -ne 0 && has "$out" "is not a release" && test "$(cat "$NEW/bin/VERSION")" = e2e-3'
+check "deploy without a release says what is missing" "$out" eval 'test $rc -ne 0 && has "$out" "unpack a release archive" && test "$(cat "$NEW/bin/VERSION")" = e2e-3'
 out=$(on delta "$DELTACX" deploy --from "$RELEASE"); rc=$?
 check "deploy puts a release on the exchange" "$out" \
 	eval 'test $rc -eq 0 && test "$(cat "$NEW/bin/VERSION")" = e2e-4 && test "$(cat "$NEW/skill/VERSION")" = e2e-4 && cmp -s "$NEW/bin/$NATIVE" "$RELEASE/$NATIVE"'

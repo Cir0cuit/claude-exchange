@@ -33,6 +33,13 @@ func (in *installer) uninstall() error {
 	in.removeBinary()
 	in.step("kept", "the exchange, %s and %s are left alone; delete them by hand if you no longer want them",
 		in.env.ConfigDir, in.env.StateDir)
+	if !in.env.HostIsDefault {
+		where := "on the exchange"
+		if in.env.HasRemote() {
+			where += " and on " + in.env.Remote.Target.String()
+		}
+		in.step("kept", "the other hosts go on listing this one; if it does not come back, delete hosts/%s %s", in.env.Host, where)
+	}
 	return in.result()
 }
 

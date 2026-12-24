@@ -378,12 +378,16 @@ partition to do this.
   `./cx-linux-amd64 deploy`. It puts the release on the exchange; every host
   then updates itself at its next session start or sync. With a server it also
   sends the release there.
+- Stop using the server on this host: `install --remote none`. The exchange stays
+  where it is on this side, and nothing is deleted anywhere.
 
 ### Conflicts
 
 With a server, two hosts can change the same shared file between two syncs. The
 later change is then in place, and the other version is kept in `.conflicts/`
-on the exchange, under the same path with the host and its time at the end.
+on the exchange, under the same path with a name and its time (UTC) at the end:
+the name of this host when the version was written here, or `server` when it came
+from another computer. Which one is not known.
 `exchange_status` lists both paths. For each of them:
 
 1. Read both versions. Merge what only the other one has into the one in place:

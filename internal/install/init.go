@@ -24,7 +24,11 @@ func Init(opts Options, w io.Writer) error {
 	if in.opts.Share == "" && in.opts.Remote == "" {
 		return errors.New("name the folder for the exchange: cx init --share PATH; every host must be able to reach it. For a folder on a server that is reached over SSH: cx init --remote SERVER:PATH")
 	}
+	if in.opts.Remote == noServer {
+		return errors.New("cx init creates an exchange; to end the use of a server, run cx install --remote none")
+	}
 	in.begin()
+	in.created = true
 	if err := in.setServer(); err != nil {
 		return err
 	}
@@ -56,7 +60,7 @@ func (in *installer) createExchange() error {
 
 	rel, err := findRelease(in.env, "", in.exe)
 	if err != nil {
-		return err
+		return in.noExchangeYet(root, err)
 	}
 	if !is && !in.opts.DryRun {
 		if err := makeFolder(root); err != nil {
@@ -110,6 +114,8 @@ func emptyFolder(root string) error {
 	case err == nil:
 		return fmt.Errorf("%s is not empty and is not an exchange (it has no %s file); choose a new folder, for example %s",
 			root, core.MarkerFile, filepath.Join(root, core.ShareFolder))
+	case isFile(root):
+		return fmt.Errorf("%s is a file, not a folder; name a folder for the exchange", root)
 	case !errors.Is(err, os.ErrNotExist):
 		return fmt.Errorf("cannot use %s for the exchange: %w", root, err)
 	}
@@ -118,4 +124,9 @@ func emptyFolder(root string) error {
 		return fmt.Errorf("cannot create %s: there is no folder %s; mount the drive or create that folder first", root, parent)
 	}
 	return nil
+}
+
+func isFile(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && !st.IsDir()
 }

@@ -4,14 +4,17 @@
 package install
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
 
+	"github.com/Cir0cuit/claude-exchange/internal/bank"
 	"github.com/Cir0cuit/claude-exchange/internal/core"
 )
 
@@ -19,7 +22,7 @@ import (
 type Options struct {
 	Host        string // --host: explicit host name
 	Share       string // --share: share root
-	Remote      string // --remote: server as [user@]host:path
+	Remote      string // --remote: server as [user@]host:path, or "none"
 	Method      string // --method: how files go to the server
 	NoScheduler bool
 	DryRun      bool
@@ -43,6 +46,7 @@ type installer struct {
 	problems []string
 	// configRemote is the server in the config file, before setServer.
 	configRemote *core.RemoteConfig
+	created      bool // cx init: the other hosts still have to join
 }
 
 func newInstaller(opts Options, w io.Writer) (*installer, error) {
@@ -71,7 +75,20 @@ func newInstaller(opts Options, w io.Writer) (*installer, error) {
 		return nil, err
 	}
 	in.env, in.configRemote = env, env.Config.Remote
-	return in, nil
+	return in, in.checkOptions()
+}
+
+// checkOptions refuses what cannot work before anything is created.
+func (in *installer) checkOptions() error {
+	if h := in.opts.Host; h != "" && !core.ValidHost(h) {
+		return fmt.Errorf("host name %q is not valid: use lower-case letters, digits and '-' only", h)
+	}
+	if s := in.opts.Share; s != "" {
+		if t, err := core.ParseTarget(s); err == nil && !core.Exists(userPath(in.env, s)) {
+			return fmt.Errorf("--share takes a folder on this computer, and %s looks like a folder on a server; use --remote %s", s, core.ShellWord(t.String()))
+		}
+	}
+	return nil
 }
 
 // step prints one step's result.
@@ -159,7 +176,25 @@ func (in *installer) setUpHost() error {
 		fmt.Fprintln(in.w)
 		fmt.Fprintln(in.w, strings.TrimRight(in.opts.Status(in.env), "\n"))
 	}
+	if !in.opts.DryRun {
+		in.next()
+	}
 	return in.result()
+}
+
+// next says what is left for the user to do.
+func (in *installer) next() {
+	fmt.Fprintln(in.w, "\nRestart Claude Code on this host: a session that runs already has neither the hooks nor the MCP server.")
+	if in.created {
+		where := "--share FOLDER (the folder of the exchange as that host sees it)"
+		if in.env.HasRemote() {
+			where = "--remote " + core.ShellWord(in.env.Remote.Target.String())
+		}
+		fmt.Fprintf(in.w, "On every other host, unpack the release and run the program for its system, for example: ./cx-linux-amd64 install %s\n", where)
+	}
+	if p, err := exec.LookPath("cx"); err != nil || !samePath(p, in.env.LocalBin) {
+		fmt.Fprintf(in.w, "The command cx is not on your PATH; run it as %s\n", core.ShellWord(in.env.LocalBin))
+	}
 }
 
 // resolveShare: --share, else walk up from the program, else the share
@@ -190,7 +225,7 @@ func (in *installer) resolveShare() error {
 		} else if in.env.ShareRoot != "" {
 			share = in.env.ShareRoot
 		} else {
-			return fmt.Errorf("cannot find the exchange: run cx install from <exchange>/bin, pass --share PATH, or --remote SERVER:PATH for one on a server (%s)", core.ShareReason(in.env.RequireShare()))
+			return fmt.Errorf("cannot find the exchange: run cx install from <exchange>/bin, pass --share PATH, or --remote SERVER:PATH for one on a server; to create a new one, use cx init")
 		}
 	}
 	if abs, err := filepath.Abs(share); err == nil {
@@ -207,59 +242,83 @@ func (in *installer) resolveShare() error {
 // default name that is free. A name the share already knows for another host
 // or user is refused unless given with --host.
 func (in *installer) resolveHost() error {
-	host, explicit := in.env.Host, false
-	if in.opts.Host != "" {
-		host, explicit = in.opts.Host, true
-	}
-	if !core.ValidHost(host) {
-		return fmt.Errorf("host name %q is not valid: use lower-case letters, digits and '-' only", host)
-	}
-	why := ""
-	if !explicit && in.env.HostIsDefault {
-		var err error
-		if host, why, err = pickHost(in.env); err != nil {
-			return err
+	host, why := in.env.Host, ""
+	switch {
+	case in.opts.Host != "":
+		host = in.opts.Host
+		dir := in.env.HostDir(host)
+		theirs, err := core.ReadHostInfo(filepath.Join(dir, "host.json"))
+		if err == nil && host != in.env.Config.Host && !core.OwnsMirror(in.env.StateDir, dir) {
+			why = fmt.Sprintf(" (taken over from %s, last sync %s; if that install is still in use, give this one another name now: cx install --host NAME)",
+				theirs.Describe(), core.FormatTime(theirs.LastSync))
 		}
-	} else if !explicit {
+	case in.env.HostIsDefault:
+		host, why = pickHost(in.env)
+	default:
 		if err := checkHostCollision(in.env, host); err != nil {
 			return err
 		}
 	}
+	old := in.env.Config.Host
 	in.env.Host = host
 	in.step("host", "%s%s", host, why)
+	if old != "" && old != host {
+		in.leftBehind(old)
+	}
 	return nil
 }
 
-// pickHost chooses the name of a host that has none yet: the one under which
-// this install is on the exchange already, else the first candidate that
-// nobody uses. why explains the choice when there is something to explain.
-func pickHost(env *core.Env) (host, why string, err error) {
+// leftBehind says what is still under the former name of this host.
+func (in *installer) leftBehind(old string) {
+	if !core.Exists(in.env.HostDir(old)) {
+		return
+	}
+	msg := fmt.Sprintf("hosts/%s stays on the exchange with what this host mirrored so far; delete that folder, on a server too, when you do not need it any more", old)
+	open, _ := bank.HandoffList(in.env, bank.StatusOpen, old)
+	files, _ := bank.InboxList(in.env, old)
+	if len(open)+len(files) > 0 {
+		msg += fmt.Sprintf("; still addressed to %s: open handoffs %d, inbox entries %d", old, len(open), len(files))
+	}
+	in.step("old name", "%s", msg)
+}
+
+// pickHost chooses the name of a host that has none yet: the one of a mirror
+// that is provably this install's, else the first one that nobody has. An entry
+// that only looks the same can be another computer with the same system, user
+// and computer name, so it counts as taken. why explains the choice when there
+// is something to explain.
+func pickHost(env *core.Env) (host, why string) {
 	names := env.HostCandidates()
-	mine := env.LocalHostInfo()
-	free, taken := "", ""
 	for _, name := range names {
-		theirs, err := core.ReadHostInfo(filepath.Join(env.HostDir(name), "host.json"))
-		if err != nil { // no such host yet, or unreadable: nothing to collide with
-			if free == "" {
-				free = name
+		if core.OwnsMirror(env.StateDir, env.HostDir(name)) {
+			return name, " (this install is on the exchange already)"
+		}
+	}
+	mine := env.LocalHostInfo()
+	alike := ""
+	for i := 0; ; i++ {
+		name := fmt.Sprintf("%s-%d", names[0], i-len(names)+2)
+		if i < len(names) {
+			name = names[i]
+		}
+		dir := env.HostDir(name)
+		if entries, err := os.ReadDir(dir); len(entries) == 0 && (err == nil || errors.Is(err, os.ErrNotExist)) || i > 200 {
+			if why != "" {
+				why = " (" + why + alike + ")"
 			}
-			continue
+			return name, why
 		}
-		if same, _ := core.SameInstall(theirs, mine); same {
-			return name, fmt.Sprintf(" (this install is on the exchange already: %s, last sync %s; if that is another computer, run this again with --host NAME)",
-				theirs.Describe(), core.FormatTime(theirs.LastSync)), nil
+		theirs, err := core.ReadHostInfo(filepath.Join(dir, "host.json"))
+		if why == "" {
+			why = fmt.Sprintf("the name %s is taken on the exchange", name)
+			if err == nil {
+				why += fmt.Sprintf(" by %s, last sync %s", theirs.Describe(), core.FormatTime(theirs.LastSync))
+			}
 		}
-		if taken == "" {
-			taken = fmt.Sprintf("the name %s belongs to another install, %s", name, theirs.Describe())
+		if same, _ := core.SameInstall(theirs, mine); err == nil && same && alike == "" {
+			alike = fmt.Sprintf("; if hosts/%s is this computer from before a new installation, take it back with: cx install --host %s", name, name)
 		}
 	}
-	switch {
-	case free == "":
-		return "", "", fmt.Errorf("the names %s are all used on the exchange by other installs; choose one with --host NAME", strings.Join(names, ", "))
-	case free != names[0]:
-		why = " (" + taken + ")"
-	}
-	return free, why, nil
 }
 
 // checkHostCollision refuses a host name whose host.json on the share
@@ -270,7 +329,7 @@ func checkHostCollision(env *core.Env, host string) error {
 	if err != nil {
 		return nil // no such host yet, or unreadable: nothing to collide with
 	}
-	if same, _ := core.SameInstall(theirs, env.LocalHostInfo()); same {
+	if same, _ := core.SameInstall(theirs, env.LocalHostInfo()); same || core.OwnsMirror(env.StateDir, env.HostDir(host)) {
 		return nil
 	}
 	return fmt.Errorf("the host name %q is already used on the exchange by %s; choose another name with --host NAME, or pass --host %s to take it over",
@@ -347,8 +406,15 @@ func (in *installer) copySkill() {
 	case n == 0:
 		in.step("skill", "%s up to date", skillDir(in.env))
 	default:
-		in.step("skill", "%s %s (%d file changes)", in.verb("installed to", "would install to"), skillDir(in.env), n)
+		in.step("skill", "%s %s (%s)", in.verb("installed to", "would install to"), skillDir(in.env), plural(n, "file changed", "files changed"))
 	}
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
 
 func (in *installer) installHooks() {

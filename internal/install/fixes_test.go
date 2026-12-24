@@ -85,6 +85,34 @@ func TestExplicitHostTakesOver(t *testing.T) {
 	}
 }
 
+// The explicit takeover of a name says from whom, and a rename what is left.
+func TestRename(t *testing.T) {
+	te := newTestEnv(t)
+	te.fakeClaude(t)
+	if out, err := runInstall(t, te, newFakeRunner(), Options{Host: "old", NoScheduler: true}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	writeFile(t, filepath.Join(te.share, "inbox", "old", "file.txt"), "x")
+	out, err := runInstall(t, te, newFakeRunner(), Options{Host: "new", NoScheduler: true})
+	if err != nil || !strings.Contains(out, "hosts/old stays on the exchange") || !strings.Contains(out, "still addressed to old: open handoffs 0, inbox entries 1") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	// Back again: the manifest still proves whose mirror that is.
+	if out, err = runInstall(t, te, newFakeRunner(), Options{Host: "old", NoScheduler: true}); err != nil || strings.Contains(out, "taken over") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+func TestDoctorBeforeSetup(t *testing.T) {
+	te := newTestEnv(t)
+	t.Setenv("CX_SHARE", "")
+	var out bytes.Buffer
+	err := doctor(te.load(t), &out, newFakeRunner().run, "linux")
+	if err == nil || out.Len() != 0 || !strings.Contains(err.Error(), "not set up on this host yet") || !strings.Contains(err.Error(), "cx init --remote") {
+		t.Errorf("doctor = %v\n%s", err, out.String())
+	}
+}
+
 // doctor accepts an install without a periodic sync (warning, not problem).
 func TestDoctorWithoutScheduler(t *testing.T) {
 	te := newTestEnv(t)

@@ -14,8 +14,14 @@ import (
 	"github.com/Cir0cuit/claude-exchange/internal/remote"
 )
 
+// noServer is the value of --remote that ends the use of a server.
+const noServer = "none"
+
 // setServer puts --remote and --method into the config, in memory.
 func (in *installer) setServer() error {
+	if in.opts.Remote == noServer {
+		return in.dropServer()
+	}
 	if in.opts.Remote == "" && in.opts.Method == "" {
 		return in.env.RemoteErr
 	}
@@ -51,6 +57,39 @@ func (in *installer) setServer() error {
 	return nil
 }
 
+// dropServer ends the use of the server. The exchange stays where it is on this
+// side, also when that is the local copy, and nothing is deleted anywhere.
+func (in *installer) dropServer() error {
+	if in.opts.Method != "" {
+		return errors.New("--method is for an exchange on a server; leave it out with --remote none")
+	}
+	was := in.env.Config.Remote
+	if in.opts.Share == "" {
+		if in.env.LocalCopyMissing() {
+			if in.opts.DryRun {
+				in.env.ShareRoot, in.env.ShareErr = in.env.LocalCopy(), nil
+			} else if err := in.env.EnsureLocalCopy(); err != nil {
+				return err
+			}
+		}
+		if err := in.env.RequireShare(); err != nil {
+			return err
+		}
+		in.opts.Share = in.env.ShareRoot
+	}
+	in.env.Config.Remote = nil
+	in.env.ResolveRemote()
+	if in.env.HasRemote() || in.env.RemoteErr != nil {
+		return fmt.Errorf("the variable CX_REMOTE is set to %q; unset it and try again", os.Getenv("CX_REMOTE"))
+	}
+	if was == nil {
+		in.step("server", "this host uses none")
+		return nil
+	}
+	in.step("server", "this host %s %s any more; nothing is deleted there, and other hosts go on using it", in.verb("does not use", "would not use"), was.Target)
+	return nil
+}
+
 // syncedWithServer reports whether the exchange at root was ever synced with
 // the server of this host.
 func (in *installer) syncedWithServer(root string) bool {
@@ -63,8 +102,8 @@ func (in *installer) syncedWithServer(root string) bool {
 func (in *installer) useFolder(root string) error {
 	if in.env.HasRemote() && in.opts.Remote == "" && root != in.env.LocalCopy() &&
 		root != in.env.Config.ShareRoot && !in.syncedWithServer(root) {
-		return fmt.Errorf("this host syncs with the server %s, and the exchange in %s never did; to bring the two together, add --remote %s; to leave the server, delete \"remote\" from %s first",
-			in.env.Remote.Target, root, core.ShellWord(in.env.Remote.Target.String()), in.env.ConfigPath())
+		return fmt.Errorf("this host syncs with the server %s, and the exchange in %s never did; to bring the two together, add --remote %s; to leave the server, use --remote none",
+			in.env.Remote.Target, root, core.ShellWord(in.env.Remote.Target.String()))
 	}
 	in.env.ShareRoot, in.env.ShareErr = root, nil
 	return nil
@@ -96,17 +135,20 @@ func (in *installer) localSide() error {
 }
 
 func (in *installer) stepExchange() {
-	if in.env.IsLocalCopy() {
+	if in.env.IsLocalCopy() && in.env.HasRemote() {
 		in.step("exchange", "%s, the local copy of %s", in.env.ShareRoot, in.env.Remote.Target)
 		return
 	}
 	in.step("exchange", "%s", in.env.ShareRoot)
+	if in.opts.Remote == noServer {
+		return
+	}
 	if in.env.HasRemote() {
 		in.step("server", "%s", in.env.Remote.Target)
 		return
 	}
 	for _, t := range remote.KnownTargets(in.env.ShareRoot) {
-		in.step("server", "another host syncs this exchange with %s; to do that from this host too, run cx install --remote %s", t, core.ShellWord(t))
+		in.step("server", "this exchange is synced with %s from another host, or was; to do that from this host too, run cx install --remote %s", t, core.ShellWord(t))
 	}
 }
 
@@ -147,8 +189,13 @@ func shortLine(env *core.Env, line string) string {
 
 // withFix adds to a problem with the server what can be done about it.
 func withFix(err error) error {
-	if e := remote.AsError(err); e != nil && e.Fix() != "" {
+	e := remote.AsError(err)
+	switch {
+	case e == nil:
+	case e.Fix() != "":
 		return fmt.Errorf("%w; %s", err, e.Fix())
+	case e.Kind == remote.KindUnreachable:
+		return fmt.Errorf("%w; check the name and that the server is on, and test it with: ssh %s", err, e.Target.Login())
 	}
 	return err
 }
@@ -192,7 +239,7 @@ func (in *installer) createWithServer() error {
 		// Without a release there is no program for a new exchange.
 		_, err = remote.Probe(context.Background(), in.env, remote.Options{})
 		if e := remote.AsError(err); e != nil && e.Kind == remote.KindNoExchange {
-			return noRelease
+			return in.noExchangeYet(in.env.Remote.Target.String(), noRelease)
 		}
 	} else {
 		joined, err = remote.Create(context.Background(), in.env, remote.Options{})
@@ -264,9 +311,20 @@ func (in *installer) firstSync() {
 	}
 }
 
+// checkServerVersion refuses a release that the server would replace again: the
+// next sync brings the higher version from there.
+func checkServerVersion(env *core.Env, version string) error {
+	info, err := remote.Probe(context.Background(), env, remote.Options{})
+	if err != nil || !remote.Older(version, info.Version) {
+		return nil // a server that does not answer now is told by sendDeploy
+	}
+	return fmt.Errorf("the server %s has cx %s, and the next sync would bring that back, so cx %s was not deployed; to go back to an older program, build it under a higher version number",
+		env.Remote.Target.Host, info.Version, version)
+}
+
 // sendDeploy sends what a deploy put into the exchange on this side to the
-// server.
-func sendDeploy(env *core.Env, version string, w io.Writer) {
+// server and reports whether it arrived.
+func sendDeploy(env *core.Env, version string, w io.Writer) bool {
 	step := func(format string, args ...any) {
 		fmt.Fprintf(w, "%-10s %s\n", "server:", fmt.Sprintf(format, args...))
 	}
@@ -276,15 +334,18 @@ func sendDeploy(env *core.Env, version string, w io.Writer) {
 	})
 	if err != nil {
 		step("not sent: %v", err)
-		return
+		return false
 	}
 	for _, l := range res.Lines() {
 		step("%s", shortLine(env, l))
 	}
 	switch {
-	case res.Err != nil || res.Busy:
+	case res.Version == version:
+		return true
+	case res.Err != nil || res.Busy || res.Held != "":
 		step("cx %s goes there with the next sync that works", version)
-	case res.Version != version:
-		step("%s keeps cx %s: only a higher version number replaces the one on a server", env.Remote.Target.Host, res.Version)
+	default:
+		step("%s keeps cx %s", env.Remote.Target.Host, res.Version)
 	}
+	return false
 }

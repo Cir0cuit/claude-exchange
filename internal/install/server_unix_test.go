@@ -66,6 +66,9 @@ func TestServerSetup(t *testing.T) {
 	down := one.serverStub(t)
 	exe := serverRelease(t, "3.0.0")
 	setVersion(t, "3.0.0")
+	if _, err := setup(t, doInit, Options{Remote: "none", exe: exe}); err == nil || !strings.Contains(err.Error(), "cx install --remote none") {
+		t.Errorf("init --remote none: %v", err)
+	}
 
 	// A dry run and a join without an exchange leave nothing behind.
 	out, err := setup(t, doInit, Options{Remote: target, DryRun: true, exe: exe})
@@ -134,10 +137,16 @@ func TestServerSetup(t *testing.T) {
 		t.Errorf("after the deploy the server has %q:\n%s", got, doc.String())
 	}
 	doc.Reset()
-	must(t, Deploy(one.load(t), filepath.Dir(exe), &doc))
-	if !strings.Contains(doc.String(), "keeps cx 3.1.0") || readFile(t, filepath.Join(one.load(t).ShareRoot, "bin", "VERSION")) != "3.1.0\n" {
-		t.Errorf("deploy of an older release:\n%s", doc.String())
+	if err := Deploy(one.load(t), filepath.Dir(exe), &doc); err == nil || !strings.Contains(err.Error(), "server nas has cx 3.1.0") || readFile(t, filepath.Join(one.load(t).ShareRoot, "bin", "VERSION")) != "3.1.0\n" {
+		t.Errorf("deploy of an older release: %v\n%s", err, doc.String())
 	}
+	writeFile(t, down, "")
+	doc.Reset()
+	must(t, Deploy(one.load(t), filepath.Dir(serverRelease(t, "3.2.0")), &doc))
+	if !strings.Contains(doc.String(), "after the server has it") {
+		t.Errorf("deploy without the server:\n%s", doc.String())
+	}
+	must(t, os.Remove(down))
 
 	// Another computer.
 	two := newTestEnv(t)
@@ -150,7 +159,7 @@ func TestServerSetup(t *testing.T) {
 		t.Fatalf("install: %v\n%s", err, out)
 	}
 	env = two.load(t)
-	if env.Host == first || !strings.Contains(out, "the name "+first+" belongs to another install") {
+	if env.Host == first || !strings.Contains(out, "the name "+first+" is taken on the exchange by ") {
 		t.Errorf("host = %s\n%s", env.Host, out)
 	}
 	if !fileExists(filepath.Join(env.ShareRoot, "hosts", first, "host.json")) || !fileExists(filepath.Join(root, "hosts", env.Host, ".mirror-id")) {
@@ -173,6 +182,55 @@ func TestServerSetup(t *testing.T) {
 	doc.Reset()
 	if err := doctor(env, &doc, newFakeRunner().run, "linux"); err == nil || !strings.Contains(doc.String(), "fix: run cx sync") {
 		t.Errorf("doctor without the copy:\n%s", doc.String())
+	}
+}
+
+// A host stops using the server and keeps the exchange it has.
+func TestLeaveTheServer(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "claude-exchange")
+	te := newTestEnv(t)
+	t.Setenv("CX_SHARE", "")
+	te.fakeClaude(t)
+	down := te.serverStub(t)
+	exe := serverRelease(t, "3.0.0")
+	setVersion(t, "3.0.0")
+	if out, err := setup(t, doInit, Options{Remote: "nas:" + root, exe: exe}); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	before := te.load(t)
+	writeFile(t, before.SharePath("memory", "a.md"), "only here so far\n")
+	host := before.Host
+	writeFile(t, down, "") // the server is not needed for that
+
+	if out, err := setup(t, doInstall, Options{Remote: "none", exe: exe, DryRun: true}); err != nil || te.load(t).Config.Remote == nil {
+		t.Errorf("dry run: %v\n%s", err, out)
+	}
+	for range 2 { // the second time there is nothing to do
+		out, err := setup(t, doInstall, Options{Remote: "none", exe: exe})
+		if err != nil {
+			t.Fatalf("install --remote none: %v\n%s", err, out)
+		}
+		env := te.load(t)
+		if env.HasRemote() || env.Config.Remote != nil || env.ShareRoot != before.ShareRoot || env.Config.ShareRoot != before.ShareRoot || env.Host != host {
+			t.Errorf("config = %+v, exchange %q (%v)", env.Config, env.ShareRoot, env.ShareErr)
+		}
+		if got := readFile(t, env.SharePath("memory", "a.md")); got != "only here so far\n" {
+			t.Errorf("the note is %q", got)
+		}
+		if remote.Summary(env) != "" {
+			t.Errorf("the status still names a server: %s", remote.Summary(env))
+		}
+	}
+	if !fileExists(filepath.Join(root, "hosts", host, "host.json")) {
+		t.Error("the mirror on the server is gone")
+	}
+	// And back.
+	must(t, os.Remove(down))
+	if out, err := setup(t, doInstall, Options{Remote: "nas:" + root, exe: exe}); err != nil || readFile(t, filepath.Join(root, "memory", "a.md")) != "only here so far\n" {
+		t.Errorf("back to the server: %v\n%s", err, out)
+	}
+	if env := te.load(t); env.Config.ShareRoot != "" || !env.IsLocalCopy() {
+		t.Errorf("config after that = %+v", env.Config)
 	}
 }
 
@@ -216,6 +274,7 @@ func TestServerOptions(t *testing.T) {
 		{Options{Remote: "/mnt/x"}, "needs a host and a folder"},
 		{Options{Remote: "nas:x", Method: "ftp"}, "use auto, rsync or scp"},
 		{Options{Method: "scp"}, "name it with --remote"},
+		{Options{Remote: "none", Method: "scp"}, "--remote none"},
 	} {
 		if _, err := setup(t, doInstall, tt.o); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%+v: %v, want %q", tt.o, err, tt.want)

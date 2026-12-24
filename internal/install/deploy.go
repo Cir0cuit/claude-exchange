@@ -60,14 +60,42 @@ func Deploy(env *core.Env, from string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	server := env.HasRemote() || env.RemoteErr != nil
+	if server {
+		if err := checkServerVersion(env, rel.version); err != nil {
+			return err
+		}
+	}
 	if err := deploy(env, rel, w); err != nil {
 		return err
 	}
-	if env.HasRemote() || env.RemoteErr != nil {
-		sendDeploy(env, rel.version, w)
+	if server && !sendDeploy(env, rel.version, w) {
+		fmt.Fprintln(w, "The hosts that use this folder update themselves at their next session start or sync, the other ones after the server has it.")
+		return nil
 	}
 	fmt.Fprintln(w, "Every host updates itself at its next session start or sync.")
 	return nil
+}
+
+// errNoRelease is wrapped by the error for a program without a release beside
+// it, such as the installed one.
+var errNoRelease = errors.New("this program has no release files beside it")
+
+// releaseProgram is the program of a release for this platform.
+func releaseProgram() string {
+	name := "cx-" + runtime.GOOS + "-" + runtime.GOARCH
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return name
+}
+
+// noExchangeYet turns errNoRelease of a cx init into what the user can do.
+func (in *installer) noExchangeYet(where string, err error) error {
+	if !errors.Is(err, errNoRelease) {
+		return err
+	}
+	return fmt.Errorf("there is no exchange in %s yet; to create one, unpack a release archive and run %s init in it; if it should be there already, mount its disk", where, releaseProgram())
 }
 
 // findRelease opens the release in from, or in the folder of the program exe
@@ -84,6 +112,9 @@ func findRelease(env *core.Env, from, exe string) (release, error) {
 			exe = r
 		}
 		from = filepath.Dir(exe)
+		if !core.Exists(filepath.Join(from, "VERSION")) && !(env.ShareRoot != "" && runningFrom(env.ShareRoot, from)) {
+			return release{}, fmt.Errorf("%w: unpack a release archive and run %s deploy in it, or name the unpacked folder: cx deploy --from FOLDER", errNoRelease, releaseProgram())
+		}
 	} else {
 		from = userPath(env, from)
 	}

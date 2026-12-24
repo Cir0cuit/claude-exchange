@@ -58,9 +58,13 @@ user, when it is not the main user), named
 The default name is the operating system: `ID` from `/etc/os-release`, plus
 `-root` for uid 0, or `windows`. `cx init` and `cx install` give a host that
 has no name yet the first of `<system>`, `<system>-<computer name>`,
-`<computer name>` that no other install uses on the exchange. A candidate that
-already belongs to this install (`core.SameInstall`) wins over a free one. The
-installer says which name it took and why. `--host NAME` sets another.
+`<computer name>`, `<system>-2`, `<system>-3` … that has no folder on the
+exchange. A candidate whose mirror id is in the local manifest is this install's
+own and wins. A folder that only looks the same (system, user, computer name)
+counts as taken: it can be another computer. The installer says which name it
+took and why, and for such a folder how a computer that was installed again takes
+its entry back: `cx install --host NAME`. A name in the config is never changed
+without `--host`.
 
 Local config file `config.json`:
 
@@ -1158,7 +1162,11 @@ list.
   prints the result and exits 0. Merges are never recorded by the page: the
   session records them after applying. At the deadline (60 minutes by
   default and at most), on an interrupt or on a hangup it releases port and
-  lock, prints "No answer; nothing was recorded." and exits 3.
+  lock, prints "No answer; nothing was recorded." and exits 3. The secret of the
+  address is an argument of the browser's command, so another user of the same
+  computer can read it in the process list and answer first. That is accepted: a
+  file with a redirect would hide it, but browsers that run in a sandbox cannot
+  open files in the state dir, and the page applies nothing.
 - **Exit codes**: 0 answered or nothing to review, 1 error, 3 no answer,
   4 no graphical session.
 - **Safety.** A 128-bit random secret in the path, compared in constant
@@ -1210,7 +1218,8 @@ copy of a server is missing, both hooks start the sync that fetches it.
 `cx init --share PATH [--host NAME] [--no-scheduler] [--dry-run]` creates an
 exchange, run from an unpacked release: it writes `.cx-root` into PATH, puts
 the release there (see Deploy) and runs the install steps below from the host
-name on. PATH must be empty, or missing while the folder above it exists; a
+name on. The options are checked before anything is created, and a PATH that looks
+like `server:folder` is refused with a word about `--remote`. PATH must be empty, or missing while the folder above it exists; a
 missing parent usually means a drive that is not mounted. A folder that is an
 exchange already is joined and not changed, except that one without
 `bin/VERSION` (an init that stopped half way) gets the release.
@@ -1218,8 +1227,8 @@ exchange already is joined and not changed, except that one without
 `cx init --remote TARGET [--share PATH] [--method M] …` creates it on a server.
 The folder on this side is PATH, else the exchange this program runs from, else
 the configured one, else the local copy (§12). The folder on the server must be
-empty, or missing while the folder above it exists. An exchange that is there is
-joined. The release goes into the folder on this side, unless that has a program;
+empty, or missing while the folder above it exists; it becomes 0700. An exchange
+that is there is joined. The release goes into the folder on this side, unless that has a program;
 the first sync sends everything. So this also gives an exchange that exists in a
 folder a server.
 
@@ -1233,14 +1242,19 @@ idempotent, each printed with its result:
    default of §1). Refuse a configured name that is used on the share by a
    different install (`core.SameInstall` on `hosts/<name>/host.json`: os,
    user, distribution, computer name) unless `--host` was given explicitly;
-   an explicit `--host` also lets the first sync take the folder over.
+   an explicit `--host` also lets the first sync take the folder over, and the
+   output names the install it is taken from. After a change of the name it says
+   what stays under the old one: the folder, open handoffs, inbox entries.
    With a server that this folder was never synced with, `remote.Fetch` runs
    before the name is chosen, in the foreground with progress lines: the names in
    use are on the server. When it fails, the install stops and has written no
    config. Later installs do not need the server for this step.
    `--remote` and `--method` go into `config.json`; without them its `remote`
    stays. A folder that was never synced with the configured server is refused
-   unless `--remote` is given with it: two exchanges would become one. When
+   unless `--remote` is given with it: two exchanges would become one.
+   `--remote none` ends the use of the server: `remote` goes from the config, the
+   exchange stays where it is on this side, also when that is the local copy (its
+   path becomes `share_root`), and nothing is deleted anywhere. When
    another host syncs the folder with a server, the install names the command
    for that.
 2. Write config; copy the binary to the local bin (Windows: also `cxw.exe`);
@@ -1295,12 +1309,19 @@ idempotent, each printed with its result:
    the user once (never run sudo, never edit system files itself).
 7. Run a first sync, with the server too, and print `status`. A server that does
    not answer then is a problem of the install, and the next sync goes on.
+8. Say what is left for the user: restart Claude Code, after `cx init` how the
+   other hosts join, and the path of the program when `cx` is not on PATH.
+
+On a host without a config and without an exchange, every command, the MCP server
+and the hooks give the same reason: cx is not set up yet, with the four commands
+that do it. `cx doctor` says only that.
 
 `cx uninstall` removes the hooks, the MCP registration, the scheduler units
 (and the `.wants` links `enable` made, also when `systemctl --user` cannot
 run; a failed `disable` is reported), the local binary copy (with any
 `.old` copies) and the skill; it leaves the share and the local
-config/state alone and says so.
+config/state alone and says so, and where the host's folder is that the other
+hosts go on listing.
 
 `cx doctor` treats a missing scheduler (no unit files at all, or no systemd
 user session) as a warning; partial or outdated units, units not enabled, or
@@ -1309,7 +1330,8 @@ problems. It warns when `CLAUDE_CONFIG_DIR` and the configured Claude dir
 disagree. With a server it runs one `remote.Probe`, at most 30 s. A server that
 cannot be reached is a warning, a refused key, an unknown host key or a missing
 exchange a problem with its fix. It also warns about little space there, a clock
-that differs by more than 2 minutes, and conflict copies.
+that differs by more than 2 minutes, a folder that other accounts of the server
+can write to, and conflict copies.
 
 **Self-update** (`install.SelfUpdate(env) (Updated{Binary, Skill}, error)`,
 called from the session-start hook and from `sync`): when
@@ -1352,13 +1374,14 @@ the old skill everywhere. This is how all hosts are updated: unpack a release
 once, `cx deploy`, and every host updates itself. With a server, `cx deploy` then
 sends the release there (a sync without a mirror run); the other computers fetch
 it with their next sync and update themselves in the same run. A server keeps
-the higher version, so a deploy of an older release or of a development build
-does not get past it, and the output says so.
+the higher version, and the next sync would bring that back. So a deploy asks the
+server first and refuses an older release or a development build; older code goes
+out under a higher number.
 
 **Release** (`build.sh [VERSION]`): builds the folder `dist/claude-exchange`
 with the four programs, `skill/exchange/`, `INSTALL.md`, `README.md`,
 `LICENSE` and `VERSION`, written in that order so that an unfinished build
-cannot be deployed. It packs the folder as `claude-exchange-<version>.tar.gz`
+cannot be deployed. A build without one of the documents fails. It packs the folder as `claude-exchange-<version>.tar.gz`
 and `.zip`, copies both to names without the version, and writes `SHA256SUMS`.
 Files get fixed modes and the time of the commit (or `SOURCE_DATE_EPOCH`), so
 the same source, toolchain and packers give the same bytes. The default version
@@ -1520,10 +1543,15 @@ broken sync of the same host left, at once.
 version the plan was made from; otherwise the next sync looks at it again.
 Files are on the disk before the state or a `.mirror-id` says so.
 
+A folder on a server is used either over SSH or over a network mount, not both: a
+host that uses the mount does not know `.cx-lock`.
+
 Never sent: `.cx-*`, `.*.tmp`, `.locks`, `.remote`, `.remote-trash`,
 `memory/MEMORY.md`, `tools/INDEX.md` (written again on every host).
 
-**Tests.** `plan_test.go`: tables. `sync_test.go`: whole syncs with real scripts,
+**Tests.** `plan_test.go`: tables. `model_test.go` and `mirrormodel_test.go`:
+worlds of random edits, breaks, kills, restores and losses, after which nothing
+may be lost or come back; `CX_MODEL_SECS` plays more of them. `sync_test.go`: whole syncs with real scripts,
 the server being a second folder, broken at every command. `server_unix_test.go`
 in `internal/install` and `sync_unix_test.go` in `internal/app`: setup and sync
 with an ssh and scp that run on the same computer. `test/remote/run.sh`: real SSH

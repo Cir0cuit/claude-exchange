@@ -74,7 +74,7 @@ name_of() { sed -n 's/^  "host": "\(.*\)",$/\1/p' "$DIR/$CASE/$1/config/config.j
 copy_of() { echo "$DIR/$CASE/$1/state/exchange"; }
 # shared FOLDER: what must be equal on every side.
 shared() {
-	(cd "$1" && find memory tools handoffs inbox .conflicts -type f -exec cksum {} + 2>/dev/null | sort -k3)
+	(cd "$1" && find memory tools handoffs inbox .conflicts -type f ! -name .cx-area -exec cksum {} + 2>/dev/null | sort -k3)
 }
 wait_syncs() {
 	local _
@@ -105,7 +105,7 @@ two_computers() {
 	out=$(as sam "$RELEASES/old/$NATIVE" install --remote "$T" --method "$METHOD" --no-scheduler); rc=$?
 	b=$(name_of sam) B=$(copy_of sam)
 	check "install on a second computer takes a free name" "$out" \
-		eval 'test $rc -eq 0 && test -n "$b" && test "$a" != "$b" && has "$out" "the name $a belongs to another install"'
+		eval 'test $rc -eq 0 && test -n "$b" && test "$a" != "$b" && has "$out" "the name $a is taken on the exchange by"'
 	check "share_root stays empty for a local copy" "$(cat "$DIR/$CASE/sam/config/config.json")" \
 		grep -q '"share_root": ""' "$DIR/$CASE/sam/config/config.json"
 	out=$(cx sam search MARKER-alex-session); rc=$?
@@ -201,7 +201,7 @@ two_computers() {
 		test "$(shared "$A")" = "$(shared "$B")" && test ! -d "$A/.conflicts/memory"'
 	# The indexes are written on every host and never sent.
 	out=$(diff <(shared "$A" | grep -v -e memory/MEMORY.md -e tools/INDEX.md) \
-		<(nas "cd story/$CASE && find memory tools handoffs inbox .conflicts -type f -exec cksum {} +" 2>/dev/null | sort -k3))
+		<(nas "cd story/$CASE && find memory tools handoffs inbox .conflicts -type f ! -name .cx-area -exec cksum {} +" 2>/dev/null | sort -k3))
 	check "the server holds the same" "$out" test -z "$out"
 
 	# An update.
@@ -210,14 +210,29 @@ two_computers() {
 	check "the second computer still has the old program" "$(cx sam version)" has "$(cx sam version)" 9.1.0
 	out=$(cx sam sync)
 	check "its next sync updates it" "$out" eval 'has "$(cx sam version)" 9.2.0 && has "$out" "Updated the local cx binary"'
-	out=$(as sam "$RELEASES/old/$NATIVE" deploy)
-	check "an older release does not replace it" "$out" eval 'has "$out" "keeps cx 9.2.0" && nas grep -q 9.2.0 "story/$CASE/bin/VERSION"'
+	out=$(as sam "$RELEASES/old/$NATIVE" deploy); rc=$?
+	check "an older release does not replace it" "$out" eval 'test $rc -ne 0 && has "$out" "has cx 9.2.0" && grep -q 9.2.0 "$B/bin/VERSION" && nas grep -q 9.2.0 "story/$CASE/bin/VERSION"'
 	out=$(cx sam doctor)
 	check "doctor finds the server" "$out" eval 'has "$out" "ok       server nas:story/$CASE ($METHOD, cx 9.2.0, 2 hosts)"'
 	out=$(CONFIG=$DOWN cx sam doctor)
 	check "doctor without the server" "$out" has "$out" "warning  server nas not reachable"
+
+	# A folder that is lost on the server is not taken for a deletion, although
+	# the first computer that syncs makes it again.
+	nas rm -r "story/$CASE/memory"
+	out=$(cx alex sync; cx sam sync; cx alex sync)
+	check "a folder lost on the server comes back" "$out" \
+		eval 'test -f "$A/memory/from-sam.md" && test -f "$B/memory/from-sam.md" && nas test -f "story/$CASE/memory/from-sam.md"'
+
 	check "no lock or staging folder stays on the server" "$(nas ls -A "story/$CASE")" \
 		eval 'test -z "$(nas "cd story/$CASE && find . -name \".cx-lock*\" -o -name \".cx-stage*\"")"'
+
+	# One computer leaves the server and keeps what it has.
+	out=$(CONFIG=$DOWN as sam "$RELEASES/new/$NATIVE" install --remote none --no-scheduler); rc=$?
+	check "a computer stops using the server" "$out" \
+		eval 'test $rc -eq 0 && ! grep -q nas: "$DIR/$CASE/sam/config/config.json" && test -f "$B/memory/from-alex.md" && nas test -d "story/$CASE/hosts/$b"'
+	out=$(cx sam sync; cx sam search MARKER-alex-session; cx sam status)
+	check "and works on without it" "$out" eval 'has "$out" "Synced $b" && has "$out" "MARKER-alex-session" && lacks "$out" "nas"'
 }
 
 # One folder that two hosts of a computer use, and a third host elsewhere.
@@ -281,7 +296,7 @@ mistakes() {
 	out=$(as alex "$RELEASES/old/$NATIVE" init --remote nas:no/such/folder --no-scheduler); rc=$?
 	check "init below a missing folder" "$out" eval 'test $rc -ne 0 && has "$out" "does not exist on the server"'
 	out=$(as alex "$RELEASES/old/$NATIVE" init --remote nas-wrongkey:story/x --no-scheduler); rc=$?
-	check "a refused key" "$out" eval 'test $rc -ne 0 && has "$out" "test the key with: ssh nas-wrongkey"'
+	check "a refused key" "$out" eval 'test $rc -ne 0 && has "$out" "ssh -o BatchMode=yes nas-wrongkey true"'
 	out=$(as alex "$RELEASES/old/$NATIVE" install --remote nas-unknown:story/x --no-scheduler); rc=$?
 	check "an unknown host key" "$out" eval 'test $rc -ne 0 && has "$out" "connect once by hand"'
 	out=$(as alex "$RELEASES/old/$NATIVE" install --remote '/mnt/x' --no-scheduler); rc=$?

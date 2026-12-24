@@ -67,7 +67,7 @@ func TestHostSelection(t *testing.T) {
 				h.OS = "windows"
 				return h
 			}},
-			want: "myhost"},
+			want: "myhost (taken over from "},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -89,7 +89,7 @@ func TestHostSelection(t *testing.T) {
 				return
 			}
 			must(t, err)
-			if !strings.Contains(out, "host:      "+tc.want+"\n") {
+			if !strings.Contains(out, "host:      "+tc.want) {
 				t.Fatalf("want host %s in:\n%s", tc.want, out)
 			}
 		})
@@ -113,36 +113,45 @@ func TestDefaultHostNames(t *testing.T) {
 	te.fakeClaude(t)
 	env := te.load(t)
 	names := env.HostCandidates()
-	if len(names) < 2 {
-		t.Skipf("this computer's name gives only %q", names)
-	}
 	mine := env.LocalHostInfo()
 	other := mine
 	other.Hostname = mine.Hostname + "-other"
-	run := func() (string, error) {
-		return runInstall(t, te, newFakeRunner(), Options{DryRun: true, NoScheduler: true})
+	picks := func(want string, texts ...string) {
+		t.Helper()
+		out, err := runInstall(t, te, newFakeRunner(), Options{DryRun: true, NoScheduler: true})
+		must(t, err)
+		for _, w := range append([]string{"host:      " + want}, texts...) {
+			if !strings.Contains(out, w) {
+				t.Errorf("no %q in:\n%s", w, out)
+			}
+		}
 	}
+	picks(names[0] + "\n")
 
 	writeHostJSON(t, te, names[0], other)
-	out, err := run()
-	must(t, err)
-	if !strings.Contains(out, "host:      "+names[1]+" (the name "+names[0]+" belongs to another install, ") {
-		t.Errorf("name taken, output:\n%s", out)
+	next := names[0] + "-2"
+	if len(names) > 1 {
+		next = names[1]
 	}
-	// A name this install had before wins over a free one.
-	writeHostJSON(t, te, names[len(names)-1], mine)
-	must(t, os.RemoveAll(filepath.Join(te.share, "hosts", names[0])))
-	out, err = run()
-	must(t, err)
-	if !strings.Contains(out, "host:      "+names[len(names)-1]+" (this install is on the exchange already") {
-		t.Errorf("known install, output:\n%s", out)
-	}
+	picks(next+" (the name "+names[0]+" is taken on the exchange by ", "computer "+other.Hostname)
+
+	// An entry that looks the same can be another computer. It is only named.
 	for _, name := range names {
-		writeHostJSON(t, te, name, other)
+		writeHostJSON(t, te, name, mine)
 	}
-	if out, err := run(); err == nil || !strings.Contains(err.Error(), "--host NAME") {
-		t.Errorf("all names taken: err = %v\n%s", err, out)
-	}
+	picks(names[0]+"-2 (", "take it back with: cx install --host "+names[0]+")")
+	writeFile(t, filepath.Join(te.share, "hosts", names[0]+"-2", "claude", "x"), "of a broken transfer")
+	picks(names[0] + "-3 (")
+
+	// The mirror id in the manifest is a proof.
+	last := names[len(names)-1]
+	writeFile(t, filepath.Join(te.share, "hosts", last, core.MirrorIDFile), "aaaa 4\n")
+	picks(names[0] + "-3 (")
+	writeFile(t, filepath.Join(te.stateDir, core.ManifestFile), `{"mirror_id":"bbbb","earlier_ids":["aaaa"],"files":{}}`)
+	picks(last + " (this install is on the exchange already)")
+	// So is the config.
+	writeFile(t, filepath.Join(te.configDir, "config.json"), `{"host":"`+names[0]+`"}`)
+	picks(names[0] + "\n")
 }
 
 func TestSystemdUnits(t *testing.T) {
@@ -246,6 +255,9 @@ func TestMCPArgs(t *testing.T) {
 	}
 	if got := manualCommand(mcpAddArgs("/a/cx")); got != `claude mcp add-json --scope user exchange '{"type":"stdio","command":"/a/cx","args":["mcp"]}'` {
 		t.Fatalf("manual command %s", got)
+	}
+	if got := manualCommand(mcpAddArgs("/home/o'brien/cx")); !strings.Contains(got, `/home/o'\''brien/cx`) {
+		t.Errorf("manual command with an apostrophe: %s", got)
 	}
 	env := &core.Env{Home: `C:\Users\A B`, ClaudeDir: `C:\Users\A B\.claude`, LocalBin: `C:\Users\A B\AppData\Local\claude-exchange\cx.exe`}
 	win := manualMCPCommand(env, "windows")

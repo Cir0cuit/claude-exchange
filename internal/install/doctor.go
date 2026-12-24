@@ -48,6 +48,10 @@ func (c *checker) bad(what, fix string) {
 
 func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 	c := &checker{w: w}
+	var shareErr *core.ShareError
+	if err := env.RequireShare(); errors.As(err, &shareErr) && shareErr.NotSetUp && !core.Exists(env.ConfigPath()) {
+		return errors.New(shareErr.Reason) // every check would only say the same
+	}
 
 	// Config.
 	if core.Exists(env.ConfigPath()) {
@@ -66,7 +70,6 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 
 	// Share.
 	shareOK := false
-	var shareErr *core.ShareError
 	if err := env.RequireShare(); errors.As(err, &shareErr) && shareErr.NoAnswer {
 		c.bad("exchange not available: "+core.ShareReason(err),
 			"check the network and the server; if the server is gone for good, unmount the network drive and set share_root in "+env.ConfigPath())
@@ -77,7 +80,7 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 			"mount the drive or network folder it is on, or set share_root in "+env.ConfigPath())
 	} else if err := env.ShareWritable(); err != nil {
 		c.bad("exchange "+env.ShareRoot+" is not writable: "+core.ShareReason(err),
-			"remount it read-write (a Windows partition is mounted read-only on Linux after an unclean Windows shutdown)")
+			"check that your user may write there; if its drive is mounted read-only, mount it read-write (Linux mounts a Windows partition read-only after an unclean Windows shutdown)")
 	} else {
 		shareOK = true
 		c.ok("exchange %s", env.ShareRoot)
@@ -207,6 +210,9 @@ func doctorServer(env *core.Env, c *checker) {
 		if info.Free >= 0 && info.Free < lowSpace {
 			c.warn("only %s free on the server %s", core.HumanSize(info.Free), target.Host)
 		}
+		if info.Open {
+			c.warn("other accounts of the server %s can write to %s, and every host runs the program that is there; if nobody else uses it, run on the server: chmod go-w on that folder and its bin/", target.Host, target.Path)
+		}
 		if off := info.ClockOff; off > clockSlack || off < -clockSlack {
 			c.warn("the clock of the server %s and the one of this host differ by %s; when a file was changed on two hosts the later change wins, so set both clocks", target.Host, off.Abs())
 		}
@@ -220,7 +226,7 @@ func doctorServer(env *core.Env, c *checker) {
 		c.ok("last sync with the server %s: %s", target.Host, core.FormatTime(last.LastSuccess))
 	}
 	if n := len(last.Conflicts); n > 0 {
-		c.warn("%d other versions of files that were changed on two hosts at once are in %s; the skill /exchange settles them", n, env.SharePath(".conflicts"))
+		c.warn("%s on two hosts at once; the other version is in %s; the skill /exchange settles that", plural(n, "file was changed", "files were changed"), env.SharePath(".conflicts"))
 	}
 	for _, n := range last.Notes {
 		c.warn("%s", n)

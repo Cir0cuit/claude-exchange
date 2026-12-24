@@ -167,6 +167,11 @@ func TestInitCreatesAnExchange(t *testing.T) {
 		!fileExists(filepath.Join(root, "hosts", env.Host, "host.json")) {
 		t.Errorf("incomplete setup:\n%s", out)
 	}
+	for _, want := range []string{"Restart Claude Code", "install --share FOLDER", "run it as " + env.LocalBin} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output does not say %q:\n%s", want, out)
+		}
+	}
 	if dir := core.OpenToOthers(root); dir != "" {
 		t.Errorf("other users can write to %s", dir)
 	}
@@ -196,7 +201,9 @@ func TestInitRefuses(t *testing.T) {
 		{"no folder named", "", exe, "--share PATH"},
 		{"folder with files", full, exe, "is not empty"},
 		{"folder above is missing", missing, exe, "mount the drive"},
-		{"program without its release", empty, filepath.Join(te.pathDir, "cx"), "is not a release"},
+		{"program without its release", empty, filepath.Join(te.pathDir, "cx"), "there is no exchange in " + empty + " yet"},
+		{"a server's address as a folder", "nas:claude-exchange", exe, "use --remote nas:claude-exchange"},
+		{"a file", filepath.Join(full, "photo.jpg"), exe, "is a file, not a folder"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -210,6 +217,10 @@ func TestInitRefuses(t *testing.T) {
 				t.Error("something was set up")
 			}
 		})
+	}
+	fresh := filepath.Join(t.TempDir(), "new")
+	if err := Init(Options{Share: fresh, Host: "Bad_Name", exe: exe, run: newFakeRunner().run, goos: "linux"}, nil); err == nil || fileExists(fresh) {
+		t.Errorf("a bad host name: err = %v, the exchange was created: %v", err, fileExists(fresh))
 	}
 	if fileExists(filepath.Join(full, core.MarkerFile)) || fileExists(filepath.Join(empty, core.MarkerFile)) || fileExists(filepath.Dir(missing)) {
 		t.Error("a refused init created something")

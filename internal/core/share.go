@@ -32,6 +32,8 @@ type ShareError struct {
 	Reason string
 	// NoAnswer is true when the share root did not answer in time.
 	NoAnswer bool
+	// NotSetUp is true when this host has no exchange at all.
+	NotSetUp bool
 }
 
 func (e *ShareError) Error() string { return ErrShareUnavailable.Error() + ": " + e.Reason }
@@ -172,8 +174,12 @@ func FindShare(override, configured string, accept func(root string) bool, wait 
 	if configured != "" {
 		return "", &ShareError{Reason: fmt.Sprintf("%s is not mounted or has no %s marker", configured, MarkerFile)}
 	}
-	return "", &ShareError{Reason: fmt.Sprintf("no mounted drive has a %s folder with a %s marker", ShareFolder, MarkerFile)}
+	return "", &ShareError{Reason: notSetUp, NotSetUp: true}
 }
+
+// notSetUp is the reason on a host that has no exchange at all.
+const notSetUp = "cx is not set up on this host yet: create an exchange with cx init --share FOLDER or cx init --remote SERVER:FOLDER, " +
+	"or join one with cx install --share FOLDER or cx install --remote SERVER:FOLDER"
 
 // FindShareUp walks up from start (a file or directory) to the first
 // directory holding .cx-root; install uses it to find the share it runs from.
