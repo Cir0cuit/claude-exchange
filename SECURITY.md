@@ -12,6 +12,8 @@ each other fully. There are no signatures and no checks between them:
   transcripts of other hosts.
 - Transcripts, settings and MCP server definitions are on the exchange as they are, with the API keys in them.
 
+[Privacy](docs/PRIVACY.md) lists what is copied and what never is.
+
 ## What to do
 
 - Use a folder, and an account on the server, that only you can read and write. `claude-exchange init` makes both

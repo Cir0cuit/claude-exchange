@@ -1,41 +1,73 @@
 # claude-exchange
 
-Connects the Claude Code installs on all your computers and operating systems. A session on one of them can search
-the conversations of the others, take over their setup, continue their work, and use the same memory and tools.
+**Connects the Claude Code installs on all your computers and operating systems.** A session on one of them can
+search the conversations of the others, take over their setup, continue their work, and use the same memory and
+tools.
 
-It is one program: an MCP server for Claude Code, session hooks and a command line, with the skill `/claude-exchange`.
-It runs on Linux (x86-64 and ARM64) and Windows (x86-64). There is no cloud service and no account.
+Claude Code keeps everything it knows about your work on the machine it runs on. With a laptop that starts Windows
+and Linux, a workstation and a home server, you have several Claudes, and none knows what the others did.
+claude-exchange gives them one common place: a folder all of them can reach, or a folder on a server or NAS over
+SSH. Nothing runs in a cloud, and there is no account.
 
-A *host* is one Claude Code install, for example `fedora`, `windows` or `workstation`. The *exchange* is the folder
-that connects them.
+It is one program that works as an MCP server for Claude Code, as session hooks and as a command line, plus the skill
+`/claude-exchange`. It runs on Linux (x86-64 and ARM64) and Windows (x86-64).
 
 ## What you can do with it
 
-- **Find earlier work.** Search the transcripts, history, notes and tools of every host, and read a session of
-  another host.
-- **Compare setups.** `/claude-exchange` lists what the other hosts have and this one lacks: `CLAUDE.md` rules,
-  settings, skills, agents, commands, plugins, MCP servers and hooks. You answer one grouped question; only what you
-  approve is applied. What you do not answer stays open.
-- **Hand work over.** Leave a task brief or files for another host. Its next session mentions them.
-- **Share notes and scripts.** Shared notes are listed at the start of every session on every host. Scripts are
-  stored with how to run them and what they need.
-- **Keep transcripts.** Copies stay on the exchange when Claude Code deletes old ones on the host.
+You ask Claude in your own words; it finds the right tool. A *host* is one Claude Code install, for example `fedora`,
+`windows` or `workstation`. The *exchange* is the folder that connects them.
+
+**Find what another Claude already did**
+
+- *Last week we fixed the printer on Windows. How?* Claude searches the conversations of every host and reads the one
+  that matches.
+- *Is there already a script that renames these photos?* Claude looks through the shared tools and old sessions
+  before it writes a new one.
+
+**Bring your setup to every host**
+
+- `/claude-exchange` compares the `CLAUDE.md` rules, settings, skills, agents, commands, plugins, MCP servers and
+  hooks of your hosts. It leaves out what cannot work here, such as a PowerShell hook on Linux, and asks once about
+  what is left, with a recommendation for each item. Only what you approve is applied. What you do not answer stays
+  open; it never counts as a no.
+
+**Continue work somewhere else**
+
+- *Hand this over to the workstation, it has the graphics card.* Claude writes a brief: the goal, what was done, what
+  to watch out for. The next session on the workstation mentions it and can carry on.
+- *Send this folder to the laptop.* The files wait in the laptop's inbox.
+
+**Teach it once**
+
+- *Remember on all hosts that I want metric units.* Shared notes are listed at the start of every session, on every
+  host.
+- *Save this script so the others can use it.* The script is stored with how to run it, what it needs and where it
+  was tested.
+
+**Keep a copy of your sessions**
+
+- The conversations of each host are copied to the exchange and stay there when Claude Code deletes old ones on the
+  host itself.
 
 ## Where the exchange lives
 
-- **A folder every host can reach**: a partition that the operating systems of one computer share, or a mounted
-  network share (SMB, NFS).
-- **A folder on a server over SSH**: a NAS, a home server or a rented one. Each host works on a local copy, so
-  everything also works offline. A sync uses rsync, or scp where rsync is missing. The server needs an SSH
-  login with a key; nothing is installed there.
-- **Both**: the operating systems of one computer share a partition that is also synced with the server, where other
-  computers join.
+Pick what fits; you can start with a folder and add a server later.
+
+- **A folder every host can reach**: a partition that all operating systems of one computer mount, or a network
+  share (SMB, NFS) that your computers mount.
+- **A folder on a server over SSH**: a NAS, a home server or a rented one. Each host works on its own copy, so
+  everything also works offline. A sync brings the copy and the server together with rsync, or with scp where rsync
+  is missing. The server needs an SSH login with a key; nothing else is installed there.
+- **Both**: the operating systems of your laptop share a partition, and the partition is also synced with the NAS,
+  where the other computers join.
+
+[Setups](https://github.com/Cir0cuit/claude-exchange/blob/main/docs/SETUPS.md) on GitHub walks through each of them.
 
 ## Install
 
-You need Claude Code on every host. For a server, `ssh -o BatchMode=yes NAME true` must work without a question.
+You need Claude Code on every host. For a server, `ssh NAME` must log in without asking for anything.
 
-**1. Download and unpack the release on each host**
+**1. Download and unpack the release on every host**
 
 Linux:
 
@@ -50,19 +82,23 @@ curl.exe -LO https://github.com/Cir0cuit/claude-exchange/releases/latest/downloa
 ```
 
 The program is `./claude-exchange-linux-amd64`, on ARM64 `./claude-exchange-linux-arm64`, on Windows
-`.\claude-exchange-windows-amd64.exe`. Use the one for your system below.
+`.\claude-exchange-windows-amd64.exe`. Use the one for your system in the commands below.
 
-**2. Create the exchange on the first host**, in a folder or on a server:
+**2. Create the exchange, once, on the first host**
+
+In a folder that is new or empty (on Windows for example `D:\claude-exchange`):
 
 ```bash
 ./claude-exchange-linux-amd64 init --share /mnt/data/claude-exchange
 ```
 
+Or on a server (`nas` is a name from your `~/.ssh/config`, or `user@address`):
+
 ```bash
 ./claude-exchange-linux-amd64 init --remote nas:/share/claude-exchange
 ```
 
-**3. Join from every other host**, the same way:
+**3. Join from every other host**, the same way as in step 2
 
 ```bash
 ./claude-exchange-linux-amd64 install --share /mnt/data/claude-exchange
@@ -72,60 +108,64 @@ The program is `./claude-exchange-linux-amd64`, on ARM64 `./claude-exchange-linu
 ./claude-exchange-linux-amd64 install --remote nas:/share/claude-exchange
 ```
 
-**4. Restart Claude Code** and run `/claude-exchange` for the first comparison.
+**4. Restart Claude Code**
+
+A new session knows your other hosts. Run `/claude-exchange` in it for the first comparison.
 
 `init` and `install` add the skill, two session hooks in `settings.json` (with a backup), the MCP server
-`claude-exchange` and a sync every 15 minutes. `--dry-run` shows that without changing anything.
-[INSTALL.md](https://github.com/Cir0cuit/claude-exchange/blob/main/docs/INSTALL.md) has the options, a shared partition
-step by step, and what to do when something does not work.
+`claude-exchange` and a sync every 15 minutes. `--dry-run` shows all of it without changing anything.
 
-## Who must be trusted
-
-All hosts of an exchange, and its server, trust each other fully:
-
-- **Whoever can write to the exchange can run programs as you on every host.** Each host installs the program and the
-  skill that are on the exchange, and shared notes go into its sessions.
-- **Whoever can read the exchange can read your conversations and the API keys in your MCP server definitions.**
-
-Use a folder and a server account that only you can use. [SECURITY.md](https://github.com/Cir0cuit/claude-exchange/blob/main/SECURITY.md) has the details and the switch
-for the self-update.
-
-## What is copied
-
-Copied: `CLAUDE.md`, settings, skills, agents, commands, rules, hooks, memories, transcripts, plugin lists, MCP
-server definitions with their keys, the instruction files of your projects, and scripts and notes from session scratch
-folders.
-
-Never copied: login tokens and account data of Claude Code, caches, telemetry, plugin code, `*.key` files, build
-folders. More can be left out with `skip` in `exchange.json` on the exchange.
+You can also leave the work to Claude: unpack the release, start Claude Code in that folder and say
+*Install claude-exchange, follow INSTALL.md*.
 
 ## How it works
 
-- Each host writes its own mirror in `hosts/<host>/`. It never writes into the one of another host, nor into another
-  operating system.
-- A sync runs when a session starts and ends and every 15 minutes, through a systemd user timer or a Windows
-  scheduled task. There is no background service.
-- When two hosts change the same shared note between two syncs with a server, the later version is used and the other
-  one is kept in `.conflicts/`. `/claude-exchange` helps to settle it.
-- To update every host, unpack a new release on one and run `./claude-exchange-linux-amd64 deploy` in it.
+- **Each host writes its own mirror.** A sync copies what changed in the Claude folder to `hosts/<host>/` on the
+  exchange. No host writes into the mirror of another one, nor into another operating system.
+- **Syncs happen by themselves**: when a session starts and ends, and every 15 minutes through a systemd user timer or
+  a Windows scheduled task. There is no background service.
+- **A server that is away is no problem.** Work goes on with the local copy; the next sync catches up. When two hosts
+  change the same shared note or tool in between, the later version is used and the other one is kept as a conflict
+  copy that `/claude-exchange` helps to settle.
+- **Search and comparison run on your side** on plain files. No index, no database.
+- **Updates reach every host.** Unpack a new release on one host and run `./claude-exchange-linux-amd64 deploy` in it;
+  the others update themselves from the exchange.
+
+## What is copied, and who can read it
+
+Copied: `CLAUDE.md`, settings, skills, agents, commands, rules, hooks, memories, conversations, plugin lists, MCP
+server definitions, the instruction files of your projects, and the scripts and notes from session scratch folders.
+
+Never copied: login tokens and account data of Claude Code, caches, telemetry, plugin code, `*.key` files.
+
+**MCP server definitions are copied with the API keys in them, and conversations hold whatever was said in them.**
+Whoever can read the exchange can read that, and whoever can write to it can run programs as you on every host,
+because the hosts update themselves from it. Use a folder and a server account that only you can use.
+[Privacy](https://github.com/Cir0cuit/claude-exchange/blob/main/docs/PRIVACY.md) on GitHub has the complete lists and
+how to leave more out.
 
 ## Commands
 
-The installer does not change your PATH. The program is `~/.local/share/claude-exchange/claude-exchange`, on Windows
-`%LOCALAPPDATA%\claude-exchange\claude-exchange.exe`.
+Claude uses the MCP tools; the same functions are there for the terminal. The installed program is
+`~/.local/share/claude-exchange/claude-exchange`, on Windows `%LOCALAPPDATA%\claude-exchange\claude-exchange.exe`. It
+is not on your PATH.
 
 - `claude-exchange status`: hosts, last sync, server, what waits for you
 - `claude-exchange sync`: sync now
-- `claude-exchange search TEXT`: search transcripts, history, notes and tools
-- `claude-exchange diff`: what differs between the hosts
-- `claude-exchange review`: answer a long comparison on a local page in the browser
+- `claude-exchange search TEXT`: search all conversations, notes and tools
+- `claude-exchange diff`: what the other hosts have and this one lacks
+- `claude-exchange review`: answer a long comparison on one local page in the browser
 - `claude-exchange doctor`: check the setup and say how to repair it
 - `claude-exchange uninstall`: remove it from this host; the exchange stays
-- `claude-exchange help`: all commands
 
-## Build from source
+## More on GitHub
 
-Go 1.27 or newer, no other packages: `./build.sh` puts the release into `dist/`. [DESIGN.md](https://github.com/Cir0cuit/claude-exchange/blob/main/docs/DESIGN.md)
-describes how the program works inside.
+- [Setups](https://github.com/Cir0cuit/claude-exchange/blob/main/docs/SETUPS.md): shared partition, network share, server or NAS, moving and leaving
+- [Comparing hosts](https://github.com/Cir0cuit/claude-exchange/blob/main/docs/REVIEW.md): how differences are sorted, answered and remembered
+- [Commands](https://github.com/Cir0cuit/claude-exchange/blob/main/docs/COMMANDS.md): every command, MCP tool and setting
+- [Privacy](https://github.com/Cir0cuit/claude-exchange/blob/main/docs/PRIVACY.md) and [security](https://github.com/Cir0cuit/claude-exchange/blob/main/SECURITY.md): what is copied, who is trusted, how to report a problem
+- [Troubleshooting](https://github.com/Cir0cuit/claude-exchange/blob/main/docs/TROUBLESHOOTING.md): what the messages mean and what to do
+- [Design](https://github.com/Cir0cuit/claude-exchange/blob/main/docs/DESIGN.md): how the program works inside, for people who want to change it
 
-This is an unofficial project, not affiliated with Anthropic. Licence: [MIT](https://github.com/Cir0cuit/claude-exchange/blob/main/LICENSE).
+Building needs Go 1.27 or newer and no Go packages: `./build.sh` puts the release into `dist/`.
+This is an unofficial project, not affiliated with Anthropic. Licence: MIT.
