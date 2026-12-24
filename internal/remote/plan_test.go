@@ -333,7 +333,9 @@ func TestPlanProgram(t *testing.T) {
 		}
 	}
 	files := Listing{"bin/VERSION": f(1, 1), "bin/cx-linux-amd64": f(1, 1), "skill/VERSION": f(1, 1), "skill/exchange/SKILL.md": f(1, 1)}
-	put, del := programSteps(files, Listing{"skill/exchange/old.md": f(1, 1), "bin/other": f(1, 1)})
+	put, del := programSteps(files, Listing{"skill/exchange/old.md": f(1, 1), "bin/other": f(1, 1),
+		// The same size and time, but it may be another build.
+		"bin/cx-linux-amd64": f(1, 1)})
 	if !reflect.DeepEqual(put, []string{"bin/cx-linux-amd64", "skill/VERSION", "skill/exchange/SKILL.md", "bin/VERSION"}) ||
 		!reflect.DeepEqual(del, []string{"skill/exchange/old.md"}) {
 		t.Errorf("steps = %v, %v", put, del)

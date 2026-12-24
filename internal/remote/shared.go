@@ -486,14 +486,14 @@ const (
 )
 
 // programSteps is what brings a program and skill to the other side, in the
-// order of a deploy: the programs, skill/VERSION, the skill, bin/VERSION.
+// order of a deploy: the programs, skill/VERSION, the skill, bin/VERSION. Every
+// file goes, also one of the same size and time: two builds of one commit have
+// such files.
 func programSteps(from, to Listing) (put, del []string) {
 	var bin, skill []string
 	for _, p := range sortedKeys(from) {
-		old, exists := to[p]
 		switch {
 		case p == binVersion || p == skillVersion:
-		case exists && same(from[p], old):
 		case strings.HasPrefix(p, "bin/"):
 			bin = append(bin, p)
 		default:
