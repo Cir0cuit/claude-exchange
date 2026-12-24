@@ -1,0 +1,442 @@
+// Package install installs cx on this host (config, binary, skill,
+// settings.json hooks, MCP registration, scheduler), removes it again,
+// updates it from the share, runs the session hooks and checks the setup.
+package install
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/Cir0cuit/claude-exchange/internal/core"
+	"github.com/Cir0cuit/claude-exchange/internal/mirror"
+)
+
+// Options are the flags of `cx install` and `cx uninstall`.
+type Options struct {
+	Host        string // --host: explicit host name
+	Share       string // --share: share root
+	NoScheduler bool
+	DryRun      bool
+	// Status, when set, is printed after the first sync (app's status text).
+	Status func(env *core.Env) string
+
+	run    Runner                         // nil: ExecRunner
+	runEnv func(extraEnv []string) Runner // tests: runner for the claude CLI with extra environment
+	exe    string                         // the running program; "" means os.Executable
+	goos   string                         // "" means runtime.GOOS
+}
+
+// installer carries one install or uninstall run.
+type installer struct {
+	opts     Options
+	w        io.Writer
+	env      *core.Env
+	run      Runner
+	exe      string
+	goos     string
+	problems []string
+}
+
+func newInstaller(opts Options, w io.Writer) (*installer, error) {
+	if w == nil {
+		w = io.Discard
+	}
+	in := &installer{opts: opts, w: w, run: opts.run, exe: opts.exe, goos: opts.goos}
+	if in.run == nil {
+		in.run = ExecRunner
+	}
+	if in.goos == "" {
+		in.goos = runtime.GOOS
+	}
+	if in.exe == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return nil, fmt.Errorf("cannot find the running program: %w", err)
+		}
+		in.exe = exe
+	}
+	if abs, err := filepath.Abs(in.exe); err == nil {
+		in.exe = abs
+	}
+	env, err := core.Load()
+	if err != nil {
+		return nil, err
+	}
+	in.env = env
+	return in, nil
+}
+
+// step prints one step's result.
+func (in *installer) step(name, format string, args ...any) {
+	fmt.Fprintf(in.w, "%-10s %s\n", name+":", fmt.Sprintf(format, args...))
+}
+
+// fail prints a step that went wrong and remembers it.
+func (in *installer) fail(name string, err error) {
+	in.step(name, "FAILED: %v", err)
+	in.problems = append(in.problems, name)
+}
+
+// verb picks the wording for a step: what was done, or in a dry run what
+// would be done.
+func (in *installer) verb(done, planned string) string {
+	if in.opts.DryRun {
+		return planned
+	}
+	return done
+}
+
+func (in *installer) result() error {
+	if len(in.problems) == 0 {
+		return nil
+	}
+	return fmt.Errorf("finished with problems in: %s (see those steps above)", strings.Join(in.problems, ", "))
+}
+
+// Install runs `cx install` (DESIGN §10). Every step is idempotent and prints
+// its result to w. Steps 1 and 2 stop the install on error; the later steps
+// are reported and the install goes on.
+func Install(opts Options, w io.Writer) error {
+	in, err := newInstaller(opts, w)
+	if err != nil {
+		return err
+	}
+	return in.install()
+}
+
+func (in *installer) install() error {
+	if in.opts.DryRun {
+		fmt.Fprintln(in.w, "Dry run: nothing is written and no command is run.")
+	}
+	if err := in.resolveShare(); err != nil {
+		return err
+	}
+	if err := in.resolveHost(); err != nil {
+		return err
+	}
+	if err := in.writeConfig(); err != nil {
+		return err
+	}
+	if err := in.copyBinary(); err != nil {
+		return err
+	}
+	in.copySkill()
+	in.installHooks()
+	in.registerMCP()
+	if in.opts.NoScheduler {
+		in.step("scheduler", "skipped (--no-scheduler); the session hooks still sync")
+	} else {
+		in.installScheduler()
+	}
+	in.checkFstab()
+	in.firstSync()
+	return in.result()
+}
+
+// resolveShare: --share, else walk up from the program, else the share
+// already known to the config or found on a mounted partition.
+func (in *installer) resolveShare() error {
+	share := ""
+	switch {
+	case in.opts.Share != "":
+		if !core.IsShareRoot(in.opts.Share) {
+			return fmt.Errorf("%s is not an exchange: it has no %s file", in.opts.Share, core.MarkerFile)
+		}
+		share = in.opts.Share
+	default:
+		if s, err := core.FindShareUp(in.exe); err == nil {
+			share = s
+		} else if in.env.ShareRoot != "" {
+			share = in.env.ShareRoot
+		} else {
+			return fmt.Errorf("cannot find the exchange: run cx install from <exchange>/bin, or pass --share PATH (%s)", core.ShareReason(in.env.RequireShare()))
+		}
+	}
+	if abs, err := filepath.Abs(share); err == nil {
+		share = abs
+	}
+	in.env.ShareRoot, in.env.ShareErr = share, nil
+	in.step("exchange", "%s", share)
+	return nil
+}
+
+// resolveHost: --host, else the configured (or CX_HOST) name, else the OS
+// default. A name the share already knows for another host or user is
+// refused unless given with --host.
+func (in *installer) resolveHost() error {
+	host, explicit := in.env.Host, false
+	if in.opts.Host != "" {
+		host, explicit = in.opts.Host, true
+	}
+	if !core.ValidHost(host) {
+		return fmt.Errorf("host name %q is not valid: use lower-case letters, digits and '-' only", host)
+	}
+	if !explicit {
+		if err := checkHostCollision(in.env, host); err != nil {
+			return err
+		}
+	}
+	in.env.Host = host
+	in.step("host", "%s", host)
+	return nil
+}
+
+// checkHostCollision refuses a host name whose host.json on the share
+// describes a different install (OS, user, distribution or computer name).
+func checkHostCollision(env *core.Env, host string) error {
+	path := filepath.Join(env.SharePath("hosts", host), "host.json")
+	theirs, err := core.ReadHostInfo(path)
+	if err != nil {
+		return nil // no such host yet, or unreadable: nothing to collide with
+	}
+	if same, _ := core.SameInstall(theirs, env.LocalHostInfo()); same {
+		return nil
+	}
+	return fmt.Errorf("the host name %q is already used on the exchange by %s; choose another name with --host NAME, or pass --host %s to take it over",
+		host, theirs.Describe(), host)
+}
+
+func (in *installer) writeConfig() error {
+	cfg := in.env.Config
+	// A Claude dir found through CLAUDE_CONFIG_DIR is recorded: the timer
+	// and the scheduled task do not see that variable.
+	recordClaude := in.env.ClaudeFromVar && cfg.ClaudeDir == ""
+	unchanged := core.Exists(in.env.ConfigPath()) && cfg.Host == in.env.Host && cfg.ShareRoot == in.env.ShareRoot && !recordClaude
+	if unchanged {
+		in.step("config", "%s unchanged", in.env.ConfigPath())
+		return nil
+	}
+	in.env.Config.Host, in.env.Config.ShareRoot = in.env.Host, in.env.ShareRoot
+	if !in.opts.DryRun {
+		if err := in.env.SaveConfig(); err != nil {
+			return err
+		}
+	}
+	msg := fmt.Sprintf("%s %s", in.verb("wrote", "would write"), in.env.ConfigPath())
+	if recordClaude {
+		msg += fmt.Sprintf(" (with claude_dir %s from CLAUDE_CONFIG_DIR, so scheduled syncs use it too)", in.env.ClaudeDir)
+	}
+	in.step("config", "%s", msg)
+	return nil
+}
+
+func (in *installer) copyBinary() error {
+	pairs := [][2]string{{in.exe, in.env.LocalBin}}
+	if in.goos == "windows" && in.env.LocalBinW != "" {
+		pairs = append(pairs, [2]string{shareBinary(in.env.ShareRoot, "cxw", in.goos, runtime.GOARCH), in.env.LocalBinW})
+	}
+	for _, p := range pairs {
+		src, dst := p[0], p[1]
+		if !core.Exists(src) {
+			in.step("binary", "%s is missing on the exchange; the scheduled task needs it, copy it there and run cx install again", src)
+			in.problems = append(in.problems, "binary")
+			continue
+		}
+		if sameFile(src, dst) {
+			in.step("binary", "%s up to date", dst)
+			continue
+		}
+		if !in.opts.DryRun {
+			if _, err := replaceBinary(src, dst, in.goos); err != nil {
+				return fmt.Errorf("cannot install the program to %s: %w", dst, err)
+			}
+		}
+		in.step("binary", "%s %s", in.verb("copied to", "would copy to"), dst)
+	}
+	return nil
+}
+
+func (in *installer) copySkill() {
+	src := in.env.SharePath("skill", "exchange")
+	if !core.Exists(src) {
+		in.step("skill", "%s is missing on the exchange; skipped", src)
+		in.problems = append(in.problems, "skill")
+		return
+	}
+	n, err := syncDir(src, skillDir(in.env), in.opts.DryRun)
+	switch {
+	case err != nil:
+		in.fail("skill", err)
+	case n == 0:
+		in.step("skill", "%s up to date", skillDir(in.env))
+	default:
+		in.step("skill", "%s %s (%d file changes)", in.verb("installed to", "would install to"), skillDir(in.env), n)
+	}
+}
+
+func (in *installer) installHooks() {
+	path := filepath.Join(in.env.ClaudeDir, "settings.json")
+	res, err := updateSettings(path, in.env.LocalBin, in.goos, in.env.Now(), in.opts.DryRun)
+	switch {
+	case err != nil:
+		in.fail("hooks", err)
+	case !res.Changed:
+		in.step("hooks", "SessionStart and SessionEnd already in %s", path)
+	default:
+		msg := fmt.Sprintf("%s SessionStart and SessionEnd to %s", in.verb("added", "would add"), path)
+		if res.Backup != "" {
+			msg += " (backup: " + filepath.Base(res.Backup) + ")"
+		}
+		in.step("hooks", "%s", msg)
+	}
+}
+
+func (in *installer) registerMCP() {
+	manual := manualMCPCommand(in.env, in.goos)
+	if ok, _ := mcpRegistered(in.env.ClaudeJSON, in.env.LocalBin); ok {
+		in.step("mcp", "server %q already registered at user scope", mcpName)
+		return
+	}
+	claude := findClaude(in.env.Home)
+	if claude == "" {
+		in.step("mcp", "the claude command was not found; register the server by running:\n           %s", manual)
+		in.problems = append(in.problems, "mcp")
+		return
+	}
+	if in.opts.DryRun {
+		in.step("mcp", "would run: %s", manual)
+		return
+	}
+	run := in.claudeRunner()
+	_, _ = run(claude, mcpRemoveArgs()...) // fails when not registered yet
+	if _, err := run(claude, mcpAddArgs(in.env.LocalBin)...); err != nil {
+		in.fail("mcp", fmt.Errorf("%v; run it by hand: %s", err, manual))
+		return
+	}
+	msg := fmt.Sprintf("registered server %q at user scope", mcpName)
+	if note := claudeJSONMismatch(in.env); note != "" {
+		msg += "; note: " + note
+	}
+	in.step("mcp", "%s", msg)
+}
+
+// claudeRunner runs the claude CLI with CLAUDE_CONFIG_DIR set when cx uses
+// a Claude dir other than the default, so the server is registered in the
+// same .claude.json that cx and the sessions read.
+func (in *installer) claudeRunner() Runner {
+	extra := claudeCLIEnv(in.env)
+	switch {
+	case len(extra) == 0:
+		return in.run
+	case in.opts.runEnv != nil:
+		return in.opts.runEnv(extra)
+	case in.opts.run != nil:
+		return in.run
+	}
+	return ExecRunnerEnv(extra)
+}
+
+func (in *installer) installScheduler() {
+	if in.goos == "windows" {
+		xmlPath := filepath.Join(in.env.StateDir, "schtask.xml")
+		args := schtasksCreateArgs(xmlPath)
+		if in.opts.DryRun {
+			in.step("scheduler", "would run: schtasks %s (a task that also runs on battery)", strings.Join(args, " "))
+			return
+		}
+		if err := core.AtomicWrite(xmlPath, taskXML(in.env.LocalBinW, in.env.Now()), 0o644); err != nil {
+			in.fail("scheduler", err)
+			return
+		}
+		defer os.Remove(xmlPath)
+		if _, err := in.run("schtasks", args...); err != nil {
+			in.fail("scheduler", err)
+			return
+		}
+		in.step("scheduler", "scheduled task %s runs a sync every 15 minutes, also on battery", taskName)
+		return
+	}
+	if !in.opts.DryRun {
+		if _, err := in.run("systemctl", "--user", "show-environment"); err != nil {
+			in.step("scheduler", "systemd user services are not available here; skipped (the session hooks still sync)")
+			return
+		}
+	}
+	dir := systemdUnitDir(in.env)
+	units := systemdUnits(in.env.LocalBin)
+	changed := 0
+	for _, name := range unitOrder {
+		path := filepath.Join(dir, name)
+		if old, err := os.ReadFile(path); err == nil && string(old) == units[name] {
+			continue
+		}
+		changed++
+		if in.opts.DryRun {
+			continue
+		}
+		if err := core.AtomicWrite(path, []byte(units[name]), 0o644); err != nil {
+			in.fail("scheduler", err)
+			return
+		}
+	}
+	if in.opts.DryRun {
+		in.step("scheduler", "would write %d unit files in %s and enable %s and %s (if systemd user services are available)", changed, dir, unitTimer, unitFinal)
+		return
+	}
+	if changed > 0 {
+		if _, err := in.run("systemctl", "--user", "daemon-reload"); err != nil {
+			in.fail("scheduler", err)
+			return
+		}
+	}
+	if _, err := in.run("systemctl", "--user", "enable", "--now", unitTimer, unitFinal); err != nil {
+		in.fail("scheduler", err)
+		return
+	}
+	in.step("scheduler", "%s and %s enabled (%d unit files written in %s)", unitTimer, unitFinal, changed, dir)
+}
+
+func (in *installer) checkFstab() {
+	if in.goos != "linux" || runtime.GOOS != "linux" {
+		return
+	}
+	mounts, err := os.ReadFile("/proc/self/mounts")
+	if err != nil {
+		return
+	}
+	fstab, _ := os.ReadFile("/etc/fstab")
+	share := in.env.ShareRoot
+	if r, err := filepath.EvalSymlinks(share); err == nil {
+		share = r
+	}
+	dir, line := fstabSuggestion(share, string(mounts), string(fstab), uuidFromDisk, os.Getuid(), os.Getgid())
+	switch {
+	case dir == "":
+		return
+	case line == "":
+		in.step("fstab", "%s is mounted from /etc/fstab", dir)
+	default:
+		in.step("fstab", "%s is not in /etc/fstab, so it may not be mounted after a reboot. Set that up now, not later: ask the user once, then add the mount to /etc/fstab yourself. The line for where it is mounted now:\n           %s", dir, line)
+	}
+}
+
+func (in *installer) firstSync() {
+	if in.opts.DryRun {
+		in.step("sync", "would run a first sync")
+		return
+	}
+	// An explicit --host takes the name over even when the share's
+	// host.json describes another install (see resolveHost).
+	rep, err := mirror.Run(in.env, mirror.Options{TakeOver: in.opts.Host != ""})
+	switch {
+	case errors.Is(err, mirror.ErrBusy):
+		in.step("sync", "another sync is running; skipped")
+	case err != nil:
+		in.fail("sync", err)
+	default:
+		in.step("sync", "%d copied, %d appended, %d deleted, %d unchanged, %d errors (%s)",
+			rep.Copied, rep.Appended, rep.Deleted, rep.Unchanged, rep.Errors, core.HumanSize(rep.Bytes))
+		if rep.Errors > 0 {
+			in.problems = append(in.problems, "sync")
+		}
+	}
+	if in.opts.Status != nil {
+		fmt.Fprintln(in.w)
+		fmt.Fprintln(in.w, strings.TrimRight(in.opts.Status(in.env), "\n"))
+	}
+}

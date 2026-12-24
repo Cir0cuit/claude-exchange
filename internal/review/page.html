@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Review for {{.Host}}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:#f6f6f4;--card:#fff;--fg:#1c1c1c;--mut:#5f5f5b;--line:#d9d9d4;--acc:#2a5db0}
+@media(prefers-color-scheme:dark){:root{--bg:#16181b;--card:#1f2226;--fg:#e8e8e6;--mut:#a3a39f;--line:#34383d;--acc:#7aa7f0}}
+*{box-sizing:border-box}
+html{scroll-padding-top:64px;scroll-padding-bottom:150px}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:16px 16px 170px}
+h1{font-size:20px;margin:8px 0 4px}
+p.lead{color:var(--mut);margin:0 0 6px;max-width:80ch}
+p.lead b{color:var(--fg)}
+section{margin-top:22px}
+section>header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;position:sticky;top:0;background:var(--bg);padding:8px 0;z-index:2;border-bottom:1px solid var(--line)}
+h2{font-size:15px;margin:0}
+h2 span{color:var(--mut);font-weight:400}
+.bulk{color:var(--mut);font-size:12px}
+.bulk button{margin-left:4px}
+button{font:inherit;padding:3px 9px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg);cursor:pointer}
+button:focus-visible,summary:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+article{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--line);border-radius:8px;padding:9px 12px;margin-top:8px}
+article.set{border-left-color:var(--acc)}
+.top{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+.t{flex:1 1 340px;min-width:0;overflow-wrap:anywhere}
+.from{font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:10px;padding:0 6px;margin-left:4px;white-space:nowrap}
+.rec{margin:4px 0 0;max-width:90ch}
+.rec .tag{font-weight:600}
+.all{margin:8px 0 0}
+.cx{margin:4px 0 0;color:var(--mut);font-size:12px;overflow-wrap:anywhere}
+.opts{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.o{position:relative}
+.o input{position:absolute;opacity:0;width:1px;height:1px}
+.o span{display:inline-block;padding:3px 10px;border:1px solid var(--line);border-radius:6px;cursor:pointer}
+.o input:focus-visible+span{outline:2px solid var(--acc);outline-offset:1px}
+.o.merge input:checked+span{background:#1f7a3d;color:#fff;border-color:#1f7a3d}
+.o.adapt input:checked+span{background:#2a5db0;color:#fff;border-color:#2a5db0}
+.o.decline input:checked+span{background:#a33a2a;color:#fff;border-color:#a33a2a}
+.o.later input:checked+span{background:#666;color:#fff;border-color:#666}
+details{margin-top:6px}
+summary{cursor:pointer;color:var(--mut);font-size:12px}
+details p{margin:8px 0 2px;font-size:12px;color:var(--mut)}
+details ul{margin:2px 0 0;padding-left:18px;font-size:12px}
+code{font:12px ui-monospace,monospace}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.4 ui-monospace,monospace;max-height:420px;overflow:auto;background:var(--bg);padding:8px;border-radius:6px;margin:2px 0 0}
+.rest{margin-top:26px;color:var(--mut);font-size:12px;max-width:80ch}
+footer{position:fixed;left:0;right:0;bottom:0;z-index:3;background:var(--card);border-top:1px solid var(--line);padding:10px 16px;display:flex;gap:14px;align-items:center;justify-content:center;flex-wrap:wrap}
+footer .send{padding:7px 18px;background:#2a5db0;color:#fff;border-color:#2a5db0;font-weight:600}
+footer .send:disabled{opacity:.6;cursor:default}
+#err{color:#c0392b;font-weight:600;flex-basis:100%;text-align:center}
+#err:empty{display:none}
+#until{color:var(--mut);font-size:12px}
+#late{display:none;max-width:1100px;margin:0 auto;padding:16px 16px 0}
+#late p{margin:0 0 6px;max-width:80ch}
+#late textarea{width:100%;min-height:9em;font:12px/1.4 ui-monospace,monospace;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px}
+#done{display:none;max-width:60ch;margin:80px auto;padding:0 16px;text-align:center;font-size:16px}
+#done:focus{outline:none}
+</style>
+</head>
+<body>
+<div id="late" role="alert">
+<p><b id="latehead"></b></p>
+<p>Your answers are not lost. Copy the text below and paste it to Claude in Claude Code. Claude takes it as your answer.</p>
+<textarea id="latetext" readonly aria-label="Your answers as text"></textarea>
+</div>
+<main id="m">
+<h1>Review for {{.Host}}: {{.Total}} {{if eq .Total 1}}item{{else}}items{{end}} from {{.From}}</h1>
+<p class="lead">Choose an answer for each item.
+<b>Merge</b> brings it to this host as it is.
+<b>Adapt</b>, where it is offered, brings it here in the changed text that the card shows under Details.
+<b>Decline</b> leaves it out; it is not offered again unless it changes.
+<b>Later</b> leaves it undecided.
+An item without an answer also stays undecided; it is never declined for you.</p>
+<p class="lead">{{if .HasSuggest}}Each card says what Claude recommends. Nothing is selected for you: an answer counts only when you click it, or when you press an "As recommended" button. {{end}}Nothing changes on this host until you press Send. Then Claude brings over what you chose to merge or adapt, and nothing else. This page stays open until {{.Until}}.</p>
+{{- if .HasSuggest}}
+<p class="all"><button type="button" data-set="suggest" data-all="1">Answer every item as recommended</button></p>{{end}}
+<noscript><p class="lead"><b>This page needs JavaScript to send your answers.</b> Without it, go back to Claude Code and answer there.</p></noscript>
+{{- range .Groups}}{{$g := .}}
+<section>
+<header><h2>{{.Title}} <span>({{.Count}})</span></h2>
+<div class="bulk">Set all:{{if .HasSuggest}}<button type="button" data-set="suggest">As recommended</button>{{end}}{{range $.Choices}}{{if or (ne .Value "adapt") $g.HasAdapted}}<button type="button" data-set="{{.Value}}">{{.Label}}</button>{{end}}{{end}}</div></header>
+{{- range .Cards}}{{$card := .}}
+<article class="unset" data-id="{{.ID}}" data-suggest="{{.Suggest}}">
+<div class="top">
+<div class="t"><b>{{.Summary}}</b> <span class="from">from {{.Sources}}</span>
+{{if or .Suggest .Note}}<p class="rec">{{if .Suggest}}<span class="tag">Claude recommends: {{.SuggestLabel}}.</span> {{end}}{{.Note}}</p>{{end}}</div>
+<div class="opts" role="radiogroup" aria-label="Your answer for {{.ID}}">
+{{range $.Choices}}{{if or (ne .Value "adapt") $card.HasText}}<label class="o {{.Value}}"><input type="radio" name="c{{$card.N}}" value="{{.Value}}"><span>{{.Label}}</span></label>{{end}}{{end}}
+</div>
+</div>
+{{- if .Notes}}
+<p class="cx">{{.Notes}}</p>{{end}}
+<details><summary>Details</summary>
+<p>Its name in cx: <code>{{.ID}}</code>. Why it is listed: {{.Why}}.</p>
+{{- if .Parts}}
+<p>Comes with it, and is decided together with it:</p>
+<ul>{{range .Parts}}<li>{{.Title}}{{if .ExistsHere}} (this host has its own){{end}}</li>{{end}}</ul>{{end}}
+{{- if .Adapted}}
+<p>Changed to fit this host. This is the text that Adapt brings here:</p>
+<pre>{{.Adapted}}</pre>{{end}}
+{{- if .Adds}}
+<p>Only these entries are new here. Nothing that is here now is removed:</p>
+<pre>{{.Adds}}</pre>{{end}}
+{{- if .Diff}}
+<p>What would change here. Lines with - are here now, lines with + come from {{.Source}}:</p>
+<pre>{{.Diff}}</pre>{{end}}
+{{- if .Theirs}}
+<p>The full text on {{.Source}}:</p>
+<pre>{{.Theirs}}</pre>{{end}}
+{{- if .Truncated}}
+<p>The text above is shortened. Claude reads the whole file before it brings anything here.</p>{{end}}
+{{- if .Masked}}
+<p>Values that look like keys or passwords are shown as {{$.HiddenMark}}. The real values are kept when the item is brought here.</p>{{end}}
+</details>
+</article>
+{{- end}}
+</section>
+{{- end}}
+{{if .Rest}}<p class="rest">{{.Rest}}</p>{{end}}
+</main>
+<p id="done" role="status" tabindex="-1">Sent. You can close this tab and go back to Claude Code.</p>
+<footer id="f"><span id="count"></span><button type="button" class="send" id="send">Send answers to Claude</button><span id="until" data-until="{{.UntilMs}}">Open until {{.Until}}.</span><span id="err" role="alert"></span></footer>
+<script nonce="{{.Nonce}}">
+(function () {
+  var arts = Array.prototype.slice.call(document.querySelectorAll('article'));
+  var count = document.getElementById('count');
+  var err = document.getElementById('err');
+  var sendButton = document.getElementById('send');
+  var until = document.getElementById('until');
+  var late = document.getElementById('late');
+  var closesAt = parseInt(until.getAttribute('data-until'), 10) || 0;
+  var sent = false;
+  function chosen(a) { return a.querySelector('input:checked'); }
+  function update() {
+    var n = 0;
+    arts.forEach(function (a) {
+      var c = chosen(a);
+      a.className = c ? 'set' : 'unset';
+      if (c) { n++; }
+    });
+    count.textContent = n + ' of ' + arts.length + ' answered' + (n < arts.length ? '. The rest stay undecided.' : '.');
+    if (late.style.display === 'block') { document.getElementById('latetext').value = asText(); }
+  }
+  function pick(a, value) {
+    var input = a.querySelector('input[value="' + value + '"]');
+    if (input) { input.checked = true; }
+  }
+  // The answers as text, for the case that the page cannot send them.
+  function asText() {
+    var lines = ['Review answers for {{.Host}} (from the review page, which could not send them):'];
+    arts.forEach(function (a) {
+      var c = chosen(a);
+      if (c) { lines.push(c.value + ' ' + JSON.stringify(a.getAttribute('data-id'))); }
+    });
+    if (lines.length === 1) { lines.push('(no item was answered)'); }
+    lines.push('Items that are not named here stay undecided.');
+    return lines.join('\n');
+  }
+  function showLate(head, final) {
+    document.getElementById('latehead').textContent = head;
+    document.getElementById('latetext').value = asText();
+    late.style.display = 'block';
+    sendButton.disabled = final;
+    late.scrollIntoView();
+    document.getElementById('latetext').focus();
+  }
+  document.addEventListener('change', update);
+  Array.prototype.forEach.call(document.querySelectorAll('button[data-set]'), function (b) {
+    b.addEventListener('click', function () {
+      var value = b.getAttribute('data-set');
+      var scope = b.getAttribute('data-all') ? document : b.closest('section');
+      Array.prototype.forEach.call(scope.querySelectorAll('article'), function (a) {
+        var v = value === 'suggest' ? a.getAttribute('data-suggest') : value;
+        if (v) { pick(a, v); }
+      });
+      update();
+    });
+  });
+  function tick() {
+    if (sent || !closesAt) { return; }
+    var left = closesAt - Date.now();
+    if (left <= 0) {
+      until.textContent = 'This page is closed.';
+      showLate('The time of this page is over. It can no longer send your answers.', true);
+      return;
+    }
+    if (left <= 5 * 60000) {
+      until.textContent = 'This page closes at {{.Until}}, in ' + Math.ceil(left / 60000) + ' min. Press Send before that.';
+      until.style.color = '#c0392b';
+    }
+    setTimeout(tick, Math.min(left, 20000));
+  }
+  sendButton.addEventListener('click', function () {
+    var out = {};
+    arts.forEach(function (a) {
+      var c = chosen(a);
+      if (c) { out[a.getAttribute('data-id')] = c.value; }
+    });
+    sendButton.disabled = true;
+    err.textContent = '';
+    fetch('submit', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(out)}).then(function (r) {
+      if (r.ok) {
+        sent = true;
+        document.getElementById('m').style.display = 'none';
+        document.getElementById('f').style.display = 'none';
+        late.style.display = 'none';
+        var done = document.getElementById('done');
+        done.style.display = 'block';
+        done.focus();
+        return;
+      }
+      if (r.status === 410) {
+        showLate('This page was already sent, or its time is over.', true);
+      } else {
+        showLate('Sending did not work (error ' + r.status + '). You can try Send again.', false);
+      }
+    }, function () {
+      showLate('Sending did not work: this review page is no longer open.', true);
+    });
+  });
+  update();
+  tick();
+})();
+</script>
+</body>
+</html>

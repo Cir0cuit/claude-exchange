@@ -1,0 +1,96 @@
+//go:build windows
+
+package core
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+// SharePerm only clears the read-only attribute on Windows: NTFS ACLs, not
+// unix modes, govern access, but a read-only file cannot be replaced by the
+// next update.
+func SharePerm(path string) {
+	st, err := os.Lstat(path)
+	if err != nil || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm()&0o200 != 0 {
+		return
+	}
+	_ = os.Chmod(path, st.Mode().Perm()|0o200)
+}
+
+// OpenShared opens path for reading with FILE_SHARE_DELETE added to Go's
+// usual sharing mode, so that Claude Code can still rename a new version
+// over a file cx is reading (.claude.json, settings.json).
+func OpenShared(path string) (*os.File, error) {
+	p, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
+	}
+	h, err := syscall.CreateFile(p, syscall.GENERIC_READ,
+		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
+		nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL|syscall.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
+	}
+	return os.NewFile(uintptr(h), path), nil
+}
+
+const (
+	errSharingViolation syscall.Errno = 32
+	renameRetryFor                    = 500 * time.Millisecond
+)
+
+// renameReplace renames from over to, retrying for a short while when
+// another program (Claude Code, an indexer, a virus scanner) has the target
+// open: Windows refuses the rename then instead of waiting.
+func renameReplace(from, to string) error {
+	// A read-only target (copied by an older cx from a read-only source)
+	// cannot be replaced at all.
+	SharePerm(to)
+	deadline := time.Now().Add(renameRetryFor)
+	wait := 10 * time.Millisecond
+	for {
+		err := os.Rename(from, to)
+		if err == nil || time.Now().After(deadline) ||
+			!(errors.Is(err, syscall.ERROR_ACCESS_DENIED) || errors.Is(err, errSharingViolation)) {
+			return err
+		}
+		time.Sleep(wait)
+		wait = min(2*wait, 100*time.Millisecond)
+	}
+}
+
+const (
+	errHandleDiskFull syscall.Errno = 39
+	errDiskFull       syscall.Errno = 112
+)
+
+// IsNoSpace reports whether err means that the file system is full.
+func IsNoSpace(err error) bool {
+	return errors.Is(err, errDiskFull) || errors.Is(err, errHandleDiskFull)
+}
+
+// DiskFree returns the bytes available to this user on the volume holding
+// path.
+func DiskFree(path string) (uint64, error) {
+	p, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return 0, fmt.Errorf("cannot read the free space of %s: %w", path, err)
+	}
+	var free, total, totalFree uint64
+	r, _, callErr := procGetDiskFreeSpace.Call(
+		uintptr(unsafe.Pointer(p)),
+		uintptr(unsafe.Pointer(&free)),
+		uintptr(unsafe.Pointer(&total)),
+		uintptr(unsafe.Pointer(&totalFree)),
+	)
+	if r == 0 {
+		return 0, fmt.Errorf("cannot read the free space of %s: %w", path, callErr)
+	}
+	return free, nil
+}

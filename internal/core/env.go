@@ -1,0 +1,363 @@
+// Package core holds what every part of cx shares: configuration and paths,
+// share discovery, locking, file helpers, text helpers and detached spawning.
+package core
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Version is set at build time with -ldflags "-X github.com/Cir0cuit/claude-exchange/internal/core.Version=<v>".
+var Version = "dev"
+
+// Config is the content of <config dir>/config.json. Empty fields mean "use
+// the default".
+type Config struct {
+	Host        string   `json:"host"`
+	ShareRoot   string   `json:"share_root"`
+	ClaudeDir   string   `json:"claude_dir"`
+	ClaudeJSON  string   `json:"claude_json"`
+	ScratchDirs []string `json:"scratch_dirs"`
+}
+
+// Env is the resolved environment of one cx invocation.
+type Env struct {
+	Host       string // this host's name, [a-z0-9-]+
+	OS         string // "linux" or "windows"
+	Home       string // the user's home (CX_HOME when set)
+	ConfigDir  string
+	StateDir   string
+	LocalBin   string // full path of the local cx binary
+	LocalBinW  string // Windows only: the -H=windowsgui twin cxw.exe; "" elsewhere
+	ClaudeDir  string
+	ClaudeJSON string
+	// ScratchDirs are the session scratch folders that are mirrored.
+	ScratchDirs []string
+	// ShareRoot is the directory holding .cx-root, "" when unavailable.
+	ShareRoot string
+	// ShareErr explains why ShareRoot is empty; it wraps ErrShareUnavailable.
+	ShareErr error
+	// Config is the config file as read (or as it will be saved).
+	Config Config
+	// ClaudeFromVar is true when ClaudeDir (and the default ClaudeJSON) came
+	// from CLAUDE_CONFIG_DIR. Only processes started from a shell that sets
+	// it see it, so install records the paths in the config.
+	ClaudeFromVar bool
+	// Isolated is true when CX_HOME is set: no default path then points at
+	// the real home, and mounted partitions are not scanned for a share.
+	Isolated bool
+
+	fixedNow time.Time
+
+	shared *sharedCache // see Shared; copies of an Env use the same one
+}
+
+var hostRe = regexp.MustCompile(`^[a-z0-9-]+$`)
+
+// ValidHost reports whether name is a usable host name.
+func ValidHost(name string) bool {
+	return len(name) <= 64 && hostRe.MatchString(name)
+}
+
+// Load resolves the environment: defaults, then the config file, then the
+// CX_* overrides, then share discovery. A missing share is not an error; it
+// is recorded in ShareErr.
+func Load() (*Env, error) {
+	e := &Env{OS: runtime.GOOS, shared: &sharedCache{}}
+
+	if h := os.Getenv("CX_HOME"); h != "" {
+		e.Home = filepath.Clean(h)
+		e.Isolated = true
+	} else {
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return nil, fmt.Errorf("cannot find your home directory (%v); set CX_HOME", err)
+		}
+		e.Home = h
+	}
+	d := defaultDirs(e.Home, e.Isolated)
+
+	e.ConfigDir = firstNonEmpty(os.Getenv("CX_CONFIG_DIR"), d.config)
+	e.StateDir = firstNonEmpty(os.Getenv("CX_STATE_DIR"), d.state)
+	e.LocalBin, e.LocalBinW = d.bin, d.binW
+
+	cfg, err := readConfig(e.ConfigPath())
+	if err != nil {
+		return nil, err
+	}
+	e.Config = cfg
+
+	e.Host = firstNonEmpty(os.Getenv("CX_HOST"), cfg.Host, defaultHostName())
+	if !ValidHost(e.Host) {
+		return nil, fmt.Errorf("host name %q is not valid: use lower-case letters, digits and '-' only (set it in %s or with CX_HOST)", e.Host, e.ConfigPath())
+	}
+
+	claudeConfigDir := ""
+	if !e.Isolated {
+		claudeConfigDir = os.Getenv("CLAUDE_CONFIG_DIR")
+	}
+	e.ClaudeDir = firstNonEmpty(os.Getenv("CX_CLAUDE_DIR"), cfg.ClaudeDir, claudeConfigDir, filepath.Join(e.Home, ".claude"))
+	e.ClaudeFromVar = claudeConfigDir != "" && os.Getenv("CX_CLAUDE_DIR") == "" && cfg.ClaudeDir == ""
+	defaultJSON := filepath.Join(e.Home, ".claude.json")
+	if claudeConfigDir != "" {
+		defaultJSON = filepath.Join(claudeConfigDir, ".claude.json")
+	}
+	e.ClaudeJSON = firstNonEmpty(os.Getenv("CX_CLAUDE_JSON"), cfg.ClaudeJSON, defaultJSON)
+
+	switch {
+	case os.Getenv("CX_SCRATCH") != "":
+		for _, p := range filepath.SplitList(os.Getenv("CX_SCRATCH")) {
+			if p != "" {
+				e.ScratchDirs = append(e.ScratchDirs, p)
+			}
+		}
+	case len(cfg.ScratchDirs) > 0:
+		e.ScratchDirs = append([]string(nil), cfg.ScratchDirs...)
+	default:
+		e.ScratchDirs = []string{d.scratch}
+	}
+
+	if s := os.Getenv("CX_NOW"); s != "" {
+		t, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			return nil, fmt.Errorf("CX_NOW=%q is not an RFC3339 time such as 2026-12-19T10:00:00Z", s)
+		}
+		e.fixedNow = t
+	}
+
+	e.ShareRoot, e.ShareErr = FindShare(os.Getenv("CX_SHARE"), cfg.ShareRoot, !e.Isolated)
+	return e, nil
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// ConfigPath is the path of config.json.
+func (e *Env) ConfigPath() string {
+	return filepath.Join(e.ConfigDir, "config.json")
+}
+
+func readConfig(path string) (Config, error) {
+	var cfg Config
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return cfg, nil
+	}
+	if err != nil {
+		return cfg, fmt.Errorf("cannot read the config file %s: %w", path, err)
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return cfg, fmt.Errorf("the config file %s is not valid JSON (%v); fix or delete it and run cx install again", path, err)
+	}
+	return cfg, nil
+}
+
+// SaveConfig writes e.Config to config.json. Empty Host and ShareRoot are
+// filled from e.Host and e.ShareRoot so a fresh install records what it
+// resolved. Empty claude_dir / claude_json are filled too when they came
+// from CLAUDE_CONFIG_DIR, which timers and scheduled tasks do not see; the
+// other empty fields stay empty and keep meaning "default".
+func (e *Env) SaveConfig() error {
+	cfg := e.Config
+	if cfg.Host == "" {
+		cfg.Host = e.Host
+	}
+	if cfg.ShareRoot == "" {
+		cfg.ShareRoot = e.ShareRoot
+	}
+	if e.ClaudeFromVar {
+		if cfg.ClaudeDir == "" {
+			cfg.ClaudeDir = e.ClaudeDir
+		}
+		if cfg.ClaudeJSON == "" && os.Getenv("CX_CLAUDE_JSON") == "" {
+			cfg.ClaudeJSON = e.ClaudeJSON
+		}
+	}
+	if cfg.ScratchDirs == nil {
+		cfg.ScratchDirs = []string{}
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return fmt.Errorf("cannot encode the config: %w", err)
+	}
+	if err := AtomicWrite(e.ConfigPath(), append(data, '\n'), 0o644); err != nil {
+		return fmt.Errorf("cannot save the config: %w", err)
+	}
+	e.Config = cfg
+	return nil
+}
+
+// Now returns the current time, or the fixed CX_NOW time.
+func (e *Env) Now() time.Time {
+	if !e.fixedNow.IsZero() {
+		return e.fixedNow
+	}
+	return time.Now()
+}
+
+// RequireShare returns nil when the share is available, else an error
+// wrapping ErrShareUnavailable with a one-line reason.
+func (e *Env) RequireShare() error {
+	if e.ShareRoot != "" {
+		return nil
+	}
+	if e.ShareErr != nil {
+		return e.ShareErr
+	}
+	return &ShareError{Reason: "no exchange is configured"}
+}
+
+// SharePath joins elem onto the share root ("" when the share is missing).
+func (e *Env) SharePath(elem ...string) string {
+	if e.ShareRoot == "" {
+		return ""
+	}
+	return filepath.Join(append([]string{e.ShareRoot}, elem...)...)
+}
+
+// HostDir is <share>/hosts/<host>.
+func (e *Env) HostDir(host string) string {
+	return e.SharePath("hosts", host)
+}
+
+// ShareWritable checks that this host can write to its own area of the share
+// by creating and removing a temporary file in hosts/<host>/.
+func (e *Env) ShareWritable() error {
+	if err := e.RequireShare(); err != nil {
+		return err
+	}
+	dir := e.HostDir(e.Host)
+	if err := MkdirShare(dir); err != nil {
+		return &ShareError{Reason: fmt.Sprintf("cannot create %s (%v); it may be mounted read-only", dir, err)}
+	}
+	f, err := os.CreateTemp(dir, ".cx-write-test-*.tmp")
+	if err != nil {
+		return &ShareError{Reason: fmt.Sprintf("cannot write in %s (%v); it may be mounted read-only", dir, err)}
+	}
+	name := f.Name()
+	f.Close()
+	if err := os.Remove(name); err != nil {
+		return &ShareError{Reason: fmt.Sprintf("cannot delete files in %s (%v)", dir, err)}
+	}
+	return nil
+}
+
+// ClaudeDirOf is the Claude dir of host: the live one for this host, the
+// mirror on the share for the others.
+func (e *Env) ClaudeDirOf(host string) string {
+	if host == e.Host {
+		return e.ClaudeDir
+	}
+	return filepath.Join(e.HostDir(host), "claude")
+}
+
+// ClaudeJSONOf is the .claude.json of host: the live one for this host, the
+// filtered copy on the share for the others.
+func (e *Env) ClaudeJSONOf(host string) string {
+	if host == e.Host {
+		return e.ClaudeJSON
+	}
+	return filepath.Join(e.HostDir(host), "claude.json")
+}
+
+// Hosts lists every directory under <share>/hosts, sorted by name, with its
+// host.json when present. A missing or broken host.json leaves only Host set.
+func (e *Env) Hosts() ([]HostInfo, error) {
+	if err := e.RequireShare(); err != nil {
+		return nil, err
+	}
+	dir := e.SharePath("hosts")
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cannot list the hosts on the exchange: %w", err)
+	}
+	var hosts []HostInfo
+	for _, ent := range entries {
+		name := ent.Name()
+		if !ent.IsDir() || strings.HasPrefix(name, ".") {
+			continue
+		}
+		info, err := ReadHostInfo(filepath.Join(dir, name, "host.json"))
+		if err != nil {
+			info = HostInfo{}
+		}
+		info.Host = name
+		hosts = append(hosts, info)
+	}
+	sort.Slice(hosts, func(i, j int) bool { return hosts[i].Host < hosts[j].Host })
+	return hosts, nil
+}
+
+// OtherHosts is Hosts without this host.
+func (e *Env) OtherHosts() ([]HostInfo, error) {
+	all, err := e.Hosts()
+	if err != nil {
+		return nil, err
+	}
+	others := all[:0]
+	for _, h := range all {
+		if h.Host != e.Host {
+			others = append(others, h)
+		}
+	}
+	return others, nil
+}
+
+// LocalHostInfo describes this host for host.json. LastSync and LastChange
+// are left for the caller.
+func (e *Env) LocalHostInfo() HostInfo {
+	hostname, _ := os.Hostname()
+	return HostInfo{
+		Host:      e.Host,
+		OS:        e.OS,
+		OSPretty:  osPretty(),
+		Hostname:  hostname,
+		User:      currentUser(),
+		Home:      e.Home,
+		ClaudeDir: e.ClaudeDir,
+		CxVersion: Version,
+	}
+}
+
+func currentUser() string {
+	for _, k := range []string{"USER", "USERNAME"} {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+	}
+	if u, err := user.Current(); err == nil {
+		return u.Username
+	}
+	return ""
+}
+
+// sanitizeHost turns an arbitrary id (os-release ID) into a valid host name.
+func sanitizeHost(s string) string {
+	var sb strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
+			sb.WriteRune(r)
+		} else {
+			sb.WriteByte('-')
+		}
+	}
+	return strings.Trim(sb.String(), "-")
+}

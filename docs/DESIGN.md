@@ -1,0 +1,1254 @@
+# claude-exchange — design contract
+
+`cx` connects the Claude Code installs of one person through an *exchange*: a
+folder that every install can reach, for example a partition that all
+operating systems of a multiboot computer mount, or a mounted network folder.
+Each install is a *host*: an operating system on a multiboot computer, or
+another computer. Every host mirrors its Claude data to the exchange, and a
+session on any host can search the others' transcripts, review config
+differences in one grouped prompt, use shared tools and a shared memory bank,
+leave handoffs and drop files in an inbox. Nothing ever writes to another
+operating system's own partition.
+
+Program text says "host" for one install and "exchange" for the shared
+folder. "OS" stands only where the operating system itself is meant (made for
+Windows). In this document and in the code the folder is also called the
+*share*, and its top the *share root*.
+
+`cx` is ONE static Go binary (stdlib only, no cgo, no third-party modules),
+built for `linux/amd64` and `windows/amd64`. It is a CLI, a hook handler and a
+stdio MCP server. There is no daemon: every invocation is short-lived, except
+`cx mcp`, which blocks on stdin and uses no CPU while idle (no tickers, no
+polling goroutines, no background work). `cx review` is the one other
+command that waits: in the foreground, for one answer from a local page or
+its deadline (60 minutes by default and at most), then it exits. No hook,
+timer or MCP tool starts it.
+
+All text meant for the user is plain language: short sentences, no word the
+user has not used, no rule code without its sentence.
+
+Module path: `github.com/Cir0cuit/claude-exchange`. Go 1.27. Layout:
+
+```
+cmd/cx/main.go          CLI dispatch only
+internal/core           config, paths, share discovery, lock, ordered JSON, fs helpers, frontmatter, detached spawn
+internal/mirror         one-way mirror of this host's Claude data to the share
+internal/derived        recognises build folders, caches, environments and compiled files
+internal/items          inventories + item-level diff between hosts, sorting rules, decisions
+internal/search         search over mirrored/live data, session list, transcript rendering
+internal/bank           shared memory, tools registry, handoffs, inbox
+internal/digest         session-start context (shared memory index + "what is new" line)
+internal/install        install / uninstall / self-update, settings.json hooks, MCP registration, scheduler
+internal/app            the tool handlers: one function per tool, shared by CLI and MCP
+internal/review         `cx review`: one local page to answer a whole review
+internal/mcp            JSON-RPC stdio server
+```
+
+## 1. Hosts, config, paths
+
+A *host* is one Claude Code install: an operating system on one computer (plus
+user, when it is not the main user), named
+`[a-z0-9-]+`: `fedora`, `windows`, `debian`, `debian-root`.
+
+Local config file `config.json`:
+
+```json
+{"host": "fedora", "share_root": "/mnt/exchange/claude-exchange",
+ "claude_dir": "", "claude_json": "", "scratch_dirs": []}
+```
+
+Empty `claude_dir` / `claude_json` / `scratch_dirs` mean the defaults:
+`$CLAUDE_CONFIG_DIR` or `~/.claude`; `~/.claude.json` (or
+`$CLAUDE_CONFIG_DIR/.claude.json` when that variable is set); scratch:
+Linux `/tmp/claude-<uid>`, Windows `<os.TempDir()>/claude`. Because timers
+and scheduled tasks do not see `CLAUDE_CONFIG_DIR`, `cx install` writes the
+paths it resolved from that variable into `claude_dir` / `claude_json`, so
+every invoker mirrors the same Claude dir.
+
+| | Linux | Windows |
+|---|---|---|
+| config dir | `${XDG_CONFIG_HOME:-~/.config}/claude-exchange` | `%APPDATA%\claude-exchange` |
+| state dir | `${XDG_STATE_HOME:-~/.local/state}/claude-exchange` | `%LOCALAPPDATA%\claude-exchange\state` |
+| local bin | `~/.local/share/claude-exchange/cx` | `%LOCALAPPDATA%\claude-exchange\cx.exe` (+ `cxw.exe`, same code built with `-H=windowsgui`, used only by the scheduled task so no console window flashes) |
+
+Environment overrides, honoured everywhere (they exist so tests never touch
+the real home): `CX_HOME` (replaces the user's home directory for every
+default path), `CX_CONFIG_DIR`, `CX_STATE_DIR`, `CX_SHARE` (share root),
+`CX_HOST`, `CX_CLAUDE_DIR`, `CX_CLAUDE_JSON`, `CX_SCRATCH` (list separated by
+the OS path-list separator), `CX_NOW` (RFC3339, fixed clock for tests).
+
+**Share root** = the directory containing the marker file `.cx-root`
+(normally `<mount>/claude-exchange`). Discovery order: `CX_SHARE`; config
+`share_root`; Windows: `<L>:\claude-exchange` for L in D..Z; Linux: every
+mount point in `/proc/self/mounts` + `/claude-exchange`. A candidate counts
+only if `.cx-root` exists in it. Not found → `core.ErrShareUnavailable`.
+Every command must degrade gracefully when the share is unavailable or
+read-only: hooks print at most one short line and exit 0; tools return a
+clear one-line explanation; nothing hangs or panics.
+
+## 2. Share layout
+
+```
+<share root>/
+  .cx-root                    marker; content "1" (layout version)
+  INSTALL.md README.md
+  bin/cx-linux-amd64  bin/cx-windows-amd64.exe  bin/cxw-windows-amd64.exe  bin/VERSION
+  skill/exchange/SKILL.md     canonical copy of the skill
+  src/                        source snapshot
+  exchange.json               optional settings for every host, see below
+  hosts/<host>/
+     host.json                {host, os, os_pretty, hostname, user, home, claude_dir, cx_version, last_sync, last_change}
+     claude/                  filtered mirror of the Claude config dir
+     claude.json              filtered copy of .claude.json
+     project-files/<slug>/…   instruction/config files of known projects (+ project-files/index.json: slug → path)
+     scratch/                 filtered mirror of session scratch folders (archive, never pruned)
+     state/                   copy of this host's seen.json + decisions.json (for inspection)
+  memory/MEMORY.md + <name>.md      shared memory bank
+  tools/<name>/tool.json + files    shared tools; tools/INDEX.md generated
+  handoffs/<id>.md                  task handoffs
+  inbox/<host>/…                    files dropped for that host
+```
+
+A host writes only under `hosts/<its own name>/`, plus the shared areas
+`memory/ tools/ handoffs/ inbox/`. It never modifies another host's mirror:
+before writing, `mirror.Run` reads `hosts/<host>/host.json` and refuses
+(pointing to `cx install --host NAME`) when it describes another install
+(`core.SameInstall`: os, user, first word of os_pretty, hostname; empty
+fields are not compared), unless the local manifest's mirror id matches
+the share's or `Options.TakeOver` is set (explicit `cx install --host`).
+
+**Settings for every host: `exchange.json`.**
+
+```json
+{"blocked": [], "skip": [], "tool_sections": []}
+```
+
+The file is optional and written by hand; `cx` only reads it, once per run or
+tool call, through `Env.Shared()` in `core`. Unknown keys are ignored and stay.
+A missing file means empty lists. A file that is not a JSON object means empty
+lists too; a list of the wrong type, an empty entry and a path that is not
+allowed are left out one by one. `cx sync`, `cx status` and `cx doctor` name
+the problem.
+
+- `blocked`: words. A plugin, marketplace, skill or setting whose id or name
+  contains one, case ignored, has Class `banned` (rule 1, §4).
+- `skip`: paths below the Claude dir that are not mirrored, in addition to the
+  built-in list (§3). Relative, with `/` between folders and no `..`; `*`
+  stands for any characters inside one path element. Case counts. A path
+  covers everything below it.
+- `tool_sections`: headings of CLAUDE.md sections that a tool writes itself
+  (Class `tool_injected`), compared as in §4, with or without the `#` signs.
+
+Version 1.4.0 is the first published one. Earlier versions of cx were not
+published, but their files stay readable. They do not read `exchange.json` and
+keep the lists that were built into them; both kinds of host can use the same
+exchange.
+
+**NTFS notes.** An NTFS partition is mounted on Linux with `ntfs3`, which stores
+unix owner and mode per file. So every file or directory `cx` creates on the share
+gets, best effort, mode `0666` / `0777` (ignore errors) so that another uid
+(root on Debian) or another OS can still manage it. File names that NTFS/Windows
+reject are escaped component-wise by `core.ShareSafeName`: each of
+`< > : " | ? * \` and control chars → `%XX`; a trailing dot or space → `%XX`;
+reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9, case-insensitive,
+with or without extension) get a `%` prefix; a literal `%` → `%25`.
+All writes of whole files are atomic: temp file in the same directory,
+fsync, then rename (on Windows retried for up to 500 ms while another
+program has the target open). Appends are fsynced too. Copies always get
+the owner write bit, so a read-only source never yields a share file that
+later updates cannot replace. Live Claude files are read with
+`core.OpenShared` (Windows: `FILE_SHARE_DELETE`), so Claude Code can still
+rename over them. mtime of a mirrored file = mtime of its source.
+
+## 3. Mirror (`internal/mirror`)
+
+`mirror.Run(env *core.Env, opts Options) (Report, error)`,
+`Options{Verify bool, DryRun bool, TakeOver bool}`; `Report{Copied, Appended, Deleted,
+Unchanged, Skipped, Errors int; Bytes int64; Duration; Details []string}`.
+
+Sources → destinations under `hosts/<host>/`:
+
+1. **Claude dir → `claude/`**, everything except the skip list. Default is to
+   include (unknown new entries are mirrored).
+   Skip (path relative to the claude dir; a name alone means at top level):
+   `.credentials.json`, `backups`, `cache`, `mcp-discovery-cache`,
+   `mcp-needs-auth-cache.json`, `paste-cache`, `sessions`, `session-env`,
+   `shell-snapshots`, `daemon`, `daemon.lock`, `daemon.log`,
+   `daemon.status.json`, `daemon-auth-status.json`, `daemon-auth-cooldown`,
+   `jobs`, `state`, `telemetry`, `usage`, `stats-cache.json`, `statsig`,
+   `ide`, `chrome`, `debug`, `downloads`, `feedback`, `.last-cleanup`,
+   `.last-update-result.json`, `scheduled_tasks.lock`, `skills/synced`,
+   everything under `plugins/` except `plugins/installed_plugins.json` and
+   `plugins/known_marketplaces.json`; what add-ons keep there is left out with
+   `skip` in `exchange.json` (§2);
+   top-level names starting with `.claude.json` (with `CLAUDE_CONFIG_DIR`
+   the account file and its `.backup*` / `.corrupted*` copies live in the
+   Claude dir), and the configured `.claude.json` itself wherever it is
+   (it reaches the share only through the filter of item 2);
+   anywhere: files named `*.lock`, `*.key`, `*.tmp`, `*.sock`, and
+   directories named `node_modules`, `__pycache__`, `.git`.
+   Symlinks: a symlink (or Windows junction) to a directory that sits directly
+   in `skills/`, `agents/`, `commands/` is followed (contents copied; loop
+   guard by resolved path); every other symlink is skipped.
+2. **`.claude.json` → `claude.json`**: parsed and reduced to an allowlist:
+   top-level `mcpServers`, `skillUsage`, `pluginUsage`, `githubRepoPaths`,
+   `claudeAiMcpEverConnected`, `installMethod`, `autoUpdates`, and `projects`
+   where each project keeps only `mcpServers`, `enabledMcpjsonServers`,
+   `disabledMcpjsonServers`, `allowedTools`. Everything else (account, OAuth,
+   ids, caches) is dropped. MCP env values and headers are kept as they are
+   (user decision). Rewritten only when the filtered content changed.
+3. **Project files → `project-files/<slug>/`** for every key of
+   `.claude.json` `projects` whose directory exists: `CLAUDE.md`,
+   `CLAUDE.local.md`, `.mcp.json`, `.claude/CLAUDE.md`,
+   `.claude/settings.json`, `.claude/settings.local.json`,
+   `.claude/rules/**`, `.claude/agents/**`, `.claude/commands/**`,
+   `.claude/skills/**`. `slug` = the path with every char outside
+   `[A-Za-z0-9]` replaced by `-` (Claude Code's own rule). `index.json` maps
+   slug → original path.
+4. **Scratch dirs → `scratch/`**: what a session wrote itself, not what a
+   program made or downloaded and can make again. The archive exists so that
+   another host finds a script, a note or a result; it is not a backup.
+   - Left out as a whole (`internal/derived`): build folders (a
+     `CMakeCache.txt` or `meson-private` without the sources beside it,
+     `CMakeFiles`), Python environments and installations, caches
+     (`CACHEDIR.TAG`, Go's build cache, known names such as `.cache`,
+     `.npm`, a `cache` folder with known contents), browser profiles, Wine prefixes, and directories named
+     `.git`, `node_modules`, `__pycache__`, `Cache`, `Code Cache`, `GPUCache`,
+     `Service Worker`, `ShaderCache`, `GrShaderCache`, `Crashpad`. The scratch
+     root, a session's folder and its `scratchpad` are never left out.
+   - Left out as single files: compiled and packaged files (by extension, or
+     by their first bytes when the name says nothing), `.credentials.json`,
+     `.claude.json*` and any JSON or `.bak` file that holds Claude Code account
+     or login data, files larger than 2 MB.
+   - Limit per session: 32 MB and 2000 files of bulk data, and apart from
+     that 16 MB and 1000 files of scripts and notes (text files up to 256 KB,
+     at most 4 levels below the session's folder), so that bulk data never
+     crowds them out. What counts is what the archive holds, taken from the
+     manifest: files whose source is gone stay in the manifest and go on
+     counting, so files that come and go do not add up. Order: files the
+     archive already holds, then by depth, then small folders before large
+     ones. A refused update leaves the earlier copy.
+   - Outside a session's folder only scripts and notes at most 2 levels deep
+     are kept, nothing of `bundled-skills`, `bash-edit-diff`, `fswatch-probe-*`.
+   - Reserve: scratch is copied only while more than 1 GB stays free on the
+     exchange. Transcripts, memory and settings are not held back.
+   - `<state dir>/scratch-left-out.json` lists what the last run left out and
+     why; it is copied to `state/`. `cx sync` and `cx status` print one line.
+   Unreadable entries are skipped silently.
+5. **State**: `seen.json`, `decisions.json`, `scratch-left-out.json` → `state/`.
+6. **`host.json`**: `last_sync` is refreshed on every run that copied
+   something or when the stored value is older than 6 hours; `last_change`
+   only when something was copied.
+
+**Deletion.** The mirror never deletes under `claude/projects/`,
+`claude/file-history/`, `claude/history.jsonl`, `scratch/`. Elsewhere a file
+that was mirrored earlier (it is in the manifest) and no longer exists locally
+is deleted from the mirror, except when its key differs only in letter case
+from a key written this run and both names lead to the same file (a
+case-only rename on NTFS). In those archive zones a source that shrank does
+not silently replace the larger copy: the copy is first renamed to
+`<name>.cx-<its mtime, yyyymmdd-hhmmss>`, which is never deleted. `cx`
+otherwise never deletes a file it did not mirror itself, with two
+exceptions in this host's own folder, both done only in runs that compare
+against the share: temp files of an interrupted write
+(`.<name>.<digits>.tmp`, older than a minute) are removed; and on the first
+run into a folder without `.mirror-id` (it holds files that were there before the first run),
+files under `claude/` and `project-files/` that the built-in skip lists exclude
+(backups, account files, credentials, caches) are removed, also under a path
+in `skip`, and so are, when
+`host.json` describes this install, files there outside the archive zones
+that no source produced. Each removal is listed in the report.
+
+**Paths that are skipped later.** A path in `skip` of `exchange.json` may have
+been mirrored before. Before anything is copied, so that a full exchange gets
+the space back in the same run, a run removes those copies: only in a folder
+that the manifest proves to be this mirror's own, and only files whose original
+is still on this host. In the archive zones the original must also be at least
+as large as the copy. Any other copy may be the last one. It stays, whatever a
+later run does, and the report counts these files and names up to five for each
+path. Files that the built-in lists exclude are not kept this way. Skip paths
+are compared with the names as they are on disk, letter case included, on
+every system. A broken `exchange.json` does not say which paths it skips: until
+it is repaired, no run deletes a copy under `claude/` because its original is
+gone, and a first run into a folder removes nothing but what the built-in lists
+exclude.
+
+**Full exchange.** A write that fails because the exchange is full counts as
+an error, is reported once, and does not stop the run: smaller files may still
+fit. What was copied stays recorded in the manifest.
+
+**Incremental.** State file `<state dir>/manifest.json`:
+`{mirror_id, generation, last_verify, files: {"<dest rel path>": [size, mtime_unix_nanos]}}`.
+A source file whose size and mtime equal the manifest entry is skipped
+without touching the share. `mirror_id` is a random id also stored in
+`hosts/<host>/.mirror-id` as `<id> <generation>`; the generation goes up by
+one in every run that changed the share. When the ids differ (share
+re-created, first run), when the generations differ (the share went back in
+time: restored image, file-system repair), when `last_verify` is more than
+24 hours old, or with `Verify`, the run compares against the share itself
+(size, and mtime within 2 s) instead of trusting the manifest, and rebuilds
+the manifest. The manifest is saved after the run (atomic) and also every
+2000 files. Every finished run touches `<state dir>/last-sync`
+(`mirror.LastRun`).
+
+**Append fast path.** For a `*.jsonl` whose source is larger than the
+mirrored copy: if the first and the last `min(4096, dstSize)` bytes of the
+copy equal the same ranges of the source, only the tail is appended;
+otherwise full copy. (An edit in the middle of a file that then grows is
+not detected; transcripts are append-only.)
+
+**Locking.** `core.Lock(stateDir, "sync")`: lock file created with
+`O_EXCL`, containing pid and start time; stale when the pid is gone or the
+file is older than 30 minutes. A run renews the file's mtime
+(`core.RefreshLock`) every 30 s of work and at each manifest checkpoint, so
+only dead or reused pids hit the age rule. If the lock is held, `Run`
+returns `mirror.ErrBusy` at once (callers treat it as success; `cx sync
+--wait` waits for it first). SIGINT / SIGTERM stop a run between files
+(`mirror.ErrInterrupted`), saving the partial manifest.
+
+Performance target: a no-change run over ~10 000 source files finishes in
+well under 300 ms and performs zero writes on the share.
+
+## 4. Items, sorting and decisions (`internal/items`)
+
+Purpose: tell a session how this host's Claude setup differs from each
+other host's mirror, already sorted, so that the user answers once. Every
+difference gets exactly one **disposition**:
+
+- `ask` — a real choice for the user: new content that can work here, a
+  text that is new or differs, new entries for a list setting.
+- `info` — worth one line, no decision. Never counted as to review.
+- `hidden` — not shown unless asked for (`show=all`).
+
+`cx` never applies a merge itself; the session edits files with its normal
+tools after the user agrees, then records the decisions. An item the user
+leaves unanswered is undecided: it is recorded as `later`, never as
+`declined`.
+
+```go
+items.Diff(env, Filter{Kinds []string, Hosts []string, IncludeDecided bool}) ([]Item, error)
+items.Find(env, id, host string) (Item, error)
+items.Pending(env) (Summary, error)
+items.PendingMemories(env) (count int, keys []string, err error)
+items.Decide(env, id, source, decision, note string) error
+items.DecideMany(env, []Choice, DecideOptions) (DecideResult, error)
+```
+
+`Diff` returns one item per id, of every disposition, sorted ask, info,
+hidden, then by kind and id; callers filter by `Disposition`. Decided items
+are returned only with `IncludeDecided`. Whenever a config kind is asked
+for, every config kind of the selected hosts is collected, because parts and
+their heads are of different kinds; the result is filtered afterwards.
+`Find` returns one item, decided ones included; for the id of a part it
+returns the part, with `PartOf` naming its head. It finds an id also in the
+form in which it is printed (`Printable`), as a decision does.
+
+```go
+type Item struct {
+    ID      string // "<kind>:<key>", stable
+    Kind    string // claude_md | setting | skill | agent | command | rule | plugin | marketplace | mcp | hook_script | memory
+    Source  string // the other host; Sources[0]
+    Status  string // missing_here | differs | changed_since_decision
+    Title   string
+    Class   string // portable | os_specific | tool_injected | banned (see "Class")
+    Theirs  string // content / definition on the source host (possibly truncated, see Truncated)
+    Mine    string // local counterpart, when one exists
+    Diff    string // unified line diff for text items when both sides exist
+    SourcePath string // absolute path of the source inside the share mirror
+    LocalPath  string // where it lives / would live locally
+    Hash    string // hash of Theirs (normalised)
+    Decision *Decision // last decision, if any
+    Note    string // hints from collecting: "host-specific paths inside", "heading differs only", …
+    Truncated bool
+
+    Disposition string    // ask | info | hidden
+    Reason      string    // code of the rule that placed it (table below)
+    Why         string    // the same in one plain sentence
+    Detail      string    // the particulars of Why: "windows 1.4.113, here 1.4.102", "~/harbour"
+    Summary     string    // what it is, for the list line; short values inline, secrets hidden
+    Sources     []string  // hosts with exactly this content
+    Variants    []Variant // {Host, Hash, Disposition, Reason}: same id, other content
+    Parts       []Part    // {ID, Source, Hash, Title, ExistsHere}: what comes with it
+    PartOf      string    // head id, only on an item Find returned for a part
+    Adds        string    // adds_entries: pretty JSON of only the entries missing here
+    Flags       []string  // other_os_paths, overlaps:<title>, needs:<path>, own_installer:<rel>, updated_there, later
+    Decided     bool      // a final decision covers it; only with IncludeDecided
+    Tier        string    // memory notes: likely | other | in_bank
+    MemType     string    // memory notes: the type the note names, lower case
+    Records     []Record  // {ID, Host, Hash, Part, Elems}: what one decision on it writes
+}
+type Decision struct{ Decision, Hash, At, Note string; Elems []string } // merged | declined | later
+type Summary struct {
+    Ask map[string]int // kind -> items to review (asked, undecided, not later), after folding
+    Total, Info, Hidden, Later int
+    // Raw: differences found before sorting. Decided: items a final decision
+    // covers. Parts: differences that come with an item. Folded: further
+    // copies of an item (another host, another version). Nothing is dropped:
+    // Total + Later + Info + Hidden + Decided + Parts + Folded = Raw.
+    Raw, Decided, Parts, Folded int
+    Hosts []string     // sources of the items to review
+    Fingerprint string
+    Keys []string      // "<id> <hash>" of the items to review, sorted
+}
+```
+
+Ids and hashes are the same as in earlier versions of cx: a decisions file
+written by one of them stays valid, and no decision is orphaned.
+
+### Collecting
+
+Local data is read live from this host's Claude dir; other hosts from their
+mirrors on the share. Kinds:
+
+- **claude_md** — the global `CLAUDE.md`. Split into sections at lines
+  matching `^(#{1,2}) (.+)$` outside ``` fences; a heading with an empty body
+  that is directly followed by deeper headings (the `# Instructions` wrapper)
+  is not an item. Normalise before comparing: CRLF→LF, heading level ignored,
+  suffix ` (MANDATORY)` ignored, trailing blank lines trimmed. Key = slug of
+  the normalised heading. A source section whose normalised body hash equals
+  any local section is `same` (not reported) even when headings differ. Same
+  key, different body → `differs` with a unified diff. Sections whose heading
+  is `graphify` or in `tool_sections` of `exchange.json` are Class
+  `tool_injected`.
+- **setting** — `settings.json`, one item per top-level key, except that
+  `env`, `enabledPlugins`, `extraKnownMarketplaces`, `skillOverrides` are
+  split one item per member (`setting:env.NAME`), and `hooks` one item per
+  hook entry (key `hooks.<Event>.<short hash of the entry>`). The parsed
+  value is kept for the sorting rules. `settings.local.json` is not diffed.
+- **skill** — each directory in `skills/` except `synced`; compare by a hash
+  over the sorted list of (relative path, size, content hash), where text
+  files are hashed after the same normalisation as other text (CRLF→LF, no
+  BOM, trailing white space trimmed) and binary files raw. Working data is
+  left out of the hash and named in the Note: folders `state`, `cache`,
+  `.cache`, `logs`, `log`, `backup`, `backups`, `temp`, `tmp*` and files
+  `*.log`, `*.jsonl`, `*.bak*`, `*.backup`, `*.orig`. File hashes are cached
+  in `<state dir>/hash-cache-2.json` by (path, size, mtime); an entry also
+  carries the file's home folder references (`x`, at most 20) and, for a
+  `SKILL.md` of 1 MiB or less, how many Windows and how many Unix markers
+  its text holds (`k`, each counted up to 3), so the rule "made for the
+  other OS only" does not search the text at every session start. The older file
+  `hash-cache.json` is removed after the first successful save. The skills
+  of a host are read side by side (8 at a time), and absolute paths and
+  home folders are looked for only at the places where one can stand, so a
+  run with an empty cache stays inside the time a session start has. Title
+  carries the frontmatter description. `Theirs` = SKILL.md content
+  (truncated to 4000 chars). Also collected per skill:
+  - *version*: a root file named like `(?i)^\.?[a-z0-9_-]*version[a-z0-9_.-]*$`
+    whose first line is a dotted number (a `v` prefix is allowed), else
+    frontmatter `version` or `metadata.version`; and which of the two kinds
+    it is;
+  - *installer*: `install.*` in the skill root or in `scripts/`
+    (documents such as `install.md` or `.txt` do not count; one that runs
+    on this OS is preferred, then the root before `scripts/`);
+  - *home folder references* (see "Terms").
+- **agent**, **command**, **rule** — files in `agents/`, `commands/`,
+  `rules/`.
+- **plugin** / **marketplace** — from `plugins/installed_plugins.json`,
+  `plugins/known_marketplaces.json` and `enabledPlugins` in settings.
+  Tolerate unknown shapes: treat the JSON generically and key by plugin id.
+  Collected per plugin: installed or not, installed only for projects,
+  switched on or off.
+- **mcp** — user-scope `mcpServers` from the filtered `claude.json`; compare
+  the JSON definitions; `Theirs` is the definition verbatim. Project-scope
+  servers are listed with key `<project slug>/<name>` and Note "project
+  scope"; the project folder is kept for the sorting rules.
+- **hook_script** — files in `hooks/`.
+- **memory** — memory files (`projects/*/memory/*.md`, not `MEMORY.md`) on
+  other hosts that are newer than this host's `seen.memory[source]`
+  timestamp. Title = frontmatter `description`; the type is
+  `metadata.type`, else `type`. These are candidates for the shared bank.
+  Only returned when `Kinds` names `memory` explicitly.
+
+"Absolute path" means a drive path or a path into `/home/ /usr/ /root/ /opt/
+/etc/ /mnt/ /media/ /var/ /tmp/ /srv/ /run/ /Users/` that does not continue
+a word or a URL host.
+
+**Class** is kept for compatibility and no longer decides what is listed;
+only `banned` and `tool_injected` feed a rule (1 and 2).
+
+- `banned`: any plugin, marketplace, skill or setting whose id or name
+  contains a word of `blocked` in `exchange.json`; for a skill also the name
+  in its frontmatter.
+- `tool_injected`: a CLAUDE.md section headed `graphify` or as in
+  `tool_sections` of `exchange.json`; and what `cx
+  install` itself creates: the skill `exchange`, the two `claude-exchange`
+  hook entries, the MCP server `exchange`.
+- `os_specific`: settings `hooks.*`, `statusLine`, `permissions`,
+  `autoUpdatesChannel`, `skipAutoPermissionPrompt` and any setting whose
+  value holds an absolute path; every hook script; an MCP definition that
+  holds an absolute path, runs Windows programs, or (project scope) belongs
+  to a project folder that does not exist here; a plugin installed only for
+  projects on the source; a plugin only listed as disabled there and not
+  installed; an item the other host adapted from this one's.
+- `portable`: everything else.
+
+### Terms of the sorting rules
+
+- `selfOS` is this host's OS; `srcOS` is the source's `host.json` `os` (""
+  when unknown). The OS is always passed in, never read from the running
+  program, and the file system is reached through a small prober interface
+  (`DirExists`, `Exists`, `Glob`, memoised per run), so tests can play
+  another OS or user.
+- **Foreign content** means markers of the OS that `selfOS` is not.
+  - Windows markers: W1 a drive path (`(?:^|[^A-Za-z0-9])[A-Za-z]:[\\/]`);
+    W2 `(?i)\b(?:powershell|pwsh)(?:\.exe)?\b`;
+    W3 `(?i)\bcmd(?:\.exe)?\s+/c\b`;
+    W4 `(?i)[A-Za-z0-9_)\]*]\.(?:ps1|psm1|bat|cmd|exe|dll|msi)\b`;
+    W5 `%[A-Za-z_][A-Za-z0-9_]{2,}%` (a name of three characters or more,
+    so printf and strftime formats and URL escapes do not count). A match
+    is no variable when it stands directly after `{` (a template tag,
+    `{%block%}`), when it is a whole string in single quotes (an SQL
+    pattern, `'%abc%'`), or when its name has a small letter and is not a
+    variable every Windows has (`%windir%`, `%AppData%`, `%temp%` count;
+    `%abc%` does not);
+    W6 `\$env:[A-Za-z_]+`.
+  - Unix markers: U1 an absolute Unix path (as above); U2 `~/` after start
+    of line, white space or one of `" ' ( = :` or a backtick; U3 `$HOME` or
+    `${HOME}`; U4 `(?i)[A-Za-z0-9_)\]*]\.sh\b`; U5 one of `sudo`,
+    `systemctl`, `apt-get`, `dnf`, `pacman`, `xdg-open` as a word, or a line
+    starting `#!/`.
+  - A text is **made for the other OS only** with 3 or more foreign markers
+    and no native one. The counts of a skill's SKILL.md are kept in the
+    hash cache together with the number of the marker set that made them;
+    when the expressions change, that number is raised and they are
+    counted again.
+  - `foreignJSON(selfOS, v)` (settings): on a non-Windows host, a string in
+    `v` matches W1, W5 or W6 or holds a folder between two backslashes
+    (`\.claude\`), or a command word (each white-space word of a `command`
+    string and its `args`, nested objects included) has the base name
+    `powershell`, `pwsh`, `cmd` followed by `/c`, or ends in
+    `.exe .cmd .bat .ps1 .psm1`. On Windows: a string in `v` matches U1,
+    U2, U3 or U4 (a Unix path, `~/`, `$HOME`, a `.sh` file).
+  - `foreignHook(selfOS, v)` (hook entries) is `foreignJSON`, and: on a
+    non-Windows host a command that starts with `py`, `msg`, `start`,
+    `where`, `reg` or `wsl`; on Windows any Unix marker U1 to U5 in a
+    string.
+  - `foreignMCP(selfOS, def)` (MCP servers) first takes off the way Windows
+    starts programs: a leading `cmd` with `/c` or `/k` (and `/s`, `/d`,
+    `/q`), a leading `powershell` or `pwsh` with `-Command` (after
+    `-NoProfile`, `-NoLogo`, `-NonInteractive`, `-ExecutionPolicy <v>`,
+    `-WindowStyle <v>`) when a plain program with its arguments follows (no
+    `$ ; | & ( ) { }`, no `Verb-Noun` command of PowerShell), the launcher
+    `py` (python3 here), and the ending `.exe` or `.cmd` of a bare program
+    name. The program may be one quoted string with its arguments. The
+    definition is foreign when a Windows path or variable, PowerShell,
+    `wsl`, or a `.ps1 .psm1 .bat .exe .cmd` file is left. When nothing
+    foreign is left but something was taken off, the item is a choice with
+    the flag `launcher:<what to drop>`. On Windows: `foreignJSON`.
+- **Home folder references** of a skill: in its text files (1 MiB or less),
+  `X:\Users\<user>\<folder>\`, `/home/<user>/<folder>/`,
+  `/Users/<user>/<folder>/`, `/root/<folder>/`. A reference counts when
+  `<user>` equals the source's `user` or the base name of its `home` (case
+  ignored) and `<folder>` does not start with `.` and is not one of
+  AppData, Downloads, Desktop, Documents, Pictures, Music, Videos, OneDrive,
+  Public, Library. `~/`, `$HOME` and `%USERPROFILE%` forms never count.
+- **Hook key**: the event, the matcher (missing = empty), and for each
+  `command` the path after `.claude/` (slashes unified) plus the arguments
+  after it; with no such path, the white-space-normalised command. Time
+  limits are ignored.
+- **Settled pair**: `baseline[<id>@<host>] = {t, m}`: their hash and this
+  host's hash at the last moment the two were equal, or the other host had
+  adapted this host's version (see "Baseline").
+
+### Rules
+
+P1 and P2 run first. Then rules 1 to 18 judge each remaining instance (one
+item of one source host); the first match wins. Then Q1 to Q3. The text
+column is `Item.Why`.
+
+| # | Reason | Signal | Disposition | Text |
+|---|---|---|---|---|
+| P1 | (decided) | A decision `merged` or `declined` carries the hash of their current content: for this source host, or for the same id on another host (memory notes, CLAUDE.md sections and rule files: the same text under any name). `later` with that hash keeps the item listed, flagged `later`, not counted. Another hash: Status `changed_since_decision`, judged below. The same status applies when there is no decision for this host but (a) the item was declined with other content from another host (not text, not a decision made for one host alone), or (b) a hook entry that does the same (`Decision.hook`) was declined under another id. A record that only marks information as seen is no decision. | not listed (shown with `include_decided`) | "decided declined 2026-12-19" |
+| P2 | `part_of` | Per source host: (a) `setting:enabledPlugins.X` belongs to `plugin:X`, `setting:extraKnownMarketplaces.M` to `marketplace:M`, whenever that plugin or marketplace is a difference on that host; (b) a `hooks.*` or `statusLine` setting whose strings (slashes unified) contain `skills/<name>/` of a skill of that host that is missing here, else of a skill of that host that is here with other content (its installer or update brings them); (c) else contain `hooks/<file>` of a hook script of that host that is missing here; (d) an agent or command whose file exists as `agents/<file>` or `commands/<file>` inside a skill of that host that is missing here; (e) `setting:skillOverrides.<name>` (no colon in the name) of a skill of that host that is missing here. (b), (c) and (e) never apply to a banned or tool-written setting. The twin setting of (a) follows its plugin or marketplace also when that exists here. After the rules: (f) one hook that a host has set under several events with the same content is one item, the entry with the first id; the others are its parts and its summary names every event (only entries that are listed and not decided). | not listed; follows its head and is decided with it | "part of skill:queue-gauge" |
+| 1 | `banned` | Class `banned`. | info | "blocked in exchange.json: do not install it; remove it on windows" |
+| 2 | `made_by_tool` | Class `tool_injected`. | hidden | "written by a tool; installing that tool here creates it" |
+| 3 | `adapted_there` | The source's mirrored decisions hold `merged` for `<id>@<this host>` with this host's current hash. A skill with a higher version there is placed by rule 11 first. | hidden | "windows took this host's version and adapted it" |
+| 4 | `changed_here` | A settled pair exists and its `t` equals their current hash. Any kind, any status. | hidden | "only this host changed it since both were the same" |
+| 5 | `host_setting` | Setting whose top key is `statusLine`, `permissions`, `autoUpdatesChannel` or `skipAutoPermissionPrompt`. | hidden; **info** when the source has this host's OS and the setting is not set here | "kept per host" / "kept per host; set on fedora and not set here" |
+| 6 | `project_only` | Project-scope MCP server whose project folder does not exist here; plugin installed only for projects there. | hidden | "belongs to a project folder that is not on this host" |
+| 7 | `nothing_to_merge` | Plugin missing here and switched off there; or an agent, command, rule file or hook script whose name has the ending `.bak` (at its end or followed by a date, a number or another ending) or ends in `~`, `.orig`, `.old`. | hidden | "switched off there and not installed here" / "a backup copy" |
+| 8 | `other_os` | `srcOS != selfOS` and: a `hooks.*` entry with `foreignHook` true; or a hook script missing here that, on a non-Windows host, has the extension `.ps1 .psm1 .bat .cmd .exe` or a text with a Windows marker and no Unix marker (on Windows: its name ends in `.sh` or its text has a Unix marker). | hidden; `srcOS` unknown: **info**, with "(source OS unknown)" | "made for Windows: runs Windows programs or paths" |
+| 8a | `other_os` | `srcOS != selfOS`, a hook script missing here that rule 8 did not place, with one or more `hooks.*` parts that are all `foreignHook`: such a hook alone is never asked, so it is not asked as a part either. | info | "the hook that runs it is made for Windows; the script itself may run here" |
+| 9 | `same_hook_here` | Hook entry whose hook key equals a local hook's key. | hidden | "the same hook is already set here" |
+| 10 | `adds_entries` / `nothing_new` | Setting that exists here, both values arrays: additions are their entries (by canonical hash) that are not here and not in `elems` of an earlier `declined`. Or key `modelSettings`: members missing here. Other objects are never split. | additions: **ask**; an array with none: hidden; `modelSettings` with none: rule 12 or 13 | "adds 2 entries to deniedMcpServers; nothing here is removed" / "nothing new: its 1 entry is already among the 5 here" / "nothing new: its 2 entries are already here or declined before" (only when one of its own entries was declined). Entries are judged one by one: a decline of another host's list is no decision on this host's list (P1 (a) does not apply). |
+| 11 | `newer_there` / `newer_here` | Skill that exists here, both sides carry a version of the same kind, compared number by number. Equal numbers: rule 12 or 13. A higher version there is judged before rules 3 and 4. | theirs higher: info; mine higher: hidden | "newer version on windows (1.4.113, here 1.4.102); update it with its own installer, do not copy files" / "this host has the newer version (1.4.131, there 1.4.102)" |
+| 12 | `changed_there` | Not text, exists here, a settled pair exists, its `m` equals this host's current hash and its `t` differs from theirs. | info | "changed on fedora since both were the same; this host keeps its own" |
+| 13 | `exists_here` | Not `claude_md` or `rule`, and a local counterpart exists. The default for anything local; never ask. | hidden | "already here; this host keeps its own" |
+| 14 | `text_new` / `text_differs` | Kind `claude_md` or `rule`. Flags: `updated_there` (pair: only they changed); `other_os_paths` (the text has a foreign marker); `overlaps:<title>` (CLAUDE.md only: of the word sets of 4+ letter words of this section and a local section of another name, the smaller, at least 5 words, is 80 % contained in the other). | **ask**, always; flags only feed the recommendation | "new, not on this host" / "differs from the one here" |
+| 15 | `other_os_only` | Missing here, `srcOS != selfOS`, and: an MCP definition with `foreignMCP` true, or a non-hook setting with `foreignJSON` true; or a skill (its SKILL.md), agent or command text made for the other OS only. One native marker: falls through. | info, never hidden | "made for Windows only" |
+| 15a | `written_on_other_os` | A `hooks.*` entry that is missing here, from a host whose OS is known and differs, that rule 8 did not place: it shows no sign of either OS. | info | "a hook written on Windows; check that it runs here before you use it" |
+| 16 | `needs_missing_folder` | Missing skill with a counted home folder reference whose folder does not exist under this home. Source user and home unknown: skipped. | info | "needs ~/harbour, which is not on this host" |
+| 17 | `provided_by_plugin` | Missing skill, and `plugins/synced/*/*/skills/<name>/SKILL.md` or `plugins/cache/*/*/*/skills/<name>/SKILL.md` exists here. | info | "a plugin here already provides a skill of this name" |
+| 18 | `new` | Everything else (missing here). Flags: `needs:<path>` (MCP server or setting: the first absolute path of this OS's form in the definition that does not exist here, the source's home mapped to this home); `own_installer:<rel>` (skill); `launcher:<what to drop>` (MCP server, see `foreignMCP`); `other_os_paths` (skill, agent, command or hook script whose text has more foreign markers than native ones, each counted up to 3, or a hook script with a `foreignHook` part). | **ask** — what the rules cannot place is asked, never dropped | "new, not on this host" |
+| Q1 | `declined_changed` / `declined_before` | Status `changed_since_decision`, earlier decision `declined` (not one that only noted information as seen), not text, not `adds_entries`. | ask becomes info; info becomes hidden. Text is asked again with the earlier decision shown. | "declined on 2026-12-19; changed on windows since" / "declined on 2026-12-19; windows has another version" / "declined before; still not for this host" |
+| Q1a | (seen) | An `info` item carries the mark that it was noted as seen (`Decision.seen`) with its current content and for its current reason. | not listed (shown with `include_decided`). With other content, another reason, or once the item is a choice, the mark does not count. | "noted as seen 2026-12-19" |
+| Q2 | `marketplace_alone` | Marketplace missing here: a part of an asked plugin `*@<name>`, of the same host before any other host; when no host offers such a plugin, alone. | part, or info | "known on fedora; no plugin from it is offered" |
+| Q3 | (fold) | Group by id; CLAUDE.md sections and rule files that are to review and have the same body are one group under the id of the instance that speaks for them (flag `also_as:<host>: <title>`). The instance that speaks for the item: ask before info before hidden, a fresh one before one left for later, a host with this host's OS before the others, then host name. Same hash: `Sources`. Other hash: `Variants`. Lists that gain entries: see "List settings entry by entry". An item is decided when every instance is. | one item per id | `[fedora, windows]` / "windows has another version" |
+
+Fallbacks, all towards asking: no settled pair (first run, lost file) means
+rules 4 and 12 do not match; no version or versions not comparable means
+rule 11 does not match; an unknown source OS never hides. A part whose head
+is identical here or not a difference is judged alone by the rules.
+
+Invariants (tested over every fixture): one disposition and a non-empty
+reason and sentence per item; each id once; no `ask` has a local counterpart
+unless its kind is `claude_md` or `rule` or its reason is `adds_entries`;
+parts are never listed on their own; asks + info + hidden + parts + folded
+instances = raw differences.
+
+**Hidden groups** for the count line:
+
+- "other versions of things that already work here": `exists_here`,
+  `newer_here`, `changed_here`, `adapted_there`, `same_hook_here`;
+- "specific to one host": `host_setting`, `other_os`, `project_only`;
+- "nothing to merge": `nothing_to_merge`, `nothing_new`, `made_by_tool`,
+  `declined_before`.
+
+Hidden is by rule, never by an automatic `declined` record: a rule that
+misfires is fixed by the next version, and nothing has to be undone. The
+same holds for information that was noted as seen: it is a mark, not a
+decision, and no record says `declined` unless the user said no.
+
+**Memory notes** are never a question for the user:
+
+| # | Signal | Result |
+|---|---|---|
+| M1 | Body hash equals the bank entry of the same name. | Not an item. |
+| M2 | The type is known and not `feedback` or `user`, the source's home is known, and the project folder is not the slug of any host's home on the share (this host included). | hidden, `one_project`; never recorded |
+| M3 | Same body hash from several hosts, under any name. | One note with its sources. |
+| M4 | Tier: `in_bank` = the name (lower case, `_` and `-` alike) exists in the bank with another body; `likely` = `feedback` or `user` in a home project; `other` = the rest. | disposition `info`, reason `memory_note` |
+
+### Parts, sources, versions
+
+One item per id. Identical content from several hosts gives `Sources`; other
+content of the same item gives `Variants`. What only makes sense together
+is one item with `Parts` (rule P2): a skill with the hooks and status line
+that run its files, its agents and commands and its override setting; a
+hook script with the hooks that run it; a plugin with the setting that
+switches it on and its marketplace. A part that also exists here (the status
+line) is still attached, with `ExistsHere`.
+
+A decision covers what was shown: every source (the hosts that have exactly
+the content of the instance that speaks for the item) and the parts that
+come with those. `Records` lists them; the records of other versions and
+their parts are marked `Variant` and are written only by `later`, which
+decides nothing. After `merged` the item exists here and rules 13 and 14
+judge the other version; after `declined` a text is asked on its own and
+anything else is one line of information (rule Q1, "has another version").
+Only the parts of the content shown are listed with an item.
+
+### List settings entry by entry
+
+`additions(theirs, mine, declined)` compares two arrays as sets (entries by
+canonical hash) and the `modelSettings` object by member (entry hash =
+hash of `[key, value]`). Only entries missing here are ever offered;
+nothing here is removed or reordered. A decision on an `adds_entries` item
+stores the hashes of the entries offered in `elems`; entries declined
+before, whichever host offered them, are not offered again and are carried
+forward on later decisions.
+
+The entries that several hosts would add to one list (or the members they
+would add to `modelSettings`) are one item: every entry once, the hosts as
+`Sources`, and each host's record holds the `elems` it offered. A host
+whose member has another value than the one shown stays another version.
+`merged` is not written for a host whose entries are not all here; the
+call names such an item under `Incomplete`. The detail and the review page
+show only the entries to add, never the whole list or a diff.
+
+### Baseline
+
+`<state dir>/baseline.json`:
+`{"v":1,"host":"…","home":"…","pairs":{"<id>@<host>":{"t":"…","m":"…","at":"RFC3339"}}}`.
+A file written for another host or home folder (a copied state folder) is
+not used.
+A pair is written when the item is equal on both hosts, when a CLAUDE.md
+body is found here under another heading, and when rule 3 matches. It is the
+only way to tell "this host is ahead" (rule 4) from "the other host changed"
+(rules 12, 14); file times are not used (clocks differ between the hosts).
+The file is saved only when changed, under lock `baseline`, best effort: the
+save applies this run's changes to the file as it is under the lock and
+gives up when the lock is held. Pairs whose source entry no longer exists
+are dropped only in a run that read every mirror. The generation before
+each save is kept as `baseline.json.bak` (after the first save: a copy of
+the file itself) and is read when the file is missing or damaged. A damaged
+file is moved aside (`baseline.json.damaged`) as soon as it is read, under
+the lock, and the copy is put in its place; it is never overwritten. A run
+that finds the file or its copy missing writes it again. Without a pair nothing is hidden as "only this host changed
+it": a text this host changed on purpose is asked once more. What is lost
+with a pair is the line "changed on the other host since both were the same":
+such an item is then `exists_here`, hidden. It is never mirrored.
+
+### Decisions
+
+`<state dir>/decisions.json`:
+`{"<item id>@<source host>": {decision, hash, at, note, elems?, hook?, only?, seen?, seen_hash?, seen_at?}}`.
+Keys, the first four fields and the three decision values are those of
+earlier versions of cx; the other fields are optional and those versions
+ignore them: `hook` names what a
+hook entry does (the hash of its hook key), `only` marks a decision made
+for one host's copy, and `seen`, `seen_hash`, `seen_at` mark information
+that was noted as seen (the reason code, the content hash, the time). A
+file that holds `null` is empty, and a record whose value is `null` is no
+record. All writes
+go through one function: lock `decisions` (retried every 25 ms for up to
+3 s), one load, one atomic write.
+
+- A `merged` or `declined` decision with the hash of the current content
+  settles the item, for the same content on any host (rule P1). `later`
+  keeps it listed but out of the counts.
+- `DecideMany(env, []Choice{ID, Host, Decision, Note}, DecideOptions{MemoryRest, DismissInfo})`
+  records a whole review with one comparison and one write: per id one
+  record for every source and part of the content shown (note "part of
+  <id>"); other versions only with `later`. The id of a part is not
+  recorded and goes to `Parts` with its head ("setting:statusLine comes
+  with skill:gauge and is decided with it: name skill:gauge"): a decision
+  on a part would decide the whole item. Only an id that names the same
+  change decides its head: `setting:enabledPlugins.X` for `plugin:X`, and
+  the same hook under another event. `Host` limits a choice to that host's copy (recorded with `only`). An id
+  that is no difference (any more) goes to `AlreadySame`, an id that names
+  nothing to `NotFound`; the call fails only when nothing at all was valid.
+  `MemoryRest` (`declined` or `later`) records every listed memory note that
+  no choice names. `DismissInfo` notes every undecided `info` item as seen: it adds
+  the mark (`seen`, `seen_hash`, `seen_at`) to the item's record and keeps
+  an earlier decision of the user as it is; an item without one gets a
+  record `later` with the note "information only". It never writes
+  `declined`. The line is not repeated while the item has that content and
+  is information for that reason (rule Q1a). `DecideResult` also
+  names the hosts whose listed memory notes are now all decided
+  (`MemoryDone`) and the items still to review that the call did not name
+  (`Open`).
+- `Decide` is `DecideMany` with one choice.
+
+`items.Pending(env)` gives the `Summary` for the digest and the status
+line: the items to review per kind after folding (info, hidden and `later`
+are not counted), a stable `Fingerprint` and the `Keys`.
+`items.PendingMemories(env)` counts the memory notes still to sort (listed,
+undecided, not left for later; the same text from several hosts once) and
+returns their keys.
+
+### State files and mixed versions
+
+| File | Content | Seen by earlier versions |
+|---|---|---|
+| `decisions.json` | as above; more keys per decision call | read unchanged; `elems` is dropped only if an earlier version rewrites the file on that host |
+| `baseline.json`, `baseline.json.bak` | settled pairs, and the generation before the last save | never read |
+| `news-late` | left by a session start whose digest ran out of time; the hook then syncs at once (§10) | — |
+| `hash-cache-2.json` | file hashes with home folder references and a skill's OS marker counts | keeps its own `hash-cache.json` |
+| `seen.json` | `announced_keys` hold `ask <id> <hash>` (§7) | a host put back on an earlier version announces once |
+| `review/last.json` | result of the last review page, mode 0600 | — |
+
+Only `seen.json` and `decisions.json` are mirrored. The one cross-host read
+is `hosts/<h>/state/decisions.json` (rule 3), whose shape did not change;
+every rule works without it. Hosts with
+different versions of cx share no new format.
+
+**Redaction.** `Redact` hides token-like values (runs of 24 or more
+characters of `[A-Za-z0-9+/_=-]` with letters and digits, and long hex
+runs), the password of an address (`scheme://user:password@host`), the
+value of a parameter of an address whose name says secret (`?token=…`,
+`&api_key=…`, of any length), an AWS access key id (`AKIA…` or `ASIA…`, 20
+characters), a token with the first characters of GitLab, GitHub or Slack
+(`glpat-`, `ghp_`, `github_pat_`, `xoxb-`) and the value after `Bearer` or
+`Basic`. `inlineValue` gives compact JSON of at
+most 60 characters for a list line and prints `<hidden>` for members whose
+name says secret, and for the value after a program argument such as
+`--api-key` or `-u`. A name is judged by its whole words (cut at `_`, `-`,
+`.` and camelCase): `token`, `secret`, `password`, `passwd`, `passphrase`,
+`pwd`, `credential`, `dsn`, `cookie`, `bearer`, `authorization`, `apikey`
+anywhere; `key`, `auth`, `pass`, `pin`, `sig`, `priv` as the last word;
+so `MAX_THINKING_TOKENS`, `keybindingMode` or `awsAuthRefresh` stay
+readable. `RedactDetail` does the same for the text shown on the review
+page, line by line: JSON members, `NAME=value`, program arguments,
+`X-…-Key:` headers and `name = "value"`. `Printable` replaces control
+characters in ids and summaries by visible escapes wherever they are
+printed. Lists, summaries and the page are redacted; `exchange_diff item=`
+prints an MCP definition in full, because the apply command needs it.
+
+## 5. Search (`internal/search`)
+
+- `search.Run(env, Query{Text string, Regex bool, In []string, Hosts []string, Project string, Since time.Time, Limit int}) ([]Hit, error)`.
+  `In` ⊆ `transcripts, history, memory, tools, scratch, config`
+  (default: transcripts, history, memory, tools). For this host the live
+  local directories are searched; for other hosts their mirrors. Plain text
+  is matched case-insensitively. Transcripts are scanned in parallel (worker
+  pool of NumCPU), newest files first, lines read with an unbounded line
+  reader (lines can be many MB); a cheap byte pre-filter runs before any JSON
+  parsing. A matching transcript line is decoded and the match is located in
+  the user text, assistant text, tool-use input or tool result; the Hit
+  carries a snippet of about 300 chars around it (for file hits, within the
+  line of the match, plus its neighbours when that line is short). At most 3
+  hits per session, a session's subagent transcripts included; results
+  sorted newest first; default limit 20, max 100. Query text is at most 1000
+  characters. Config search of this host also covers its own filtered
+  `claude.json` on the share (never the live `.claude.json`); a project
+  folder listed under several spellings is searched once.
+  `Hit{Host, Kind, Path, Session, Project, Time, Role, Line int, Snippet}`.
+  Scratch search matches file names and the content of text files ≤ 1 MB.
+- `search.Sessions(env, host, project string, since time.Time, limit int) ([]SessionInfo, error)`
+  — top-level sessions (not subagents) newest first:
+  `{Host, Project, ID, Path, Start, End, SizeBytes, FirstPrompt, Subagents int}`.
+  `FirstPrompt` = first real user message (not meta, not a tool result, not
+  starting with `<`), cut to 160 chars.
+- `search.Render(env, host, session string, RenderOpts{FromLine, MaxChars int, Grep string, IncludeResults bool}) (text string, nextLine int, err error)`
+  — readable rendering of a transcript: `[time] USER: …`, `ASSISTANT: …`,
+  `TOOL <name>: <command / file / compact input>`, and with IncludeResults
+  the first 400 chars of each tool result. `session` is a session id (searched
+  under the host's `projects/`, including subagent transcripts) or a path
+  inside the mirror. `Grep` keeps only matching entries plus one entry of
+  context either side; it matches the full entry (whole texts, tool inputs,
+  tool results even without IncludeResults), and a part whose shortened
+  form hides the match is shown as the ~300 characters around it. Default
+  MaxChars 12000, max 40000 (the `exchange_transcript` tool lowers larger
+  values to 19000 so a page fits its 20 000-character output). Paths outside
+  the host's mirror / live Claude dir are refused; Git Bash (`/c/…`) and WSL
+  (`/mnt/c/…`) paths are translated on Windows (`core.NativePath`). An
+  unknown id wraps `search.ErrNoTranscript`.
+
+Transcript line format (JSONL): objects with `type` `user` or `assistant`
+(others ignored), `timestamp`, `cwd`, `sessionId`, `isMeta`,
+`isCompactSummary`, `message.content` that is a string or an array of blocks
+`{type:"text",text}`, `{type:"tool_use",name,input}`,
+`{type:"tool_result",content}` (content string or array of text blocks).
+
+## 6. Bank (`internal/bank`)
+
+**Shared memory** — `memory/<name>.md`, same format as Claude's auto-memory:
+
+```markdown
+---
+name: <kebab-case>
+description: <one line>
+metadata:
+  type: user | feedback | project | reference
+  origin_host: fedora
+  created: 2026-12-19
+  updated: 2026-12-19
+---
+<body>
+```
+
+`bank.Remember(env, Memory{Name, Description, Type, Body})` creates or
+replaces (keeping `created`), then regenerates `memory/MEMORY.md`: one line
+per memory `- [<name>](<name>.md) — <description>`, sorted by name.
+`bank.Forget(env, name)` moves the file to `memory/.trash/`.
+`bank.Memories(env)` lists them.
+
+**Tools** — `tools/<name>/tool.json`:
+
+```json
+{"name": "", "description": "", "entry": "", "language": "", "run": "",
+ "os": ["linux", "windows"], "interpreter": "", "deps": {"python": [], "npm": [], "programs": []},
+ "params": "", "side_effects": "", "notes": "",
+ "origin_host": "", "origin_session": "", "created": "", "updated": "",
+ "tested_on": [{"host": "", "date": ""}], "status": "reusable"}
+```
+
+`bank.ToolSave(env, manifest, files []FileSpec{Src, Dest})` — copies each
+source file or directory into `tools/<name>/<Dest>` (build folders, Python
+environments and caches inside it are left out; Dest defaults to the
+base name; must stay inside the tool dir), keeps the previous version of
+overwritten files under `tools/<name>/.prev/`, writes `tool.json` (preserving
+`created`, appending to `tested_on` only when asked), regenerates
+`tools/INDEX.md` (`- **<name>** (<language>; <os list>) — <description>`).
+`bank.Tools(env, query)` lists manifests (substring match over name,
+description, notes), each with its absolute directory on this host.
+
+**Handoffs** — `handoffs/<YYYYMMDD-HHMMSS>-<slug>.md` with frontmatter
+`title, from, to (host name or "all"), created, status (open|done), closed,
+closed_by` and a markdown body (the brief: goal, procedure, rules, lessons).
+`HandoffCreate`, `HandoffList(env, status, forHost)`, `HandoffClose(env, id, note)`
+(appends the note under `## Outcome`).
+
+**Inbox** — `inbox/<host>/`. `InboxPut(env, toHost, paths []string, note)`
+copies files or whole directories (`.git` is kept, no size limit; folders
+skipped by name as in scratch; build folders, Python environments and caches
+inside a sent folder are left out and listed, unless named as a path
+themselves) to `inbox/<toHost>/<base name>`; refuses to overwrite
+unless the caller passes `overwrite`, and then copies to a hidden
+`.<name>.cx-new.tmp` first, so a failed copy leaves the old entry in place;
+appends a line to
+`inbox/<toHost>/.log` (time, from, name, note). `InboxList(env, host)` lists
+top-level entries with size, date, sender, note. `InboxRemove(env, name)`
+deletes an entry from this host's own inbox only.
+
+All names coming from tool arguments are validated: no path separators, no
+`..`, not empty, ≤ 80 chars; every resolved path is checked to be inside the
+intended directory.
+
+## 7. Digest (`internal/digest`)
+
+`digest.SessionStart(env, source, cwd string) string` — text for the
+SessionStart hook, at most 9000 chars, built without scanning transcripts.
+`source` is the hook's `source` field (`startup`, `resume`, `clear`,
+`compact`, `fork`), `cwd` its `cwd` field, the session's working directory.
+
+```
+[claude-exchange] Exchange <share root> — this host: fedora. Other hosts: windows (synced 2026-12-18 19:48), debian (synced 2026-12-18 22:35).
+Shared memory bank (each note is <share root>/memory/<name>.md — read a file when it is relevant; save facts that hold on every host with exchange_remember):
+- name: description
+…
+New from other hosts since this host last looked: 3 to review (2 CLAUDE.md rules, 1 setting; from fedora, windows); 12 memory notes to sort; 2 new shared tools (title-card, …); 1 open handoff for this host ("…"); 2 entries in the inbox. Mention this to the user once, in one line; /exchange handles it in one grouped prompt and applies nothing without the user's approval.
+```
+
+- The first two blocks (header, memory index) are printed for every source.
+- The memory index is built from the files in `memory/`: one line per
+  memory, those of type `feedback` (the user's rules) first, then the
+  others, each part sorted by name.
+  - A memory is left out when `<claude dir>/projects/<slug of cwd>/memory/`
+    has a file of the same name (`_` and `-` count as the same): Claude Code
+    loads that folder's index itself. Without `cwd` or that folder nothing
+    is left out. When nothing remains, one line says so.
+  - A description has at most 400 characters. When the lines do not fit in
+    what the header and the "New …" line leave of the 9000, all descriptions
+    are cut to one common length, the longest that fits, after a whole word
+    and with `…`. Shorter ones stay whole.
+  - Only when even the names alone do not fit does the index end with
+    `(N more in MEMORY.md)`.
+- The "New …" line is printed only for `startup` and only when the news
+  (keys of the items to review + new tools + new shared memories by other
+  hosts + open handoffs for this host + inbox entries + memory notes of
+  other hosts still to sort) holds an element that is not in
+  `seen.announced_keys`: news that only shrank (an item decided, a handoff
+  closed) is recorded quietly and does not bring the line back.
+- Only `ask` items count ("N to review", by kind, with their source
+  hosts), plus one part "N memory notes to sort". Items that are only
+  information, hidden or left for later never appear and never bring the
+  line back.
+- The key of an item to review is `ask <id> <hash>`, whichever host has it.
+  Earlier versions stored `pending <id>@<host> <hash>`; when comparing, such a stored
+  key is read as `ask <id> <hash>` (the host is cut at the last `@` before
+  the last space), so the upgrade announces nothing again. After printing it, `seen.json` is
+  updated: `announced` fingerprint, `announced_keys`, `tools_seen`,
+  `memories_seen` (timestamps). Open handoffs and non-empty inbox are
+  repeated at every startup regardless (they are tasks, not news), in a
+  shorter line. Gathering the news is bounded to 150 ms; past that the line
+  is skipped and `seen.json` left alone.
+- Share unavailable: for `startup` one line
+  `[claude-exchange] Exchange not available (<reason>); exchange tools will not work in this session.`
+  and nothing for other sources.
+
+`<state dir>/seen.json`: `{announced, announced_keys, tools_seen, memories_seen, memory: {host: time}}`.
+
+## 8. Tools (`internal/app`) — same handlers for MCP and CLI
+
+`app.Tools() []ToolDef` (name, description, JSON schema) and
+`app.Call(env, name string, args map[string]any) (string, error)`. Results
+are compact plain text meant for a model (no JSON dumps, no decoration),
+at most ~20 000 chars; longer output is cut with a line saying how to narrow.
+Error texts are cut the same way and never echo long argument values.
+
+| MCP tool | CLI | arguments |
+|---|---|---|
+| `exchange_status` | `cx status` | — : hosts, last sync, share free space (warn < 1 GB), what is to review, open handoffs, inbox, mirror exclusions, versions |
+| `exchange_sync` | `cx sync` | `verify` bool; CLI only: `quiet` (no output; a missing share then exits 0 with one line on stderr), `wait` (wait up to 40 s for a running sync, then sync) |
+| `exchange_diff` | `cx diff` | `kind` (one kind, or `all` = everything but memory; `memory` = the memory notes), `host`, `show` (`ask`, `all`), `include_decided` bool (implies `show=all`), `page` (1 to 1000, with `kind=memory`), `item` (one id in full) — see "Output of exchange_diff" |
+| `exchange_decide` | `cx decide` | `merged`, `declined`, `later` (lists of ids), `note`, `dismiss_info` bool, `kind` (`memory`), `rest` (`declined`, `later`; with `kind=memory`); or the older form `item`, `host`, `decision` (merged/declined/later) — see "Output of exchange_decide" |
+| `exchange_search` | `cx search` | `query`, `regex`, `in` (array), `hosts` (array), `project`, `since` (YYYY-MM-DD), `limit` |
+| `exchange_sessions` | `cx sessions` | `host`, `project`, `since`, `limit` |
+| `exchange_transcript` | `cx transcript` | `host`, `session`, `from_line`, `max_chars`, `grep`, `results` bool; without `host`, an id not found here is looked up in the other hosts' mirrors |
+| `exchange_remember` | `cx remember` | `name`, `description`, `type`, `body`, or `forget` (name) |
+| `exchange_tools` | `cx tools` | `query` |
+| `exchange_tool_save` | `cx tool-save` | manifest fields + `files` (array of `{src, dest}`), `tested` bool |
+| `exchange_handoff` | `cx handoff` | `action` create/list/close/show, `title`, `to`, `body`, `id`, `note`, `status` |
+| `exchange_inbox` | `cx inbox` | `action` list/put/remove, `to`, `paths` (array), `note`, `name`, `overwrite` |
+
+CLI argument convention: `cx <command> [--key value]… [--flag]`; array
+arguments repeat the key or use commas; `--json '<object>'` passes the whole
+argument object. The CLI resolves relative `inbox` paths and `tool-save`
+sources against the working folder (MCP callers must pass absolute paths). Other commands: `cx hook session-start|session-end` (reads
+the hook JSON on stdin), `cx mcp`, `cx install`, `cx uninstall`, `cx version`,
+`cx doctor` (checks config, share, hooks, MCP registration, scheduler and
+prints what is wrong and how to fix it), and `cx review` (below). There are
+12 tools; `cx review` is not one of them.
+
+### Output of `exchange_diff`
+
+The default list holds only the items to review, grouped by kind (not by
+host), then one line of information, one line counting what is hidden, and
+one closing line:
+
+```
+3 to review on debian (from fedora, windows). Nothing is applied until the user agrees. Each line: id — what it is [source; notes].
+
+CLAUDE.md rules (2)
+- claude_md:check-every-recipe — new section "Check every recipe before baking it" [fedora; close to your section "kitchen scale"]
+- claude_md:backup-jobs — section "Backup jobs" differs from the one here [windows; names paths or programs of another OS]
+Settings (1)
+- setting:worktree — new setting worktree = {"baseRef":"fresh"} [windows]
+
+For information, no decision needed (2): made for another OS only: skill registry-tidy (with 1 agent); need folders that are not on this host: skill tide-table (~/harbour).
+12 hidden (6 other versions of things that already work here, 4 specific to one host, 2 nothing to merge): show with show=all.
+One item in full: exchange_diff item=<id>. Ask the user once, in groups (skill /exchange), then record every choice in one exchange_decide call. An item the user leaves unanswered stays undecided: record it as later, never as declined. Memory notes of other hosts: kind=memory.
+```
+
+- Other first lines: `3 to review on debian (from windows; kind setting).`,
+  `3 to review on debian (+1 left for later) (from …).`,
+  `2 items left for later on debian, nothing new.` (the items follow; the
+  line says they are still undecided), `Nothing to review on debian.`
+  (followed by the information, hidden and closing lines when they apply).
+- Notes in the brackets: "comes with 3 hooks and a status line (this host has
+  its own status line)", "ships its own installer (scripts/install.py)",
+  "needs <path>, not found here", "close to your section …", "names paths
+  or programs of another OS", "changed there since both were the same", "windows has
+  another version", "left for later on <date>", "declined on <date>,
+  changed since".
+- The information line is cut at 600 characters with `… (+N more:
+  show=all)`. It names a hook by its event and matcher (`hooks PostToolUse
+  "Bash", PreCompact`), not by the hash in its id.
+- `show=all` adds, after the list, "For information (N)" and one section
+  per hidden group ("Hidden: specific to one host (4)"), one line per item with its
+  reason sentence. With `include_decided`, a decided line ends with
+  `decided declined 2026-12-19` (or `noted as seen …`).
+- `item=<id>`: the summary line; a second line that starts `To review:`,
+  `For information:`, `Hidden:` or `Part of <head id>:` with the reason
+  sentence and the sources; "Comes with (N), decided together with it:"
+  and its parts; notes; `Source:`; `Apply to:` or `Apply with:`; for
+  `adds_entries` a block `--- adds (only these entries are new here) ---`;
+  then `--- theirs (<host>) ---` and, when both sides exist, `--- diff (`.
+  These substrings are stable: `--- theirs (<host>) ---`, `--- diff (`,
+  `Apply to: `, `Apply with: claude mcp add-json`, `never edit
+  .claude.json`, `never edit installed_plugins.json`,
+  `Blocked in exchange.json:`.
+- `kind=memory`: the notes still to sort, in three tiers ("Likely worth
+  sharing: the user's preferences and feedback", "Other notes", "Already in
+  the shared bank under the same name, text differs"), under headings
+  "host, files in folder/", one line `- id [type] description (also on …)`
+  with the description cut at 90 characters. A page holds at most 100 notes
+  and stays under the output limit, so no note is ever cut off; the last
+  line of a page names the next one. The first line counts the hidden
+  notes and says that the user is not asked about them.
+
+### Output of `exchange_decide`
+
+```
+Recorded 5 items: 4 merged, 1 declined (9 records: every host that has the item as shown, and its parts).
+Noted 2 information items as seen.
+Already the same here, nothing to record (1): claude_md:code-comments.
+Not recorded (1): setting:statusLine comes with skill:gauge and is decided with it: name skill:gauge.
+Not found (1): setting:typo — not an item here; list the items with exchange_diff.
+Not named, still to review (2): setting:a, setting:b.
+```
+
+- An id in "Not recorded as merged for every host" was named: it is not
+  repeated under "Not named".
+
+- Exactly one of two forms: the lists (`merged`, `declined`, `later`, with
+  `dismiss_info`, or `kind=memory` with `rest`), or `item` + `decision`
+  (+ `host`), whose line stays `Recorded: <id> from <hosts> → <decision>.`
+- `declined` is for an explicit no only. What the user left unticked or
+  unanswered goes in `later`; the descriptions of the tool and of its
+  arguments say so. `rest` exists only with `kind=memory`, where the model
+  sorts by itself: it can never decline config items that were not named.
+- `kind=memory merged=[…] rest=declined` records every listed note:
+  `Recorded 30 memory notes: 10 merged, 20 declined. All new memory files
+  of fedora and windows are reviewed; they no longer show as news.` The
+  hosts in `MemoryDone` are marked as seen for the digest.
+
+### `cx review` (`internal/review`)
+
+`cx review [--notes FILE] [--timeout 60m] [--no-open]` shows the items to
+review on one local page and waits for one answer. It is a foreground
+command of the CLI, not an MCP tool: AskUserQuestion carries at most four
+questions of four options, and a page is the form that works for a long
+list.
+
+- **Page.** One card per item to review, grouped by kind: summary, sources,
+  cx's notes, the session's note and suggestion, and under "Details" what
+  comes with it, the new entries, the full text or diff (through
+  `RedactDetail`). Answers: Merge, Decline, Later, and Adapt on a card
+  whose notes hold an adapted text; per group "Set all". The suggestion
+  from the notes file is shown as text ("Claude recommends: …") and is
+  never selected: an answer counts only after a click on it, or on an "As
+  recommended" button (one per group, one for the whole page). An item
+  without an answer stays undecided. The page shows its closing time next
+  to Send and warns five minutes before. When Send fails or the time is
+  over, the page stays visible and shows the chosen answers as one text
+  block ("Review answers for <host> …", one line `<answer> "<id>"` per
+  item) to paste into the session, which takes it as the answer. Memory notes, information and hidden items are
+  not on the page (one closing line counts them). The page is one embedded
+  `html/template` with no outside resources.
+- **Notes file**: `{"<id>": {"note": "…", "suggest":
+  "merge|adapt|decline|later", "adapted": "…"}}`; ids that are not on the
+  page are ignored. `merge` with an adapted text recommends Adapt; `adapt`
+  without one is no suggestion.
+- **Run.** Nothing to review: prints "Nothing to review." and exits 0
+  without listening. No graphical session and no `--no-open`: exits 4 at
+  once. Otherwise it takes lock `review`, listens on `127.0.0.1` on a random
+  port, prints the address as its first line and opens the browser
+  (`core.OpenURL`, started without a shell). On the first valid answer it
+  compares again, drops the answers of items that changed meanwhile, records
+  what the user declined or left for later with one `DecideMany` (an item
+  without an answer as `later`), writes `<state dir>/review/last.json`
+  (lists `merge`, `adapt`, `declined`, `later`, `unanswered`, `changed`),
+  prints the result and exits 0. Merges are never recorded by the page: the
+  session records them after applying. At the deadline (60 minutes by
+  default and at most), on an interrupt or on a hangup it releases port and
+  lock, prints "No answer; nothing was recorded." and exits 3.
+- **Exit codes**: 0 answered or nothing to review, 1 error, 3 no answer,
+  4 no graphical session.
+- **Safety.** A 128-bit random secret in the path, compared in constant
+  time; only `GET /r/<secret>/` and `POST /r/<secret>/submit` exist; `Host`
+  must be `127.0.0.1:<port>`; on POST, `Origin` (when present) must be the
+  page's own, `Sec-Fetch-Site` (when present) `same-origin`, the content
+  type `application/json`, the body at most 1 MiB, every id a card of the
+  page and every value one of the four answers (Adapt only for a card that
+  offers it), all checked before anything
+  is recorded; one answer only, a later one gets 410. Headers:
+  `Cache-Control: no-store`, a CSP that allows only the page's own script
+  (by nonce) and inline style, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`. Read and write limits on the server. The
+  page cannot apply anything. Nothing is left running: no port, no
+  process, no lock.
+
+## 9. MCP server (`internal/mcp`)
+
+Newline-delimited JSON-RPC 2.0 on stdin/stdout, UTF-8; logs only to stderr.
+Methods: `initialize` (server info `claude-exchange`, capabilities
+`{"tools":{}}`, an `instructions` string under 4000 chars), `ping`,
+`tools/list`, `tools/call` (result `{"content":[{"type":"text","text":…}],
+"isError":bool}`), notifications accepted and ignored, any other request →
+error -32601. JSON-RPC batches (an array on one line) are answered with an
+array (an empty batch: -32600). Protocol version: answer with the version
+the client asked for when it is one of the known revisions, otherwise with
+the newest revision we know. Revision 2026-07-28 and later (no initialize,
+`server/discover`) are not supported yet; dual-era clients fall back to
+initialize. Requests are handled sequentially. Lines of any length are accepted.
+The process exits when stdin reaches EOF. Idle = blocked in a read: no
+timers, no goroutines doing work.
+
+## 10. Hooks, install, scheduler (`internal/install`)
+
+`cx hook session-start`: read stdin JSON (`source`, `cwd`), print
+`digest.SessionStart`, then
+start a detached `cx sync --quiet` (unless any sync finished in the last 2
+minutes (`mirror.LastRun`), a hook started one then, or the lock is held;
+the 2 minutes do not count when the digest ran out of its time budget and
+left `<state dir>/news-late`, as on the first start after an update: that
+sync fills the cache), run the self-update check, exit. Must return in well
+under 200 ms. `cx hook session-end`: start a detached sync and exit at once.
+Detached = new session (Linux `Setsid`) / `DETACHED_PROCESS |
+CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW` (Windows), stdio closed, not
+waited for. Hooks never fail the session: every error → exit 0.
+
+`cx install [--host NAME] [--share PATH] [--no-scheduler] [--dry-run]`,
+run from the share (`<share>/bin/cx-…`). Steps, each idempotent, each printed
+with its result:
+
+1. Resolve the share root (walk up from the executable to `.cx-root`, or
+   `--share`); pick the host name (`--host`, else existing config, else
+   Linux: `ID` from `/etc/os-release`, plus `-root` for uid 0; Windows:
+   `windows`). Refuse a name already used on the share by a different
+   install (`core.SameInstall` on `hosts/<name>/host.json`: os, user,
+   distribution, computer name) unless `--host` was given explicitly; an
+   explicit `--host` also lets the first sync take the folder over.
+2. Write config; copy the binary to the local bin (Windows: also `cxw.exe`);
+   copy `skill/exchange` to `<claude dir>/skills/exchange`.
+3. `settings.json` in the Claude dir: back it up once per day as
+   `settings.json.bak-exchange-YYYYMMDD`, then add two hook entries without
+   disturbing anything else, **preserving key order and formatting of the
+   rest of the file** (ordered JSON, 2-space indent as Claude Code writes
+   it):
+   `hooks.SessionStart += {"hooks":[{"type":"command","command":"<local cx> hook session-start","timeout":15}]}`
+   `hooks.SessionEnd  += {"hooks":[{"type":"command","command":"<local cx> hook session-end","timeout":15}]}`
+   Our entries are recognised by a command containing `claude-exchange` and
+   ` hook session-`; an existing one is replaced, never duplicated. On
+   Windows the path is written with forward slashes
+   (`C:/Users/…/cx.exe hook session-start`). The path is written bare, which
+   bash, cmd.exe and PowerShell all run; only a path with spaces or shell
+   characters is put in double quotes (bash and cmd.exe only: PowerShell
+   would need `&`). A `settings.json` that is a symlink is edited where it
+   points; the backup stays next to the link.
+4. Register the MCP server at user scope through the Claude CLI (never by
+   editing `.claude.json`, which a running Claude Code rewrites):
+   `claude mcp remove --scope user exchange` (ignore failure), then
+   `claude mcp add-json --scope user exchange '{"type":"stdio","command":"<local cx>","args":["mcp"]}'`.
+   When the Claude dir is not `~/.claude`, the CLI runs with
+   `CLAUDE_CONFIG_DIR=<claude dir>` so it registers in the `.claude.json`
+   cx reads. The CLI is looked up in PATH, then `~/.local/bin/claude[.exe]`.
+   Not found → print the exact command for the user/session to run (on
+   Windows in double quotes with `\"`, which cmd.exe and Git Bash read
+   alike, plus a hint to type `claude --%` in PowerShell).
+5. Scheduler (skipped with `--no-scheduler`):
+   Linux, when `systemctl --user` works: write
+   `~/.config/systemd/user/claude-exchange-sync.service` (oneshot,
+   `ExecStart=<local cx> sync --quiet`, `Nice=10`, `IOSchedulingClass=idle`),
+   `claude-exchange-sync.timer` (`OnStartupSec=2min`,
+   `OnUnitActiveSec=15min`, `AccuracySec=1min`), and
+   `claude-exchange-final.service` (oneshot, `RemainAfterExit=yes`,
+   `ExecStart=/bin/true`, `ExecStop=<local cx> sync --quiet --wait`,
+   `TimeoutStopSec=60`, `WantedBy=default.target`) so a last sync runs at
+   logout/shutdown, after a SessionEnd sync that still holds the lock;
+   `daemon-reload`; `enable --now` the timer and the final service.
+   Windows: `schtasks /Create /F /TN ClaudeExchangeSync /XML <state
+   dir>/schtask.xml` with a task definition (UTF-16) that repeats every
+   15 minutes, also on battery (`DisallowStartIfOnBatteries` and
+   `StopIfGoingOnBatteries` false; `/SC MINUTE` cannot set that),
+   `ExecutionTimeLimit` 10 minutes, `MultipleInstancesPolicy` IgnoreNew,
+   action `<cxw.exe> sync --quiet`; the XML file is deleted afterwards.
+6. Linux only: when the share's mount point is not in `/etc/fstab`, print the
+   fstab line and say that the session sets the mount up now, after asking
+   the user once (never run sudo, never edit system files itself).
+7. Run a first sync and print `status`.
+
+`cx uninstall` removes the hooks, the MCP registration, the scheduler units
+(and the `.wants` links `enable` made, also when `systemctl --user` cannot
+run; a failed `disable` is reported), the local binary copy (with any
+`.old` copies) and the skill; it leaves the share and the local
+config/state alone and says so.
+
+`cx doctor` treats a missing scheduler (no unit files at all, or no systemd
+user session) as a warning; partial or outdated units, units not enabled, or
+a Windows task that runs only on mains power or another program are
+problems. It warns when `CLAUDE_CONFIG_DIR` and the configured Claude dir
+disagree.
+
+**Self-update** (`install.SelfUpdate(env) (Updated{Binary, Skill}, error)`,
+called from the session-start hook and from `sync`): when
+`<share>/bin/VERSION` differs from the running version and the share binary
+for this OS exists, copy it over the local binary (Windows: rename the
+running file to `cx.exe.old` first, or `cx.exe.<pid>.old` while that one
+still runs; delete every stale `<bin>.old` / `<bin>.*.old` best-effort).
+Then, whenever the installed program has the share's version (just
+replaced, replaced by an earlier run, or already current) and
+`<share>/skill/VERSION` names that same version, make the
+installed skill an exact copy of `<share>/skill/exchange` if it differs: a
+read-only comparison first, a write only when something differs. So a skill
+that changed on the share without a new version, or was edited or damaged
+here, is put right at the next session start or sync. Nothing is done
+while running from the share itself, when cx is not installed locally, or
+when the share announces a version it has no binary of for this OS.
+
+**Deploy** (`build.sh deploy <share root>`): refuses a folder without
+`.cx-root` and a `dist/` without `VERSION`; copies the binaries, the docs,
+the source snapshot and the skill, each through a temp name and a rename;
+writes `skill/VERSION` before the skill and `bin/VERSION` last. The other
+hosts update the program when `bin/VERSION` changes, so by then everything
+of that version is in place, and they take the skill only when
+`skill/VERSION` equals `bin/VERSION`: a deploy that fails, or is half way,
+leaves the old program with the old skill everywhere. `build.sh [VERSION]`
+writes `dist/VERSION` after the last binary; the default version is
+`1.4.0-dev.<date and time>`. That is no dotted number, so such a build never
+counts as newer than a release. `go` comes from PATH, or from the environment
+variable `GO`.
+
+Version: `core.Version`, set at build time with
+`-ldflags "-X github.com/Cir0cuit/claude-exchange/internal/core.Version=<v>"`, default `dev`.
+
+## 11. Quality bar
+
+- `go vet ./...` clean for both `GOOS=linux` and `GOOS=windows`; OS-specific
+  code only in `_unix.go` / `_windows.go` files with build tags.
+- Unit tests per package using temp dirs and the `CX_*` overrides; an
+  end-to-end script that plays two hosts against one temp share.
+- No command may write outside: the share root, the local config/state/bin
+  dirs (the state dir includes `<state dir>/review`), the Claude dir
+  (install and self-update only: `skills/exchange`; install only:
+  `settings.json` and its backup) and `~/.config/systemd/user` (install
+  only).
+- Every sorting rule has a table-driven test, and one made-up world with
+  many kinds of differences checks the totals (`TestSortingTotals`). The words
+  a session is given are tested too: the MCP instructions and the tool
+  descriptions must name only tools and arguments that exist, and must
+  say that an unanswered item is undecided. No test reads a documentation
+  file.
+- Errors are reported in plain words with what to do next; no stack traces.

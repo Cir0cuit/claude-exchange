@@ -1,0 +1,336 @@
+// Package app holds the exchange tools (DESIGN §8): one handler per tool,
+// shared by the MCP server and the CLI. Every handler returns compact plain
+// text written for a model to read.
+package app
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/Cir0cuit/claude-exchange/internal/bank"
+	"github.com/Cir0cuit/claude-exchange/internal/core"
+	"github.com/Cir0cuit/claude-exchange/internal/items"
+	"github.com/Cir0cuit/claude-exchange/internal/search"
+)
+
+// MaxOutput is the most characters a tool returns; longer output is cut
+// with a line saying how to narrow it.
+const MaxOutput = 20000
+
+// maxTranscriptChars keeps a transcript page and its continuation line under
+// MaxOutput, so a page is never cut without saying where to go on. Larger
+// max_chars values (DESIGN §5 allows up to 40000) are lowered to it.
+const maxTranscriptChars = 19000
+
+// ErrUnknownTool is wrapped by Call for a tool name that does not exist.
+var ErrUnknownTool = errors.New("unknown tool")
+
+type tool struct {
+	name   string
+	desc   string
+	params []param
+	run    func(env *core.Env, a args) (string, error)
+	narrow string // how to get shorter output, shown when it is cut
+	// positional lists the arguments the CLI fills from bare words, in order.
+	positional []string
+}
+
+func (t *tool) schema() *Prop { return object("", t.params...) }
+
+var registry = buildRegistry()
+
+func buildRegistry() []*tool {
+	kinds := append([]string{"all"}, items.AllKinds()...)
+	return []*tool{
+		{
+			name: "exchange_status",
+			desc: "Overview of the exchange: hosts and their last sync, free space, what is to review, open handoffs, inbox and versions. " +
+				"Use it first when the user asks about the exchange or another host, or when another exchange tool reports a problem.",
+			run:    runStatus,
+			narrow: "the overview is complete; use exchange_diff, exchange_handoff or exchange_inbox for details",
+		},
+		{
+			name: "exchange_sync",
+			desc: "Mirror this host's Claude data (config, transcripts, memory, scratch) to the exchange now, so the other hosts see the latest state. " +
+				"Use it after saving something the user wants on another host right away; it also runs on a timer and at session end.",
+			params: []param{boolean("verify", "compare against the files on the exchange instead of trusting the local manifest (slower; use when the mirror looks wrong)")},
+			run:    runSync,
+			narrow: "the details list every error; fix the first ones and sync again",
+		},
+		{
+			name: "exchange_diff",
+			desc: "List what this host's Claude setup lacks compared with the other hosts (CLAUDE.md sections, settings, skills, agents, commands, rules, plugins, MCP servers, hook scripts), already sorted by cx: only real choices are listed, grouped by kind, then one line of information and a count of what was left out (show=all lists it); with item, one item in full. " +
+				"Use it when the user wants to review or merge config from another host (skill /exchange): prepare a recommendation for each item, ask the user once in groups, and apply nothing without the user's approval.",
+			params: []param{
+				enum("kind", "only one kind of item, or all (every kind except memory); memory lists the memory notes of other hosts that are still to sort", kinds...),
+				str("host", "only what comes from this other host; with item, that host's version of it"),
+				enum("show", "ask (default) lists what is to review; all also lists, line by line and with the reason, what is only information and what cx left out", "ask", "all"),
+				boolean("include_decided", "also list what was decided before (merged, declined, or noted as seen); implies show=all"),
+				integer("page", "with kind=memory: which page of the list to show (default 1); the last line of a page names the next one", 1, 1000),
+				str("item", "an item id from the list, e.g. skill:pdf-tools: shows it in full, with why it is listed, what comes with it, the diff and where to apply it"),
+			},
+			run:        runDiff,
+			narrow:     "pass kind and host to narrow the list, or item for one item",
+			positional: []string{"item"},
+		},
+		{
+			name: "exchange_decide",
+			desc: "Record the outcome of a review from exchange_diff in one call: merged (after you applied them), declined and later each take a list of item ids; one id covers every host that has the item with the content that was shown, and everything that comes with it (the hooks of a skill, the setting that switches a plugin on); another version of the item on another host is not covered and is listed again by itself. Name the item itself: the id of something that only comes with it is not recorded. " +
+				"Use it once after the user answered the grouped prompt. An item the user left unticked or did not answer is undecided: put it in later, never in declined. " +
+				"Also use it once for the memory notes of other hosts, which you sort yourself (exchange_diff kind=memory): kind=memory, merged for the notes you saved to the shared bank, rest=declined for every other note on the list.",
+			params: []param{
+				strList("merged", "ids of the items the user approved and you have applied on this host"),
+				strList("declined", "ids of the items the user said no to; only an explicit no counts"),
+				strList("later", "ids of the items the user left unticked, did not answer or wants to decide later; they stay on the list"),
+				str("note", "optional reason, kept with every decision of this call (with the merged and declined ones too, so do not use it for the reason of one item)"),
+				boolean("dismiss_info", "note the items listed under \"For information\" as seen. It is a mark, not a decision: they are mentioned again when they change, and listed again when they become a choice"),
+				enum("kind", "memory: this call records memory notes of other hosts; the ids in merged, declined and later are then all memory notes", items.KindMemory),
+				enum("rest", "with kind=memory: what to record for every note on the list that you did not name. declined = you read every page and these are not worth sharing; later = not sorted yet, they stay on the list", items.DecisionDeclined, items.DecisionLater),
+				str("item", "older form, one item per call: the item id exactly as exchange_diff printed it, e.g. claude_md:mount-rules; needs decision"),
+				str("host", "with item: only that host's copy (default: every host that has the item)"),
+				enum("decision", "with item: merged = applied here; declined = the user said no; later = undecided, stays on the list", items.DecisionMerged, items.DecisionDeclined, items.DecisionLater),
+			},
+			run:        runDecide,
+			positional: []string{"item", "decision"},
+		},
+		{
+			name: "exchange_search",
+			desc: "Search the Claude transcripts, prompt history, shared memory and shared tools of every host (and optionally scratch files and config). " +
+				"Use it before recreating a script, tool or fix that may already exist on another host, and when the user refers to work done \"on Windows\", \"on Debian\" or in an earlier session.",
+			params: []param{
+				str("query", "text to find (case-insensitive), or a Go regular expression with regex=true").req(),
+				boolean("regex", "treat query as a regular expression"),
+				strList("in", "areas to search; default transcripts, history, memory, tools", search.InTranscripts, search.InHistory, search.InMemory, search.InTools, search.InScratch, search.InConfig),
+				strList("hosts", "only these hosts (default: this host and every host on the exchange)"),
+				str("project", "only sessions of this project path (or part of it)"),
+				str("since", "only results from this date on, YYYY-MM-DD"),
+				integer("limit", "most hits to return (default 20)", 1, 100),
+			},
+			run:        runSearch,
+			narrow:     "lower limit, or narrow with hosts, in, project or since",
+			positional: []string{"query"},
+		},
+		{
+			name: "exchange_sessions",
+			desc: "List Claude sessions (newest first) of this host or another one, with their first prompt, time span and size. " +
+				"Use it to find a session to read with exchange_transcript when search words are not known.",
+			params: []param{
+				str("host", "only this host (default: every host)"),
+				str("project", "only sessions of this project path (or part of it)"),
+				str("since", "only sessions active from this date on, YYYY-MM-DD"),
+				integer("limit", "most sessions to list (default 20)", 1, 200),
+			},
+			run:        runSessions,
+			narrow:     "lower limit, or narrow with host, project or since",
+			positional: []string{"host"},
+		},
+		{
+			name: "exchange_transcript",
+			desc: "Read a Claude session transcript of this host or another one as plain text, page by page. " +
+				"Use it after exchange_search or exchange_sessions to see how something was done there.",
+			params: []param{
+				str("host", "host the session ran on (default: this host)"),
+				str("session", "session id (or a unique prefix of 6+ characters, or agent-<id> for a subagent) as printed by exchange_search / exchange_sessions").req(),
+				integer("from_line", "transcript line to start from (the continuation line tells you)", 1, 1<<30),
+				integer("max_chars", fmt.Sprintf("most characters to return (default 12000; at most %d per page, larger values are lowered)", maxTranscriptChars), 1, 1<<30),
+				str("grep", "keep only entries containing this text, with one entry of context either side"),
+				boolean("results", "include the first 400 characters of every tool result"),
+			},
+			run:        runTranscript,
+			narrow:     "lower max_chars or use grep",
+			positional: []string{"session"},
+		},
+		{
+			name: "exchange_remember",
+			desc: "Save a fact to the shared memory bank that every host's sessions see at startup, or forget one. " +
+				"Use it for facts that hold on every host (the user's preferences, lessons learned). Facts about the hardware hold only for the hosts on that same computer: share them only when it has more than one host, and name the computer in the description. Keep facts about one host in normal memory.",
+			params: []param{
+				str("name", "kebab-case name, e.g. ntfs-share-permissions; an existing name is replaced"),
+				str("description", "one line saying what the memory is about; shown in every session's index"),
+				enum("type", "kind of memory (default: keep the old type, or reference)", "user", "feedback", "project", "reference"),
+				str("body", "the memory text (markdown)"),
+				str("forget", "name of a shared memory to remove instead (moved to memory/.trash/)"),
+			},
+			run: runRemember,
+		},
+		{
+			name: "exchange_tools",
+			desc: "List the shared tools and scripts saved by sessions on any host, with how to run them and where their files are. " +
+				"Use it before writing a script or tool that may already exist, and when the user mentions a tool made on another host.",
+			params:     []param{str("query", "only tools whose name, description or notes contain this text")},
+			run:        runTools,
+			narrow:     "pass a query",
+			positional: []string{"query"},
+		},
+		{
+			name: "exchange_tool_save",
+			desc: "Save a reusable tool or script you created (its files and a manifest: what it does, how to run it, dependencies) to the shared tools area, so sessions on every host can find and reuse it. " +
+				"Use it whenever you build something reusable, and again with tested=true when it was confirmed working on this host.",
+			params: []param{
+				str("name", "tool name, kebab-case, e.g. title-card").req(),
+				str("description", "one line: what the tool does"),
+				str("entry", "main file, relative to the tool folder, e.g. title.py"),
+				str("language", "e.g. python, bash, powershell, go"),
+				str("run", "how to run it, e.g. python3 title.py --in IMAGE"),
+				strList("os", "operating systems it works on", "linux", "windows"),
+				str("interpreter", "interpreter or runtime needed, e.g. python3.12"),
+				objParam("deps", object("what it needs besides its own files",
+					strList("python", "pip packages"), strList("npm", "npm packages"), strList("programs", "programs that must be installed"))),
+				str("params", "its parameters and options"),
+				str("side_effects", "what it changes on the system, if anything"),
+				str("notes", "anything a later user must know"),
+				str("origin_session", "the session id that made it"),
+				str("status", "reusable (default), experimental or deprecated"),
+				objList("files", "files or folders to copy into the tool folder", object("one file or folder",
+					str("src", "absolute local path of a file or folder").req(),
+					str("dest", "path inside the tool folder (default: the base name of src; . copies a folder's contents)"))),
+				boolean("tested", "record that the tool worked on this host today"),
+			},
+			run: runToolSave,
+		},
+		{
+			name: "exchange_handoff",
+			desc: "Create, list, show or close task handoffs: briefs that let a session on another host continue a task (goal, procedure, rules, lessons). " +
+				"Use it when work must continue on another host, and to pick up or close handoffs addressed to this one.",
+			params: []param{
+				enum("action", "what to do", "create", "list", "show", "close").req(),
+				str("title", "create: short title"),
+				str("to", "create: target host name or all (default all); list: only handoffs for this host"),
+				str("body", "create: the brief in markdown: goal, what was done, procedure, rules, lessons"),
+				str("id", "show/close: the handoff id as listed"),
+				str("note", "close: the outcome, appended under ## Outcome"),
+				enum("status", "list: open (default), done or all", bank.StatusOpen, bank.StatusDone, "all"),
+			},
+			run:        runHandoff,
+			narrow:     "list with status=open or to=<host>",
+			positional: []string{"action", "id"},
+		},
+		{
+			name: "exchange_inbox",
+			desc: "Drop files or folders into another host's inbox on the exchange, list what arrived for this host, or remove an entry once handled. " +
+				"Use it when the user wants files moved between the hosts.",
+			params: []param{
+				enum("action", "what to do", "list", "put", "remove").req(),
+				str("to", "put: target host; list: whose inbox (default this host)"),
+				strList("paths", "put: absolute local paths of files or folders"),
+				str("note", "put: what the files are for"),
+				str("name", "remove: entry name as listed"),
+				boolean("overwrite", "put: replace entries of the same name"),
+			},
+			run:        runInbox,
+			positional: []string{"action", "name"},
+		},
+	}
+}
+
+// Tools returns the definitions of every tool, in a stable order.
+func Tools() []ToolDef {
+	defs := make([]ToolDef, 0, len(registry))
+	for _, t := range registry {
+		defs = append(defs, ToolDef{Name: t.name, Description: t.desc, InputSchema: t.schema()})
+	}
+	return defs
+}
+
+func lookup(name string) *tool {
+	for _, t := range registry {
+		if t.name == name {
+			return t
+		}
+	}
+	return nil
+}
+
+// Call runs the tool name with args (as decoded from JSON). A returned error
+// is a message for the caller, cut like the output; it never panics.
+func Call(env *core.Env, name string, raw map[string]any) (out string, err error) {
+	t := lookup(name)
+	if t == nil {
+		return "", fmt.Errorf("%w %q; the tools are: %s", ErrUnknownTool, short(name), strings.Join(toolNames(), ", "))
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			out, err = "", fmt.Errorf("internal error in %s: %s", name, short(fmt.Sprint(r)))
+		}
+		if err != nil {
+			err = capError(err, t.narrow)
+		}
+	}()
+	if raw == nil {
+		raw = map[string]any{}
+	}
+	a, err := validateObject(name, t.schema(), raw)
+	if err != nil {
+		return "", err
+	}
+	if env == nil {
+		return "", errors.New("no environment loaded")
+	}
+	out, err = t.run(env, args(a))
+	if err != nil {
+		return "", plainError(err)
+	}
+	return capOutput(out, t.narrow), nil
+}
+
+func toolNames() []string {
+	var n []string
+	for _, t := range registry {
+		n = append(n, t.name)
+	}
+	return n
+}
+
+// plainError turns a share error into the standard one-line explanation;
+// it still matches core.ErrShareUnavailable.
+func plainError(err error) error {
+	if errors.Is(err, core.ErrShareUnavailable) {
+		return &wrapped{msg: fmt.Sprintf("the exchange is not available (%s); exchange tools cannot work until it is reachable", core.ShareReason(err)), err: err}
+	}
+	return err
+}
+
+// wrapped is an error with its own message that still unwraps to err.
+type wrapped struct {
+	msg string
+	err error
+}
+
+func (w *wrapped) Error() string { return w.msg }
+func (w *wrapped) Unwrap() error { return w.err }
+
+// capError applies the output limit to an error's text, keeping what it
+// wraps.
+func capError(err error, narrow string) error {
+	msg := err.Error()
+	if utf8.RuneCountInString(msg) <= MaxOutput {
+		return err
+	}
+	return &wrapped{msg: strings.TrimRight(capOutput(msg, narrow), "\n"), err: err}
+}
+
+// capOutput cuts s to MaxOutput characters at a line break and says how to
+// narrow the request.
+func capOutput(s, narrow string) string {
+	s = strings.TrimRight(s, "\n") + "\n"
+	if utf8.RuneCountInString(s) <= MaxOutput {
+		return s
+	}
+	cut, n := 0, 0
+	for i := range s {
+		if n == MaxOutput-300 {
+			cut = i
+			break
+		}
+		n++
+	}
+	if nl := strings.LastIndexByte(s[:cut], '\n'); nl > 0 {
+		cut = nl + 1
+	}
+	if narrow == "" {
+		narrow = "narrow the request"
+	}
+	return s[:cut] + fmt.Sprintf("[output cut at %d characters; %s]\n", MaxOutput, narrow)
+}

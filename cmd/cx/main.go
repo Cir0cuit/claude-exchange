@@ -1,0 +1,237 @@
+// Command cx is the claude-exchange CLI, hook handler and MCP server.
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/Cir0cuit/claude-exchange/internal/app"
+	"github.com/Cir0cuit/claude-exchange/internal/core"
+	"github.com/Cir0cuit/claude-exchange/internal/digest"
+	"github.com/Cir0cuit/claude-exchange/internal/install"
+	"github.com/Cir0cuit/claude-exchange/internal/mcp"
+	"github.com/Cir0cuit/claude-exchange/internal/review"
+)
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+func usage() string {
+	return `cx — exchange Claude Code data between the hosts of one person: computers
+and the operating systems on them
+
+Usage: cx <command> [--key value]… [--flag]
+
+Exchange commands (the same as the exchange_* MCP tools):
+  ` + strings.Join(app.Commands(), ", ") + `
+Setup and plumbing:
+  install [--host NAME] [--share PATH] [--no-scheduler] [--dry-run]
+  uninstall [--dry-run]
+  doctor     check config, exchange, hooks, MCP registration and scheduler
+  mcp        run the stdio MCP server
+  hook session-start|session-end
+  review [--notes FILE] [--timeout 60m] [--no-open]
+             show what is to review on one local page in the browser, wait
+             for the user's answer there (60 minutes at most) and print it
+  version
+
+"cx help <command>" or "cx <command> --help" describes a command's options.
+`
+}
+
+func run(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(argv) == 0 {
+		fmt.Fprint(stdout, usage())
+		return 0
+	}
+	cmd, rest := argv[0], argv[1:]
+	switch cmd {
+	case "help", "-h", "--help":
+		if len(rest) > 0 {
+			if tool, ok := app.ToolForCommand(rest[0]); ok {
+				fmt.Fprint(stdout, app.Usage(tool))
+				return 0
+			}
+		}
+		fmt.Fprint(stdout, usage())
+		return 0
+	case "version", "--version":
+		fmt.Fprintf(stdout, "cx %s (%s/%s)\n", core.Version, runtime.GOOS, runtime.GOARCH)
+		return 0
+	case "hook":
+		return runHook(rest, stdin, stdout, stderr)
+	case "mcp":
+		srv := &mcp.Server{Load: core.Load, Log: stderr}
+		if err := srv.Serve(stdin, stdout); err != nil {
+			return fail(stderr, err)
+		}
+		return 0
+	case "install":
+		return runInstall(rest, stdout, stderr)
+	case "uninstall":
+		fs := newFlags("uninstall", stderr)
+		dry := fs.Bool("dry-run", false, "show what would be removed")
+		if parseFlags(fs, rest, stderr) != nil {
+			return 1
+		}
+		if err := install.Uninstall(install.Options{DryRun: *dry}, stdout); err != nil {
+			return fail(stderr, err)
+		}
+		return 0
+	case "review":
+		return runReview(rest, stdout, stderr)
+	case "doctor":
+		env, err := core.Load()
+		if err != nil {
+			return fail(stderr, err)
+		}
+		if err := install.Doctor(env, stdout); err != nil {
+			return fail(stderr, err)
+		}
+		return 0
+	}
+	tool, ok := app.ToolForCommand(cmd)
+	if !ok {
+		fmt.Fprintf(stderr, "cx: unknown command %q\n\n%s", cmd, usage())
+		return 1
+	}
+	return runTool(tool, rest, stdout, stderr)
+}
+
+func runTool(tool string, argv []string, stdout, stderr io.Writer) int {
+	parsed, err := app.ParseCLI(tool, argv)
+	if errors.Is(err, app.ErrHelp) {
+		fmt.Fprint(stdout, app.Usage(tool))
+		return 0
+	}
+	if err != nil {
+		return fail(stderr, err)
+	}
+	env, err := core.Load()
+	if err != nil {
+		return fail(stderr, err)
+	}
+	if parsed.Wait {
+		waitForSync(env)
+	}
+	out, err := app.Call(env, tool, parsed.Args)
+	if err != nil {
+		// A quiet sync (timer, logout) without the share is normal when
+		// another host left the exchange unmountable: say so, but succeed.
+		if parsed.Quiet && errors.Is(err, core.ErrShareUnavailable) {
+			fmt.Fprintf(stderr, "cx: %v\n", err)
+			return 0
+		}
+		return fail(stderr, err)
+	}
+	if !parsed.Quiet {
+		fmt.Fprint(stdout, out)
+	}
+	return 0
+}
+
+// syncWait bounds how long `cx sync --wait` waits for a running sync; the
+// final unit's TimeoutStopSec (60 s) must leave room for its own run.
+const syncWait = 40 * time.Second
+
+// waitForSync waits until no other sync holds the lock, or syncWait passed.
+func waitForSync(env *core.Env) {
+	deadline := time.Now().Add(syncWait)
+	for core.LockHeld(env.StateDir, "sync") && time.Now().Before(deadline) {
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+// runHook never fails: hooks must not break the session (DESIGN §10).
+func runHook(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	which := ""
+	if len(argv) > 0 {
+		which = argv[0]
+	}
+	switch which {
+	case "session-start":
+		install.HookSessionStart(stdin, stdout, digest.SessionStart)
+	case "session-end":
+		install.HookSessionEnd(stdin)
+	default:
+		fmt.Fprintf(stderr, "cx: unknown hook %q; use session-start or session-end\n", which)
+	}
+	return 0
+}
+
+// runReview is `cx review`: one local page for a whole review. It waits in
+// the foreground for the user's answer or its deadline; it is not an MCP
+// tool, and no hook or timer starts it.
+func runReview(argv []string, stdout, stderr io.Writer) int {
+	fs := newFlags("review", stderr)
+	opt := review.Options{Stderr: stderr}
+	fs.StringVar(&opt.NotesPath, "notes", "", "JSON file with a note and a suggestion per item id")
+	fs.DurationVar(&opt.Timeout, "timeout", review.DefaultTimeout, "how long the page waits for an answer (at most 60m)")
+	fs.BoolVar(&opt.NoOpen, "no-open", false, "print the address and do not start a browser")
+	if err := parseFlags(fs, argv, stderr); errors.Is(err, flag.ErrHelp) {
+		return 0
+	} else if err != nil {
+		return review.ExitError
+	}
+	if opt.Timeout <= 0 {
+		fmt.Fprintln(stderr, "cx review: --timeout must be a time such as 30m, 60m at most")
+		return review.ExitError
+	}
+	env, err := core.Load()
+	if err != nil {
+		return fail(stderr, err)
+	}
+	return review.Run(env, opt, stdout)
+}
+
+func runInstall(argv []string, stdout, stderr io.Writer) int {
+	fs := newFlags("install", stderr)
+	opts := install.Options{}
+	fs.StringVar(&opts.Host, "host", "", "name of this host on the exchange (default: the operating system, e.g. fedora)")
+	fs.StringVar(&opts.Share, "share", "", "folder of the exchange (the one holding .cx-root)")
+	fs.BoolVar(&opts.NoScheduler, "no-scheduler", false, "do not install the periodic sync")
+	fs.BoolVar(&opts.DryRun, "dry-run", false, "show what would be done")
+	if parseFlags(fs, argv, stderr) != nil {
+		return 1
+	}
+	opts.Status = func(env *core.Env) string {
+		out, err := app.Call(env, "exchange_status", nil)
+		if err != nil {
+			return err.Error()
+		}
+		return out
+	}
+	if err := install.Install(opts, stdout); err != nil {
+		return fail(stderr, err)
+	}
+	return 0
+}
+
+func newFlags(name string, stderr io.Writer) *flag.FlagSet {
+	fs := flag.NewFlagSet("cx "+name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	return fs
+}
+
+func parseFlags(fs *flag.FlagSet, argv []string, stderr io.Writer) error {
+	if err := fs.Parse(argv); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "%s: unexpected argument %q\n", fs.Name(), fs.Arg(0))
+		return errors.New("unexpected argument")
+	}
+	return nil
+}
+
+func fail(stderr io.Writer, err error) int {
+	fmt.Fprintf(stderr, "cx: %v\n", err)
+	return 1
+}

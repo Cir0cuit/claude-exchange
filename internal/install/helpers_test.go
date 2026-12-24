@@ -1,0 +1,285 @@
+package install
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/Cir0cuit/claude-exchange/internal/core"
+)
+
+// linuxSettings has the shape of a Linux settings.json as Claude Code writes
+// it; every value is invented.
+const linuxSettings = `{
+  "cleanupPeriodDays": 30,
+  "env": {
+    "EXAMPLE_CACHE": "1",
+    "EXAMPLE_TTL_S": "3600"
+  },
+  "model": "opus",
+  "disableClaudeAiConnectors": true,
+  "skillOverrides": {
+    "example-skills:browser": "off",
+    "garden": "on"
+  },
+  "deniedMcpServers": [
+    {
+      "serverName": "example-crawler"
+    }
+  ],
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/home/user/.claude/hooks/gauge.sh",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__example__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/home/user/.claude/hooks/ensure.sh"
+          }
+        ]
+      }
+    ]
+  },
+  "enableWorkflows": true,
+  "statusLine": {
+    "type": "command",
+    "command": "bash /home/user/.claude/statusline.sh"
+  },
+  "enabledPlugins": {
+    "example@example": true,
+    "frontend-design@claude-plugins-official": false
+  },
+  "extraKnownMarketplaces": {
+    "example": {
+      "source": {
+        "source": "github",
+        "repo": "example/example"
+      }
+    }
+  },
+  "effortLevel": "high",
+  "modelSettings": {
+    "claude-opus-5": {
+      "effortLevel": "high",
+      "autoCompactWindow": 400000
+    }
+  },
+  "tui": "default",
+  "autoCompactEnabled": true,
+  "agentPushNotifEnabled": true
+}
+`
+
+// windowsSettings has the shape of the Windows host's settings.json, with an
+// unrelated SessionStart hook already present; every value is invented.
+const windowsSettings = `{
+  "cleanupPeriodDays": 30,
+  "env": {
+    "EXAMPLE_TOKEN": "fake-value-0000"
+  },
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
+  "permissions": {
+    "allow": [
+      "Bash(git status:*)",
+      "WebSearch"
+    ],
+    "defaultMode": "default"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -X utf8 \"C:/Users/user/.claude/skills/gauge/gate.py\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -X utf8 \"C:/Users/user/.claude/skills/gauge/restore.py\" save",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -X utf8 \"C:/Users/user/.claude/skills/gauge/restore.py\" env",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -X utf8 \"C:/Users/user/.claude/skills/gauge/restore.py\" inject",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "bash \"C:/Users/user/.claude/statusline.sh\"",
+    "refreshInterval": 30
+  },
+  "enabledPlugins": {
+    "example@example": true
+  },
+  "autoUpdatesChannel": "latest",
+  "skipAutoPermissionPrompt": true
+}
+`
+
+// testEnv is an isolated environment: every CX_* path in temp dirs, PATH
+// pointing at an empty folder so no real program can be found.
+type testEnv struct {
+	home, share, claudeDir, claudeJSON, configDir, stateDir, pathDir string
+}
+
+func newTestEnv(t *testing.T) *testEnv {
+	t.Helper()
+	root := t.TempDir()
+	te := &testEnv{
+		home:       filepath.Join(root, "home"),
+		share:      filepath.Join(root, "share", "claude-exchange"),
+		claudeDir:  filepath.Join(root, "home", ".claude"),
+		claudeJSON: filepath.Join(root, "home", ".claude.json"),
+		configDir:  filepath.Join(root, "config"),
+		stateDir:   filepath.Join(root, "state"),
+		pathDir:    filepath.Join(root, "path"),
+	}
+	for _, d := range []string{te.home, te.share, te.claudeDir, te.pathDir} {
+		must(t, os.MkdirAll(d, 0o755))
+	}
+	writeFile(t, filepath.Join(te.share, core.MarkerFile), "1")
+	writeFile(t, filepath.Join(te.share, "bin", "VERSION"), "v2\n")
+	writeFile(t, filepath.Join(te.share, "bin", "cx-linux-amd64"), "binary v2")
+	writeFile(t, filepath.Join(te.share, "bin", "cx-windows-amd64.exe"), "binary v2 windows")
+	writeFile(t, filepath.Join(te.share, "bin", "cxw-windows-amd64.exe"), "binary v2 windowless")
+	writeFile(t, filepath.Join(te.share, "skill", "exchange", "SKILL.md"), "---\nname: exchange\n---\nskill v2\n")
+	writeFile(t, filepath.Join(te.share, "skill", "exchange", "ref", "notes.md"), "notes\n")
+	writeFile(t, filepath.Join(te.share, "skill", "VERSION"), "v2\n")
+
+	t.Setenv("CX_HOME", te.home)
+	t.Setenv("CX_CONFIG_DIR", te.configDir)
+	t.Setenv("CX_STATE_DIR", te.stateDir)
+	t.Setenv("CX_SHARE", te.share)
+	t.Setenv("CX_CLAUDE_DIR", te.claudeDir)
+	t.Setenv("CX_CLAUDE_JSON", te.claudeJSON)
+	t.Setenv("CX_SCRATCH", filepath.Join(root, "scratch"))
+	t.Setenv("CX_HOST", "")
+	t.Setenv("CX_NOW", "2026-12-19T10:00:00Z")
+	t.Setenv("PATH", te.pathDir)
+	return te
+}
+
+func (te *testEnv) load(t *testing.T) *core.Env {
+	t.Helper()
+	env, err := core.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return env
+}
+
+// fakeClaude puts a do-nothing "claude" in PATH so findClaude succeeds; the
+// fake runner never executes it.
+func (te *testEnv) fakeClaude(t *testing.T) string {
+	p := filepath.Join(te.pathDir, "claude")
+	writeFile(t, p, "#!/bin/sh\nexit 0\n")
+	must(t, os.Chmod(p, 0o755))
+	return p
+}
+
+// fakeRunner records calls and answers from a table keyed by the command
+// line without the program's directory.
+type fakeRunner struct {
+	mu      sync.Mutex
+	calls   []string
+	fail    map[string]bool
+	outputs map[string]string
+}
+
+func newFakeRunner() *fakeRunner {
+	return &fakeRunner{fail: map[string]bool{}, outputs: map[string]string{
+		"systemctl --user is-enabled " + unitTimer: "enabled",
+		"systemctl --user is-enabled " + unitFinal: "enabled",
+	}}
+}
+
+func (f *fakeRunner) run(name string, args ...string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	line := strings.Join(append([]string{filepath.Base(name)}, args...), " ")
+	f.calls = append(f.calls, line)
+	for prefix := range f.fail {
+		if strings.HasPrefix(line, prefix) {
+			return "", os.ErrPermission
+		}
+	}
+	return f.outputs[line], nil
+}
+
+func (f *fakeRunner) called(prefix string) int {
+	n := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	must(t, os.WriteFile(path, []byte(content), 0o644))
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}

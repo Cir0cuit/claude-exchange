@@ -1,0 +1,773 @@
+// Package review is the page of `cx review`: one local page on which the
+// user answers a whole review at once, for the times the list is too long
+// for a prompt in the terminal.
+//
+// The command runs in the foreground. It listens on 127.0.0.1 only, on a
+// random port, with a secret in the address; it ends after one answer or at
+// its deadline and leaves nothing running. The page records what the user
+// declined or left for later. It never applies anything: what the user
+// approved is printed for the session, which applies it and records it.
+package review
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/Cir0cuit/claude-exchange/internal/app"
+	"github.com/Cir0cuit/claude-exchange/internal/core"
+	"github.com/Cir0cuit/claude-exchange/internal/items"
+)
+
+// Exit codes of `cx review`.
+const (
+	ExitOK        = 0 // the user answered, or there was nothing to review
+	ExitError     = 1
+	ExitNoAnswer  = 3 // deadline or interrupt: nothing was recorded
+	ExitNoDisplay = 4 // no graphical session to show the page in
+)
+
+// The page stays open this long.
+const (
+	DefaultTimeout = 60 * time.Minute
+	MaxTimeout     = 60 * time.Minute
+)
+
+// maxNotesFile is the largest notes file that is read.
+const maxNotesFile = 4 << 20
+
+// lockName is the lock that keeps a second page from opening next to one
+// that still waits for its answer.
+const lockName = "review"
+
+// Options are the arguments of `cx review`.
+type Options struct {
+	// NotesPath names a JSON file with the session's recommendations:
+	// {"<id>": {"note": "…", "suggest": "merge|adapt|decline|later",
+	// "adapted": "…"}}. Ids that are not on the page are ignored.
+	NotesPath string
+	// Timeout is how long the page waits for an answer: 60 minutes when
+	// zero, and never more.
+	Timeout time.Duration
+	// NoOpen prints the address and does not start a browser.
+	NoOpen bool
+	// Open starts the browser on the page's address; core.OpenURL when nil.
+	Open func(url string) error
+	// Stderr receives error messages; stdout when nil.
+	Stderr io.Writer
+}
+
+// hasDisplay tells whether a browser can be shown; tests replace it.
+var hasDisplay = core.HasDisplay
+
+//go:embed page.html
+var pageHTML string
+
+// note is what the session wrote about one item in the notes file.
+type note struct {
+	Note    string `json:"note"`
+	Suggest string `json:"suggest"`
+	Adapted string `json:"adapted"`
+}
+
+// loadNotes reads the notes file; "" gives no notes.
+func loadNotes(path string) (map[string]note, error) {
+	if path == "" {
+		return nil, nil
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the notes file %s: %w", path, err)
+	}
+	if info.Size() > maxNotesFile {
+		return nil, fmt.Errorf("the notes file %s is larger than %s", path, core.HumanSize(maxNotesFile))
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the notes file %s: %w", path, err)
+	}
+	var notes map[string]note
+	if err := json.Unmarshal(data, &notes); err != nil {
+		return nil, fmt.Errorf(`the notes file %s is not valid: %v. It must be a JSON object of the form {"<id>": {"note": "…", "suggest": "merge", "adapted": "…"}}`, path, err)
+	}
+	return notes, nil
+}
+
+// suggestion turns what the notes file suggests into an answer of the page,
+// "" when it suggests nothing the page offers. A suggestion to bring an item
+// here that comes with an adapted text is a suggestion to adapt it. Adapt
+// without an adapted text is no suggestion: the page offers Adapt only for a
+// text the user can read.
+func suggestion(n note) string {
+	adapted := strings.TrimSpace(n.Adapted) != ""
+	switch strings.ToLower(strings.TrimSpace(n.Suggest)) {
+	case "merge", "merged":
+		if adapted {
+			return answerAdapt
+		}
+		return answerMerge
+	case "adapt", "adapted":
+		if !adapted {
+			return ""
+		}
+		return answerAdapt
+	case "decline", "declined":
+		return answerDecline
+	case "later":
+		return answerLater
+	}
+	return ""
+}
+
+// choice is one answer the page offers.
+type choice struct{ Value, Label string }
+
+var choices = []choice{
+	{answerMerge, "Merge"}, {answerAdapt, "Adapt"}, {answerDecline, "Decline"}, {answerLater, "Later"},
+}
+
+func choiceLabel(value string) string {
+	for _, c := range choices {
+		if c.Value == value {
+			return c.Label
+		}
+	}
+	return ""
+}
+
+// card is one item on the page.
+type card struct {
+	N       int    // its number on the page
+	ID      string // the item id
+	Kind    string
+	Summary string // what it is, as in the list of exchange_diff
+	Sources string // the hosts that have it
+	Source  string // the host whose text is shown
+	Notes   string // what cx noticed: what comes with it, paths of another OS, …
+	Why     string // why cx lists it
+
+	Note         string // the session's sentence
+	Suggest      string // the answer the session suggests; shown as text, never selected
+	SuggestLabel string
+	Adapted      string // the session's adapted text
+
+	Parts     []items.Part
+	Adds      string // a list setting: only the entries that are new here
+	Diff      string // both sides exist: what would change here
+	Theirs    string // the full text or definition
+	Truncated bool
+	Masked    bool // something on the card is shown as <hidden>
+
+	// stamp covers the content of everything one decision on the item
+	// records. An answer for a card whose stamp no longer matches is
+	// dropped: the user answered something else than what is there now.
+	stamp     string
+	comesWith string // for the result: "3 hooks and a status line"
+	installer string // for the result: the skill's own installer
+	HasText   bool   // the notes file holds an adapted text: Adapt is offered
+}
+
+// group is the cards of one kind.
+type group struct {
+	Title      string
+	Count      int
+	HasSuggest bool
+	HasAdapted bool // a card of the group offers Adapt
+	Cards      []*card
+}
+
+// pageData is what the page template shows.
+type pageData struct {
+	Host       string
+	Total      int
+	From       string // "fedora and windows"
+	Until      string // "14:32"
+	UntilMs    int64  // the same moment in milliseconds since 1970, for the page's clock
+	Nonce      string
+	HasSuggest bool
+	Choices    []choice
+	Groups     []group
+	Rest       string // one line about what is not on the page
+	HiddenMark string
+}
+
+// stamp hashes what a decision on the item would record.
+func stamp(it items.Item) string {
+	lines := make([]string, 0, len(it.Records))
+	for _, r := range it.Records {
+		lines = append(lines, r.ID+"@"+r.Host+" "+r.Hash)
+	}
+	sort.Strings(lines)
+	return core.HashString(it.ID + "\n" + strings.Join(lines, "\n"))
+}
+
+// open reports whether an item is still to answer: asked and without a
+// final decision. Items left for later are included.
+func open(it items.Item) bool {
+	return it.Disposition == items.DispAsk && !it.Decided
+}
+
+// upperFirst starts s with a capital.
+func upperFirst(s string) string {
+	r, size := utf8.DecodeRuneInString(s)
+	if size == 0 {
+		return s
+	}
+	return string(unicode.ToUpper(r)) + s[size:]
+}
+
+// sentence makes a note a sentence: a capital first and a full stop last.
+func sentence(s string) string {
+	s = upperFirst(strings.TrimSpace(s))
+	if s != "" && !strings.HasSuffix(s, ".") && !strings.HasSuffix(s, "…") {
+		s += "."
+	}
+	return s
+}
+
+// andList joins words as "a", "a and b" or "a, b and c".
+func andList(words []string) string {
+	switch len(words) {
+	case 0:
+		return ""
+	case 1:
+		return words[0]
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
+}
+
+// buildCards makes the cards of the items to answer, in the order of the
+// list: by kind, then by id. Everything a card shows is passed through the
+// redaction of items, so a key or token never reaches the page.
+func buildCards(all []items.Item, notes map[string]note) []*card {
+	var cards []*card
+	for _, it := range all {
+		if !open(it) {
+			continue
+		}
+		n := notes[it.ID]
+		c := &card{
+			N:       len(cards) + 1,
+			ID:      it.ID,
+			Kind:    it.Kind,
+			Summary: upperFirst(items.Redact(it.Summary)),
+			Sources: strings.Join(it.Sources, ", "),
+			Source:  it.Source,
+			Notes:   sentence(items.Redact(strings.Join(app.ListNotes(it), "; "))),
+			Why:     items.Redact(it.Why),
+			Note:    items.RedactDetail("", strings.TrimSpace(n.Note)),
+			Suggest: suggestion(n),
+			Adapted: items.RedactDetail(it.ID, strings.TrimSpace(n.Adapted)),
+			Adds:    items.RedactDetail(it.ID, strings.TrimRight(it.Adds, "\n")),
+			Diff:    items.RedactDetail(it.ID, strings.TrimRight(it.Diff, "\n")),
+			Theirs:  items.RedactDetail(it.ID, strings.TrimRight(it.Theirs, "\n")),
+
+			Truncated: it.Truncated,
+			stamp:     stamp(it),
+			comesWith: app.ComesWith(it),
+			HasText:   strings.TrimSpace(n.Adapted) != "",
+		}
+		// A list that only gains entries shows those entries and nothing
+		// else.
+		if it.Reason == items.ReasonAddsEntries && c.Adds != "" {
+			c.Diff, c.Theirs = "", ""
+		}
+		c.SuggestLabel = choiceLabel(c.Suggest)
+		for _, p := range app.Parts(it) {
+			p.Title = items.Redact(p.Title)
+			c.Parts = append(c.Parts, p)
+		}
+		for _, f := range it.Flags {
+			if rel, ok := strings.CutPrefix(f, items.FlagOwnInstaller); ok {
+				c.installer = rel
+			}
+		}
+		for _, s := range []string{c.Summary, c.Notes, c.Note, c.Adapted, c.Adds, c.Diff, c.Theirs} {
+			c.Masked = c.Masked || strings.Contains(s, items.HiddenMark)
+		}
+		cards = append(cards, c)
+	}
+	return cards
+}
+
+// restLine says in one line what is not on the page.
+func restLine(all []items.Item) string {
+	info, hidden := 0, 0
+	for _, it := range all {
+		switch {
+		case it.Decided:
+		case it.Disposition == items.DispInfo:
+			info++
+		case it.Disposition == items.DispHidden:
+			hidden++
+		}
+	}
+	var parts []string
+	if info > 0 {
+		parts = append(parts, fmt.Sprintf("%d that %s only for information", info, isAre(info)))
+	}
+	if hidden > 0 {
+		fits, brings := "they only fit", "they bring"
+		if hidden == 1 {
+			fits, brings = "it only fits", "it brings"
+		}
+		parts = append(parts, fmt.Sprintf("%d that cx left out because this host has its own version, %s another host, or %s nothing new", hidden, fits, brings))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "Not on this page, because there is nothing to decide: " + strings.Join(parts, "; and ") + ". Ask Claude if you want to see what is not on this page."
+}
+
+func isAre(n int) string {
+	if n == 1 {
+		return "is"
+	}
+	return "are"
+}
+
+// render builds the page. Every value goes through html/template, which
+// escapes it for the place it stands in.
+func render(env *core.Env, cards []*card, rest string, until time.Time, nonce string) ([]byte, error) {
+	tmpl, err := template.New("page").Parse(pageHTML)
+	if err != nil {
+		return nil, fmt.Errorf("the review page cannot be built: %w", err)
+	}
+	data := pageData{Host: env.Host, Total: len(cards), Until: until.Format("15:04"), UntilMs: until.UnixMilli(), Nonce: nonce, Choices: choices, Rest: rest, HiddenMark: items.HiddenMark}
+	hosts := map[string]bool{}
+	for _, c := range cards {
+		for _, h := range strings.Split(c.Sources, ", ") {
+			hosts[h] = true
+		}
+		if len(data.Groups) == 0 || data.Groups[len(data.Groups)-1].Cards[0].Kind != c.Kind {
+			data.Groups = append(data.Groups, group{Title: app.KindTitle(c.Kind)})
+		}
+		g := &data.Groups[len(data.Groups)-1]
+		g.Cards = append(g.Cards, c)
+		g.Count++
+		g.HasSuggest = g.HasSuggest || c.Suggest != ""
+		g.HasAdapted = g.HasAdapted || c.HasText
+		data.HasSuggest = data.HasSuggest || c.Suggest != ""
+	}
+	names := make([]string, 0, len(hosts))
+	for h := range hosts {
+		names = append(names, h)
+	}
+	sort.Strings(names)
+	data.From = andList(names)
+	var buf bytes.Buffer
+	if err := tmpl.Execute(&buf, data); err != nil {
+		return nil, fmt.Errorf("the review page cannot be built: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// Run is `cx review`: it shows the items to review on one local page, waits
+// for the user's answer and prints it. It returns the exit code.
+func Run(env *core.Env, opt Options, stdout io.Writer) int {
+	code, err := run(env, opt, stdout)
+	if err != nil {
+		errOut := opt.Stderr
+		if errOut == nil {
+			errOut = stdout
+		}
+		fmt.Fprintf(errOut, "cx: %v\n", err)
+		return ExitError
+	}
+	return code
+}
+
+// waitTime is how long the page waits for its answer: 60 minutes when none
+// is asked for, and never more.
+func waitTime(asked time.Duration) (time.Duration, error) {
+	switch {
+	case asked < 0:
+		return 0, fmt.Errorf("the time to wait cannot be negative")
+	case asked == 0:
+		return DefaultTimeout, nil
+	case asked > MaxTimeout:
+		return MaxTimeout, nil
+	}
+	return asked, nil
+}
+
+func run(env *core.Env, opt Options, stdout io.Writer) (int, error) {
+	timeout, err := waitTime(opt.Timeout)
+	if err != nil {
+		return 0, err
+	}
+	notes, err := loadNotes(opt.NotesPath)
+	if err != nil {
+		return 0, err
+	}
+	if err := env.RequireShare(); err != nil {
+		return 0, err
+	}
+	all, err := items.Diff(env, items.Filter{})
+	if err != nil {
+		return 0, err
+	}
+	cards := buildCards(all, notes)
+	if len(cards) == 0 {
+		fmt.Fprintln(stdout, "Nothing to review.")
+		return ExitOK, nil
+	}
+	if !opt.NoOpen && !hasDisplay() {
+		fmt.Fprintln(stdout, "No graphical session here; ask in the terminal instead.")
+		return ExitNoDisplay, nil
+	}
+
+	release, err := core.Lock(env.StateDir, lockName)
+	if errors.Is(err, core.ErrLocked) {
+		return 0, fmt.Errorf("a review page of this host is already open and waits for its answer; answer it, or stop that command first")
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+
+	until := time.Now().Add(timeout)
+	ids := map[string]bool{}
+	for _, c := range cards {
+		ids[c.ID] = c.HasText
+	}
+	s, err := newServer(ids, func(nonce string) ([]byte, error) {
+		return render(env, cards, restLine(all), until, nonce)
+	})
+	if err != nil {
+		return 0, err
+	}
+	l, err := listen(s)
+	if err != nil {
+		return 0, err
+	}
+	stopped := false
+	stop := func() {
+		if !stopped {
+			stopped = true
+			l.stop()
+		}
+	}
+	defer stop()
+
+	// From here on an interrupt, also a hangup of the terminal, ends the
+	// page in an orderly way.
+	ctx, cancel := signal.NotifyContext(context.Background(), endSignals...)
+	defer cancel()
+
+	// The address is the first line, so the session can pass it on while
+	// the command waits.
+	fmt.Fprintf(stdout, "Review page: %s (open until %s, or until Send is pressed)\n", s.url(), until.Format("15:04"))
+	if f, ok := stdout.(interface{ Sync() error }); ok {
+		f.Sync()
+	}
+	if !opt.NoOpen {
+		openURL := opt.Open
+		if openURL == nil {
+			openURL = core.OpenURL
+		}
+		if err := openURL(s.url()); err != nil {
+			fmt.Fprintf(stdout, "The browser did not open (%v). Open the address above in a browser on this computer.\n", err)
+		}
+	}
+
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	// A lock older than 30 minutes counts as left behind: keep it fresh.
+	refresh := time.NewTicker(time.Minute)
+	defer refresh.Stop()
+
+	var answers map[string]string
+wait:
+	for {
+		over := false
+		select {
+		case answers = <-s.answers:
+			break wait
+		case <-deadline.C:
+			over = true
+		case <-ctx.Done():
+			over = true
+		case err := <-l.done:
+			if err == nil {
+				err = errors.New("it stopped")
+			}
+			return 0, fmt.Errorf("the review page could not be served: %w", err)
+		case <-refresh.C:
+			core.RefreshLock(env.StateDir, lockName)
+		}
+		if over {
+			if s.end() {
+				// Port and lock go first: the reader of stdout may be gone,
+				// and a write to a closed pipe ends the process.
+				stop()
+				release()
+				fmt.Fprintln(stdout, "No answer; nothing was recorded.")
+				return ExitNoAnswer, nil
+			}
+			// An answer was accepted at the last moment: it counts.
+			answers = <-s.answers
+			break wait
+		}
+	}
+	// The answer is in: the page has nothing more to do.
+	stop()
+	cancel()
+	release()
+	finish(env, cards, answers, stdout)
+	return ExitOK, nil
+}
+
+// stop ends the page server and waits until it is gone: no port and no
+// background work is left.
+func (l *listener) stop() {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownWait)
+	defer cancel()
+	if err := l.srv.Shutdown(ctx); err != nil {
+		l.srv.Close()
+	}
+	for range l.done {
+	}
+}
+
+// Outcome is the result of one review page, as written to
+// <state dir>/review/last.json.
+type Outcome struct {
+	At   string `json:"at"`
+	Host string `json:"host"`
+	// Merge and Adapt are what the user approved: to bring here as it is,
+	// or changed to fit this host. The page records neither; the session does
+	// after it applied them.
+	Merge []string `json:"merge"`
+	Adapt []string `json:"adapt"`
+	// Declined and Later are what the user chose so. Unanswered are the
+	// items the user gave no answer: they are undecided and recorded as
+	// later, never as declined.
+	Declined   []string `json:"declined"`
+	Later      []string `json:"later"`
+	Unanswered []string `json:"unanswered"`
+	// Changed are the items that were no longer what the page showed when
+	// the answer came. Nothing is recorded or approved for them.
+	Changed []string `json:"changed"`
+	// Recorded says whether Declined, Later and Unanswered are in the
+	// decisions file; Error says why not.
+	Recorded bool   `json:"recorded"`
+	Error    string `json:"error,omitempty"`
+}
+
+// ResultPath is where the result of the last review page is kept.
+func ResultPath(env *core.Env) string {
+	return filepath.Join(env.StateDir, "review", "last.json")
+}
+
+// Notes of the decisions the page records.
+const (
+	notePage       = "on the review page"
+	noteUnanswered = "not answered on the review page"
+)
+
+// finish handles the user's answer: it looks at the items again, drops the
+// answers for items that changed meanwhile, records what the user declined
+// or left undecided in one write, keeps the result in a file and prints it
+// for the session.
+func finish(env *core.Env, cards []*card, answers map[string]string, stdout io.Writer) {
+	out := Outcome{At: env.Now().UTC().Format(time.RFC3339), Host: env.Host,
+		Merge: []string{}, Adapt: []string{}, Declined: []string{}, Later: []string{}, Unanswered: []string{}, Changed: []string{}}
+
+	// What is there now. When that cannot be read, nothing is recorded: the
+	// answer is still printed, it is the user's.
+	current := map[string]string{}
+	all, checkErr := items.Diff(env, items.Filter{})
+	for _, it := range all {
+		if open(it) {
+			current[it.ID] = stamp(it)
+		}
+	}
+
+	byID := map[string]*card{}
+	var record []items.Choice
+	for _, c := range cards {
+		byID[c.ID] = c
+		answer, answered := answers[c.ID]
+		if checkErr == nil && current[c.ID] != c.stamp {
+			out.Changed = append(out.Changed, c.ID)
+			continue
+		}
+		switch {
+		case !answered:
+			out.Unanswered = append(out.Unanswered, c.ID)
+			record = append(record, items.Choice{ID: c.ID, Decision: items.DecisionLater, Note: noteUnanswered})
+		case answer == answerMerge:
+			out.Merge = append(out.Merge, c.ID)
+		case answer == answerAdapt:
+			out.Adapt = append(out.Adapt, c.ID)
+		case answer == answerDecline:
+			out.Declined = append(out.Declined, c.ID)
+			record = append(record, items.Choice{ID: c.ID, Decision: items.DecisionDeclined, Note: notePage})
+		default:
+			out.Later = append(out.Later, c.ID)
+			record = append(record, items.Choice{ID: c.ID, Decision: items.DecisionLater, Note: notePage})
+		}
+	}
+
+	recordErr := checkErr
+	if recordErr == nil && len(record) > 0 {
+		var res items.DecideResult
+		res, recordErr = items.DecideMany(env, record, items.DecideOptions{})
+		if recordErr == nil {
+			// What changed between the check and the write was not recorded.
+			drop := map[string]bool{}
+			for _, id := range res.AlreadySame {
+				drop[id] = true
+			}
+			for _, m := range res.NotFound {
+				drop[m.ID] = true
+			}
+			if len(drop) > 0 {
+				keep := func(list []string) []string {
+					kept := []string{}
+					for _, id := range list {
+						if drop[id] {
+							out.Changed = append(out.Changed, id)
+						} else {
+							kept = append(kept, id)
+						}
+					}
+					return kept
+				}
+				out.Declined, out.Later, out.Unanswered = keep(out.Declined), keep(out.Later), keep(out.Unanswered)
+			}
+		}
+	}
+	out.Recorded = recordErr == nil
+	if recordErr != nil {
+		out.Error = recordErr.Error()
+	}
+
+	path := ResultPath(env)
+	fileErr := os.MkdirAll(filepath.Dir(path), 0o700)
+	if fileErr == nil {
+		var data []byte
+		if data, fileErr = json.MarshalIndent(out, "", "  "); fileErr == nil {
+			fileErr = core.AtomicWrite(path, append(data, '\n'), 0o600)
+		}
+	}
+
+	var b strings.Builder
+	approved := len(out.Merge) + len(out.Adapt)
+	later := len(out.Later) + len(out.Unanswered)
+	total := approved + len(out.Declined) + later + len(out.Changed)
+	fmt.Fprintf(&b, "The user answered the review page (%s): %d to bring here, %d declined, %d left for later.\n",
+		count(total, "item", "items"), approved, len(out.Declined), later)
+
+	if approved > 0 {
+		fmt.Fprintf(&b, "Approved by the user (%d). Apply these now without asking again, then record them in one call: exchange_decide merged=[the ids you applied].\n", approved)
+		installs := false
+		for _, c := range cards {
+			var remarks []string
+			switch {
+			case contains(out.Adapt, c.ID):
+				remarks = append(remarks, "adapted: use the adapted text from your notes")
+			case contains(out.Merge, c.ID) && c.HasText:
+				remarks = append(remarks, "as it is, not your adapted text")
+			case !contains(out.Merge, c.ID):
+				continue
+			}
+			if c.comesWith != "" {
+				remarks = append(remarks, "comes with "+c.comesWith)
+			}
+			if c.installer != "" {
+				remarks = append(remarks, "use its installer "+c.installer)
+			}
+			switch c.Kind {
+			case items.KindSkill, items.KindPlugin, items.KindMarketplace, items.KindMCP:
+				installs = true
+			}
+			line := "- " + items.Printable(c.ID)
+			if len(remarks) > 0 {
+				line += " (" + strings.Join(remarks, "; ") + ")"
+			}
+			b.WriteString(line + "\n")
+		}
+		if installs {
+			b.WriteString("Installing a skill, plugin, marketplace or MCP server still follows the user's own install rules.\n")
+		}
+	} else {
+		b.WriteString("Nothing was approved to bring here.\n")
+	}
+
+	switch {
+	case recordErr != nil && len(record) > 0:
+		fmt.Fprintf(&b, "Not recorded: %v. Record these yourself in one call: exchange_decide%s%s.\n", recordErr,
+			listArg("declined", out.Declined), listArg("later", append(append([]string{}, out.Later...), out.Unanswered...)))
+	case recordErr != nil:
+		fmt.Fprintf(&b, "The items could not be checked again: %v.\n", recordErr)
+	case len(record) == 0:
+		b.WriteString("Already recorded: nothing; no item was declined or left for later.\n")
+	default:
+		fmt.Fprintf(&b, "Already recorded: %d declined, %d left for later.", len(out.Declined), later)
+		if n := len(out.Unanswered); n > 0 {
+			fmt.Fprintf(&b, " %s of those left for later had no answer: no answer means undecided, never declined.", count(n, "item", "items"))
+		}
+		b.WriteString("\n")
+	}
+	if len(out.Changed) == 0 {
+		b.WriteString("Changed while the page was open, not recorded: none.\n")
+	} else {
+		fmt.Fprintf(&b, "Changed while the page was open, not recorded and not approved (%d): %s. Look at them again with exchange_diff.\n",
+			len(out.Changed), strings.Join(printable(out.Changed), ", "))
+	}
+	if fileErr != nil {
+		fmt.Fprintf(&b, "Result file: could not be written (%v).\n", fileErr)
+	} else {
+		fmt.Fprintf(&b, "Result file: %s\n", path)
+	}
+	io.WriteString(stdout, b.String())
+}
+
+// listArg writes one list argument of exchange_decide, "" for an empty list.
+func listArg(name string, ids []string) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	return " " + name + "=[" + strings.Join(printable(ids), ", ") + "]"
+}
+
+// printable gives ids the form they are printed in: one line each, without
+// control characters.
+func printable(ids []string) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = items.Printable(id)
+	}
+	return out
+}
+
+func count(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}

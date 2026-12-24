@@ -1,0 +1,57 @@
+package mirror
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+
+	"github.com/Cir0cuit/claude-exchange/internal/core"
+)
+
+// entry is [size, mtime in unix nanoseconds] of a mirrored file's source.
+type entry [2]int64
+
+// manifest is <state dir>/manifest.json. Keys are destination paths relative
+// to hosts/<host>/, always with forward slashes. Generation is the counter
+// stored next to the mirror id on the share; LastVerify (RFC3339) is when
+// the share itself was last compared.
+type manifest struct {
+	MirrorID   string           `json:"mirror_id"`
+	Generation int64            `json:"generation,omitempty"`
+	LastVerify string           `json:"last_verify,omitempty"`
+	Files      map[string]entry `json:"files"`
+}
+
+// readManifest returns an empty manifest when the file is missing. A broken
+// file also yields an empty manifest, plus an error for the report.
+func readManifest(path string) (manifest, error) {
+	m := manifest{Files: map[string]entry{}}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return m, nil
+	}
+	if err != nil {
+		return m, fmt.Errorf("cannot read %s: %w", path, err)
+	}
+	var got manifest
+	if err := json.Unmarshal(data, &got); err != nil {
+		return m, fmt.Errorf("%s is not valid JSON: %w", path, err)
+	}
+	if got.Files == nil {
+		got.Files = map[string]entry{}
+	}
+	return got, nil
+}
+
+func writeManifest(path string, m manifest) error {
+	data, err := json.Marshal(m)
+	if err != nil {
+		return fmt.Errorf("cannot encode the mirror manifest: %w", err)
+	}
+	if err := core.AtomicWrite(path, append(data, '\n'), 0o644); err != nil {
+		return fmt.Errorf("cannot save the mirror manifest: %w", err)
+	}
+	return nil
+}

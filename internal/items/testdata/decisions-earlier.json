@@ -1,0 +1,482 @@
+{
+  "agent:judge.md@fedora": {
+    "decision": "declined",
+    "hash": "d87a5640d5ccda23",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "agent:web.md@fedora": {
+    "decision": "declined",
+    "hash": "5cdd393bcedce377",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "agent:web.md@windows": {
+    "decision": "declined",
+    "hash": "5cdd393bcedce377",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "agent:wintidy-judge.md@windows": {
+    "decision": "declined",
+    "hash": "10e86c6514d40f2a",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "claude_md:backup-jobs@windows": {
+    "decision": "declined",
+    "hash": "c1564650d972eb66",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "claude_md:check-the-units@fedora": {
+    "decision": "declined",
+    "hash": "847d4ae575db7e60",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "claude_md:code-comments@windows": {
+    "decision": "declined",
+    "hash": "878e78e0aff3a8d1",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "claude_md:graphify@fedora": {
+    "decision": "declined",
+    "hash": "9b24b27921f8f8fd",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "claude_md:test-on-a-copy@fedora": {
+    "decision": "declined",
+    "hash": "4507e1fccff5f266",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "command:git/ship.md@fedora": {
+    "decision": "declined",
+    "hash": "7002124859f083fa",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "command:review.md.bak@windows": {
+    "decision": "declined",
+    "hash": "aba9bf25e6661727",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "command:review.md@fedora": {
+    "decision": "declined",
+    "hash": "7c4ed3de0a99a8b9",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "hook_script:gate.py@fedora": {
+    "decision": "declined",
+    "hash": "f5f52e8cb0a43e26",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "hook_script:notify.sh@fedora": {
+    "decision": "declined",
+    "hash": "3ceb9fab4416c219",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "hook_script:start-engine.ps1@windows": {
+    "decision": "declined",
+    "hash": "6d5af0ff751da701",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "marketplace:extra@windows": {
+    "decision": "declined",
+    "hash": "38a35936849d7236",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "marketplace:market@fedora": {
+    "decision": "declined",
+    "hash": "0b86d41c57c36498",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "marketplace:suspect-marketplace@windows": {
+    "decision": "declined",
+    "hash": "cf0348efb971850c",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "mcp:-home-u-dev-app/db@fedora": {
+    "decision": "declined",
+    "hash": "24407fd6c2a86e52",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "mcp:C--Users-wu-dev/db@windows": {
+    "decision": "declined",
+    "hash": "f6863c585c035c5f",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "mcp:crate@fedora": {
+    "decision": "declined",
+    "hash": "f877eff6e9a44253",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "mcp:crate@windows": {
+    "decision": "declined",
+    "hash": "eb6ad03786c525f4",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "mcp:exchange@windows": {
+    "decision": "declined",
+    "hash": "122d3f08a703e0b6",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "mcp:flatbed@fedora": {
+    "decision": "declined",
+    "hash": "37f1259d7084f836",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "mcp:flatbed@windows": {
+    "decision": "declined",
+    "hash": "65a6de4962fb42ad",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "mcp:relay@fedora": {
+    "decision": "declined",
+    "hash": "573c8feabca49776",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "mcp:relay@windows": {
+    "decision": "declined",
+    "hash": "77b95b7b7ec6e416",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "mcp:winpanel@windows": {
+    "decision": "declined",
+    "hash": "81f32e3adbf1dd5f",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "memory:-home-u-dev-app/build@fedora": {
+    "decision": "declined",
+    "hash": "f8d8c81891cbed4a",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "memory:-home-u/tone@fedora": {
+    "decision": "declined",
+    "hash": "cb2f059f0d4113a1",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "memory:C--Users-wu/Stair_Notes@windows": {
+    "decision": "declined",
+    "hash": "f685dce35d329f4c",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "memory:C--Users-wu/locker@windows": {
+    "decision": "declined",
+    "hash": "04cf22c9f7790837",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "memory:C--Users-wu/tone-copy@windows": {
+    "decision": "declined",
+    "hash": "cb2f059f0d4113a1",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "plugin:cobalt@official@windows": {
+    "decision": "declined",
+    "hash": "eb4f971b2fca4bbd",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "plugin:nectar@synced@fedora": {
+    "decision": "declined",
+    "hash": "5acf3ff77b442067",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "plugin:nectar@synced@windows": {
+    "decision": "declined",
+    "hash": "5acf3ff77b442067",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "plugin:poplar@poplar@windows": {
+    "decision": "declined",
+    "hash": "558d4720ef07ef9e",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "plugin:suspect@suspect-marketplace@windows": {
+    "decision": "declined",
+    "hash": "c1fa9013a05cefe3",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "plugin:tool@market@fedora": {
+    "decision": "declined",
+    "hash": "b20dfb3c04d094f6",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "rule:style.md@fedora": {
+    "decision": "declined",
+    "hash": "8ace2c0ca7e688af",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "rule:tests.md@fedora": {
+    "decision": "declined",
+    "hash": "a4a25dc90244ae4a",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:autoUpdatesChannel@windows": {
+    "decision": "declined",
+    "hash": "eb0f1f245cda8f6d",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:deniedServers@fedora": {
+    "decision": "declined",
+    "hash": "2d33e539cb43b5d8",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:deniedServers@windows": {
+    "decision": "declined",
+    "hash": "bb814801f1d92f39",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:effortLevel@fedora": {
+    "decision": "declined",
+    "hash": "b57c4299afe3cda1",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:effortLevel@windows": {
+    "decision": "declined",
+    "hash": "b57c4299afe3cda1",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:enableWorkflows@fedora": {
+    "decision": "declined",
+    "hash": "b5bea41b6c623f7c",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:enableWorkflows@windows": {
+    "decision": "declined",
+    "hash": "b5bea41b6c623f7c",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:enabledPlugins.nectar@synced@fedora": {
+    "decision": "declined",
+    "hash": "fcbcf165908dd18a",
+    "at": "2026-12-19T10:00:00Z",
+    "note": "same as plugin:nectar@synced"
+  },
+  "setting:enabledPlugins.nectar@synced@windows": {
+    "decision": "declined",
+    "hash": "fcbcf165908dd18a",
+    "at": "2026-12-19T10:00:00Z",
+    "note": "same as plugin:nectar@synced"
+  },
+  "setting:enabledPlugins.poplar@poplar@windows": {
+    "decision": "declined",
+    "hash": "fcbcf165908dd18a",
+    "at": "2026-12-19T10:00:00Z",
+    "note": "same as plugin:poplar@poplar"
+  },
+  "setting:enabledPlugins.suspect@suspect-marketplace@windows": {
+    "decision": "declined",
+    "hash": "b5bea41b6c623f7c",
+    "at": "2026-12-19T10:00:00Z",
+    "note": "same as plugin:suspect@suspect-marketplace"
+  },
+  "setting:env.CHANGED@fedora": {
+    "decision": "declined",
+    "hash": "c100f95c1913f9c7",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:env.NEW_VAR@fedora": {
+    "decision": "declined",
+    "hash": "ba2df4903a2c14e8",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:env.TOOL_PATH@windows": {
+    "decision": "declined",
+    "hash": "bf5b796dca976cff",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:extraKnownMarketplaces.extra@windows": {
+    "decision": "declined",
+    "hash": "3d0a42543eb3c596",
+    "at": "2026-12-19T10:00:00Z",
+    "note": "same as marketplace:extra"
+  },
+  "setting:feedbackDrafts@fedora": {
+    "decision": "declined",
+    "hash": "48b6cbec4fc39f60",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:hooks.PreToolUse.134724ec@windows": {
+    "decision": "declined",
+    "hash": "134724ec1f9e25c1",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:hooks.PreToolUse.8311a8ed@windows": {
+    "decision": "declined",
+    "hash": "8311a8ed8b218a9b",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:hooks.PreToolUse.c0d3a8f2@fedora": {
+    "decision": "declined",
+    "hash": "c0d3a8f25acca9e6",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:hooks.SessionStart.8cada119@windows": {
+    "decision": "declined",
+    "hash": "8cada119f0843361",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:hooks.SessionStart.ecc9645c@windows": {
+    "decision": "declined",
+    "hash": "ecc9645c6e512d80",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:hooks.Stop.e95d2488@fedora": {
+    "decision": "declined",
+    "hash": "e95d24888a7f61e7",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:model@windows": {
+    "decision": "declined",
+    "hash": "64cf7274ef5e9d5b",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:modelSettings@fedora": {
+    "decision": "declined",
+    "hash": "af86de7af149b912",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:modelSettings@windows": {
+    "decision": "declined",
+    "hash": "67ffc03ec2605be3",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:permissions@windows": {
+    "decision": "declined",
+    "hash": "7cf90ec4a285f925",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:skillOverrides.garden@fedora": {
+    "decision": "declined",
+    "hash": "346ac208b761727f",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:skillOverrides.pack:web@fedora": {
+    "decision": "declined",
+    "hash": "9f3becba6e4b1583",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:statusLine@fedora": {
+    "decision": "declined",
+    "hash": "87c4d634e1f3efe7",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:statusLine@windows": {
+    "decision": "declined",
+    "hash": "535a93d86c5fe7f7",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "setting:worktree@windows": {
+    "decision": "declined",
+    "hash": "20d43668388d2f5f",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "skill:exchange@windows": {
+    "decision": "declined",
+    "hash": "843d2c102f22c6a6",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "skill:garden@fedora": {
+    "decision": "declined",
+    "hash": "a1d1f32bf737e6b8",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "skill:garden@windows": {
+    "decision": "declined",
+    "hash": "eae9be68a19cc959",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "skill:gauge@windows": {
+    "decision": "declined",
+    "hash": "b9c819c6228dcd52",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "skill:pdf-tools@fedora": {
+    "decision": "declined",
+    "hash": "fb2053712161b922",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "skill:regatta@windows": {
+    "decision": "declined",
+    "hash": "ae3d826310308a19",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "skill:suspect-helper@windows": {
+    "decision": "declined",
+    "hash": "d1266003968de2eb",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  },
+  "skill:wintidy@windows": {
+    "decision": "declined",
+    "hash": "9b54f4349d871d9c",
+    "at": "2026-12-19T10:00:00Z",
+    "note": ""
+  }
+}
