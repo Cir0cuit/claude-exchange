@@ -9,7 +9,6 @@ import (
 	"os"
 	"runtime"
 	"strings"
-	"time"
 
 	"github.com/Cir0cuit/claude-exchange/internal/app"
 	"github.com/Cir0cuit/claude-exchange/internal/core"
@@ -131,10 +130,16 @@ func runTool(tool string, argv []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err)
 	}
-	if parsed.Wait {
-		waitForSync(env)
+	var out string
+	if tool == "exchange_sync" {
+		var progress func(string)
+		if !parsed.Quiet {
+			progress = func(line string) { fmt.Fprintln(stderr, line) }
+		}
+		out, err = app.Sync(env, parsed, progress)
+	} else {
+		out, err = app.Call(env, tool, parsed.Args)
 	}
-	out, err := app.Call(env, tool, parsed.Args)
 	if err != nil {
 		// A quiet sync (timer, logout) without the share is normal when
 		// another host left the exchange unmountable: say so, but succeed.
@@ -148,18 +153,6 @@ func runTool(tool string, argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, out)
 	}
 	return 0
-}
-
-// syncWait bounds how long `cx sync --wait` waits for a running sync; the
-// final unit's TimeoutStopSec (60 s) must leave room for its own run.
-const syncWait = 40 * time.Second
-
-// waitForSync waits until no other sync holds the lock, or syncWait passed.
-func waitForSync(env *core.Env) {
-	deadline := time.Now().Add(syncWait)
-	for core.LockHeld(env.StateDir, "sync") && time.Now().Before(deadline) {
-		time.Sleep(250 * time.Millisecond)
-	}
 }
 
 // runHook never fails: hooks must not break the session (DESIGN §10).

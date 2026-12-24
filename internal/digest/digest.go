@@ -15,6 +15,7 @@ import (
 
 	"github.com/Cir0cuit/claude-exchange/internal/bank"
 	"github.com/Cir0cuit/claude-exchange/internal/core"
+	"github.com/Cir0cuit/claude-exchange/internal/remote"
 )
 
 // MaxChars is the most the digest ever prints, in characters.
@@ -53,6 +54,9 @@ func sessionStart(env *core.Env, source, cwd string, budget time.Duration) strin
 
 	hostInfos, _ := env.OtherHosts()
 	header := headerLine(env, hostInfos)
+	if s := remote.Summary(env); s != "" {
+		header += "\n" + s
+	}
 
 	tail := ""
 	if startup {

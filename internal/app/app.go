@@ -46,7 +46,7 @@ func buildRegistry() []*tool {
 	return []*tool{
 		{
 			name: "exchange_status",
-			desc: "Overview of the exchange: hosts and their last sync, free space, what is to review, open handoffs, inbox and versions. " +
+			desc: "Overview of the exchange: hosts and their last sync, the server and what is wrong with it, files changed on two hosts at once, free space, what is to review, open handoffs, inbox and versions. " +
 				"Use it first when the user asks about the exchange or another host, or when another exchange tool reports a problem.",
 			run:    runStatus,
 			narrow: "the overview is complete; use exchange_diff, exchange_handoff or exchange_inbox for details",
@@ -54,8 +54,12 @@ func buildRegistry() []*tool {
 		{
 			name: "exchange_sync",
 			desc: "Mirror this host's Claude data (config, transcripts, memory, scratch) to the exchange now, so the other hosts see the latest state. " +
-				"Use it after saving something the user wants on another host right away; it also runs on a timer and at session end.",
-			params: []param{boolean("verify", "compare against the files on the exchange instead of trusting the local manifest (slower; use when the mirror looks wrong)")},
+				"When this host has a server for the exchange, it also sends the changes there and fetches those of the other hosts. " +
+				"Use it after saving something the user wants on another host right away, and to fetch what another computer has just sent; it also runs on a timer and at session start and end.",
+			params: []param{
+				boolean("verify", "compare against the files on the exchange instead of trusting the local manifest (slower; use when the mirror looks wrong)"),
+				boolean("local", "leave the server out and only mirror to the exchange on this side"),
+			},
 			run:    runSync,
 			narrow: "the details list every error; fix the first ones and sync again",
 		},
@@ -245,14 +249,19 @@ func lookup(name string) *tool {
 
 // Call runs the tool name with args (as decoded from JSON). A returned error
 // is a message for the caller, cut like the output; it never panics.
-func Call(env *core.Env, name string, raw map[string]any) (out string, err error) {
+func Call(env *core.Env, name string, raw map[string]any) (string, error) {
 	t := lookup(name)
 	if t == nil {
 		return "", fmt.Errorf("%w %q; the tools are: %s", ErrUnknownTool, short(name), strings.Join(toolNames(), ", "))
 	}
+	return call(env, t, raw, t.run)
+}
+
+// call checks the arguments and calls run for the tool t.
+func call(env *core.Env, t *tool, raw map[string]any, run func(*core.Env, args) (string, error)) (out string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			out, err = "", fmt.Errorf("internal error in %s: %s", name, short(fmt.Sprint(r)))
+			out, err = "", fmt.Errorf("internal error in %s: %s", t.name, short(fmt.Sprint(r)))
 		}
 		if err != nil {
 			err = capError(err, t.narrow)
@@ -261,14 +270,14 @@ func Call(env *core.Env, name string, raw map[string]any) (out string, err error
 	if raw == nil {
 		raw = map[string]any{}
 	}
-	a, err := validateObject(name, t.schema(), raw)
+	a, err := validateObject(t.name, t.schema(), raw)
 	if err != nil {
 		return "", err
 	}
 	if env == nil {
 		return "", errors.New("no environment loaded")
 	}
-	out, err = t.run(env, args(a))
+	out, err = run(env, args(a))
 	if err != nil {
 		return "", plainError(err)
 	}

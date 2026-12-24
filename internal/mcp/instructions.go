@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Cir0cuit/claude-exchange/internal/core"
+	"github.com/Cir0cuit/claude-exchange/internal/remote"
 )
 
 // Instructions is the initialize instructions text: what the exchange is,
@@ -26,6 +27,12 @@ func Instructions(env *core.Env, loadErr error) string {
 				names = append(names, h.Host)
 			}
 			fmt.Fprintf(&b, " Other hosts: %s.", strings.Join(names, ", "))
+		}
+		if s := remote.Summary(env); s != "" {
+			b.WriteString(" " + s)
+			if env.HasRemote() {
+				b.WriteString(" What you save here reaches the hosts on other computers with the next sync (every 15 minutes, and at session start and end); call exchange_sync when they need it now.")
+			}
 		}
 	}
 	b.WriteString(`

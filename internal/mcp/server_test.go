@@ -251,6 +251,23 @@ func TestBadInput(t *testing.T) {
 	}
 }
 
+// With a server the instructions name it and say when the others get what is
+// saved here.
+func TestServerInstructions(t *testing.T) {
+	target, err := core.ParseTarget("nas:/share/claude-exchange")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &core.Env{Host: "fedora", ShareRoot: t.TempDir(), StateDir: t.TempDir()}
+	if got := Instructions(env, nil); strings.Contains(got, "exchange_sync") {
+		t.Errorf("without a server:\n%s", got)
+	}
+	env.Remote = core.Remote{Target: target}
+	if got := Instructions(env, nil); !strings.Contains(got, "Server nas:/share/claude-exchange: not synced yet.") || !strings.Contains(got, "call exchange_sync when they need it now") {
+		t.Errorf("with a server:\n%s", got)
+	}
+}
+
 func TestUnavailableShare(t *testing.T) {
 	isolate(t)
 	empty := t.TempDir()

@@ -1,9 +1,9 @@
 package app
 
 import (
-	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -13,6 +13,7 @@ import (
 	"github.com/Cir0cuit/claude-exchange/internal/install"
 	"github.com/Cir0cuit/claude-exchange/internal/items"
 	"github.com/Cir0cuit/claude-exchange/internal/mirror"
+	"github.com/Cir0cuit/claude-exchange/internal/remote"
 )
 
 // lowSpace is the free space below which status warns.
@@ -28,6 +29,9 @@ func runStatus(env *core.Env, _ args) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "This host: %s (cx %s).\n", env.Host, core.Version)
 	if err := env.RequireShare(); err != nil {
+		if s := remote.Summary(env); s != "" {
+			b.WriteString(s + "\n")
+		}
 		fmt.Fprintf(&b, "Exchange not available (%s); exchange tools will not work until it is reachable. Run cx doctor for details.\n", core.ShareReason(err))
 		return b.String(), nil
 	}
@@ -43,6 +47,7 @@ func runStatus(env *core.Env, _ args) (string, error) {
 		fmt.Fprintf(&b, ", NOT WRITABLE (%s)", core.ShareReason(err))
 	}
 	b.WriteString(".\n")
+	writeServer(&b, env)
 
 	writeHosts(&b, env)
 	writePending(&b, env)
@@ -76,6 +81,29 @@ func runStatus(env *core.Env, _ args) (string, error) {
 		fmt.Fprintf(&b, "Left out of the scratch archive at the last sync: %s. List: %s\n", s, env.SharePath("hosts", env.Host, "state", "scratch-left-out.json"))
 	}
 	return b.String(), nil
+}
+
+// writeServer describes the server of this host, as the last sync left it.
+func writeServer(b *strings.Builder, env *core.Env) {
+	sum := remote.Summary(env)
+	if sum == "" {
+		return
+	}
+	b.WriteString(sum + "\n")
+	if env.IsLocalCopy() {
+		b.WriteString("The exchange above is this host's local copy; each sync brings it and the server together.\n")
+	}
+	s, _ := remote.ReadStatus(env)
+	for i, c := range s.Conflicts {
+		if i == 10 {
+			fmt.Fprintf(b, "- … %d more\n", len(s.Conflicts)-i)
+			break
+		}
+		fmt.Fprintf(b, "- changed on two hosts: %s; the other version: %s\n", remote.ConflictOf(c), env.SharePath(filepath.FromSlash(c)))
+	}
+	for _, n := range s.Notes {
+		b.WriteString("- " + n + "\n")
+	}
 }
 
 func writeHosts(b *strings.Builder, env *core.Env) {
@@ -205,45 +233,6 @@ func plural(n int, one, many string) string {
 		return "1 " + one
 	}
 	return fmt.Sprintf("%d %s", n, many)
-}
-
-func runSync(env *core.Env, a args) (string, error) {
-	if err := env.RequireShare(); err != nil {
-		return "", err
-	}
-	rep, err := mirror.Run(env, mirror.Options{Verify: a.flag("verify")})
-	if errors.Is(err, mirror.ErrBusy) {
-		return "Another sync is already running; it brings the mirror up to date.\n", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("sync failed: %w", plainError(err))
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Synced %s to the exchange in %s: %d copied, %d appended, %d deleted, %d unchanged, %d skipped, %d errors (%s written).\n",
-		env.Host, rep.Duration.Round(time.Millisecond), rep.Copied, rep.Appended, rep.Deleted, rep.Unchanged, rep.Skipped, rep.Errors, core.HumanSize(rep.Bytes))
-	for _, d := range rep.Details {
-		b.WriteString("- " + d + "\n")
-	}
-	if s := rep.LeftOut.Summary(); s != "" {
-		fmt.Fprintf(&b, "Left out of the scratch archive: %s.\n", s)
-	}
-	updated, err := install.SelfUpdate(env)
-	if updated.Binary {
-		b.WriteString("Updated the local cx binary from the exchange; new sessions use it.\n")
-	}
-	if updated.Skill {
-		b.WriteString("Refreshed the /exchange skill from the exchange; new sessions use it.\n")
-	}
-	if err != nil {
-		fmt.Fprintf(&b, "Self-update from the exchange failed: %v\n", err)
-	}
-	// Fill the skill hash cache now, in the background sync, so the next
-	// session start finds it warm.
-	_, _ = items.Pending(env)
-	if rep.Errors > 0 {
-		return "", errors.New(strings.TrimRight(errorReport(b.String()), "\n"))
-	}
-	return b.String(), nil
 }
 
 // errorReport keeps the head of a sync report with errors: the summary line

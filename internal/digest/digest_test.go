@@ -234,6 +234,23 @@ func TestNoHostsNoMemories(t *testing.T) {
 	}
 }
 
+// The second line names the server of this host and what is wrong with it.
+func TestServerLine(t *testing.T) {
+	f := newFixture(t)
+	target, err := core.ParseTarget("nas:/share/claude-exchange")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.env.Remote = core.Remote{Target: target}
+	writeFile(t, filepath.Join(f.state, "remote-status.json"),
+		`{"target": "nas:/share/claude-exchange", "last_error": "server nas not reachable", "waiting": 2}`)
+	for _, source := range []string{"startup", "resume"} {
+		if got := lines(startDigest(f.env, source))[1]; got != "Server nas:/share/claude-exchange: not synced yet. Problem at the last try: server nas not reachable; 2 changes wait here." {
+			t.Errorf("%s: %q", source, got)
+		}
+	}
+}
+
 // The index is built from the files, whatever MEMORY.md says.
 func TestMemoryIndexWithoutIndexFile(t *testing.T) {
 	f := newFixture(t)
