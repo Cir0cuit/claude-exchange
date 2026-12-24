@@ -50,12 +50,15 @@ func inFstab(fstab, dir string) bool {
 // volatileFS are file systems an fstab line makes no sense for.
 var volatileFS = map[string]bool{"tmpfs": true, "ramfs": true, "overlay": true, "squashfs": true}
 
-// fstabSuggestion returns "" when the share's mount point is in fstab, else
+// fstabSuggestion returns "" when the share is not on a local partition or its
+// mount point is in fstab, else
 // a line the user can add. uuidOf maps a device to its file system UUID
 // ("" when unknown).
 func fstabSuggestion(shareRoot, mountsText, fstabText string, uuidOf func(string) string, uid, gid int) (mountPoint, line string) {
 	m, ok := mountOf(parseMounts(mountsText), shareRoot)
-	if !ok || m.dir == "/" || volatileFS[m.fstype] {
+	// Only a local partition: the device of a network mount (server:/path,
+	// //server/share) or of a FUSE file system is no /dev path.
+	if !ok || m.dir == "/" || volatileFS[m.fstype] || !strings.HasPrefix(m.device, "/dev/") {
 		return "", ""
 	}
 	if inFstab(fstabText, m.dir) {

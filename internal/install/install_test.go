@@ -467,7 +467,8 @@ func TestInstallFromLocalCopyFindsShare(t *testing.T) {
 }
 
 func TestFstabSuggestion(t *testing.T) {
-	mounts := "/dev/sda1 / btrfs rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n/dev/sda3 /mnt/exchange ntfs3 rw,uid=1000 0 0\n/dev/sdb1 /media/My\\040Disk exfat rw 0 0\n"
+	mounts := "/dev/sda1 / btrfs rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n/dev/sda3 /mnt/exchange ntfs3 rw,uid=1000 0 0\n/dev/sdb1 /media/My\\040Disk exfat rw 0 0\n" +
+		"//nas/data /mnt/smb cifs rw 0 0\nnas:/data /mnt/nfs nfs4 rw 0 0\nalex@nas:/data /mnt/ssh fuse.sshfs rw 0 0\n"
 	uuid := func(dev string) string {
 		if dev == "/dev/sda3" {
 			return "ABCD1234"
@@ -484,6 +485,9 @@ func TestFstabSuggestion(t *testing.T) {
 			`/dev/sdb1 /media/My\040Disk exfat uid=1000,gid=1000,umask=022,noatime,nofail 0 0`},
 		{"/home/u/claude-exchange", "", "", ""},
 		{"/tmp/x/claude-exchange", "", "", ""},
+		{"/mnt/smb/claude-exchange", "", "", ""},
+		{"/mnt/nfs/claude-exchange", "nas:/data /mnt/nfs nfs4 rw 0 0\n", "", ""},
+		{"/mnt/ssh/claude-exchange", "", "", ""},
 	}
 	for _, tc := range tests {
 		dir, line := fstabSuggestion(tc.share, mounts, tc.fstab, uuid, 1000, 1000)
