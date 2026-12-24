@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -97,6 +98,11 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 
 	// Binary and version.
 	rec, moving := readNames(env)
+	if moving || slices.ContainsFunc(env.FormerBins, core.Exists) {
+		for _, l := range append(rec.ByHand, formerVars()...) {
+			c.warn("%s", l)
+		}
+	}
 	if !core.Exists(env.LocalBin) && len(env.FormerBins) > 0 && core.Exists(env.FormerBins[0]) {
 		what := "this host still has the names from before version 1.4.0 (program, skill, MCP server)"
 		if len(rec.Left) > 0 {

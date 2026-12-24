@@ -661,3 +661,72 @@ func TestFormerProgramStaysWhileItIsUsed(t *testing.T) {
 		}
 	})
 }
+
+// Settings that name the skill or the server keep their meaning, or the user is
+// told what to change.
+func TestMigrateSettingsWithTheNames(t *testing.T) {
+	h := newEarlierHost(t, "linux")
+	path := filepath.Join(h.claudeDir, "settings.json")
+	settings := func(skill, serverList string) string {
+		return `{"permissions":{"deny":["Skill(` + skill + `)","Skill(` + skill + `:*)","Skill(exchange-rates)"]},` +
+			`"skillOverrides":{"a":"on","` + skill + `":"off","b":"on"},"allowedMcpServers":[{"serverName":"other"},` + serverList + `}`
+	}
+	const former = `{"serverName":"exchange"}],"hooks":{"PreToolUse":[{"matcher":"mcp__exchange__.*","hooks":[]}]}`
+	const both = `{"serverName":"exchange"},{"serverName":"claude-exchange"}],"hooks":{"PreToolUse":[{"matcher":"mcp__claude-exchange__.*","hooks":[]}]}`
+	projects := func(list string) string { return `,"projects":{"/x":{"disabledMcpServers":[` + list + `]}}}` }
+	writeFile(t, path, settings("exchange", former))
+	writeFile(t, h.claudeJSON, strings.TrimSuffix(servers(`"exchange":`+entry(h.env.FormerBins[0])), "}")+projects(`"exchange"`))
+	report := func() (sync, doc, session string) {
+		lines, _ := h.sync()
+		var out bytes.Buffer
+		_ = doctor(h.env, &out, h.run, "linux")
+		return strings.Join(lines, "\n"), out.String(), namesLine(h.env, "startup")
+	}
+	sync, doc, session := report()
+	if got := h.compact(t, path); got != settings("claude-exchange", former) {
+		t.Errorf("settings are %s", got)
+	}
+	for _, where := range []string{"allowedMcpServers in " + path, "a matcher of hooks.PreToolUse in " + path, "disabledMcpServers of the project /x in " + h.claudeJSON} {
+		for what, text := range map[string]string{"sync": sync, "doctor": doc, "session": session} {
+			if !strings.Contains(text, where) {
+				t.Errorf("%s does not name %s:\n%s", what, where, text)
+			}
+		}
+	}
+	writeFile(t, path, settings("claude-exchange", both))
+	writeFile(t, h.claudeJSON, strings.TrimSuffix(servers(`"claude-exchange":`+entry(h.env.LocalBin)), "}")+projects(`"exchange","claude-exchange"`))
+	if sync, doc, _ := report(); strings.Contains(sync+doc, "McpServers") || strings.Contains(sync+doc, "matcher") {
+		t.Errorf("after the change:\n%s\n%s", sync, doc)
+	}
+
+	// The skill and the server are somebody else's.
+	h = newEarlierHost(t, "linux")
+	writeFile(t, filepath.Join(formerSkillDir(h.env), "SKILL.md"), mailSkill)
+	writeFile(t, h.claudeJSON, strings.TrimSuffix(servers(`"exchange":`+mailServer), "}")+projects(`"exchange"`))
+	path = filepath.Join(h.claudeDir, "settings.json")
+	writeFile(t, path, settings("exchange", former))
+	if lines, _ := h.sync(); h.read(path) != settings("exchange", former) || strings.Contains(strings.Join(lines, ""), "McpServers") {
+		t.Errorf("%q\n%s", lines, h.read(path))
+	}
+}
+
+// The variables from before 1.4.0 do nothing; those in our MCP entry move, the
+// others are named.
+func TestMigrateVariables(t *testing.T) {
+	h := newEarlierHost(t, "linux")
+	writeFile(t, h.claudeJSON, servers(`"exchange":`+strings.Replace(entry(h.env.FormerBins[0]), `"A":"b"`, `"CX_CLAUDE_DIR":"/other","CX_APIKEY":"k","A":"b"`, 1)))
+	t.Setenv("CX_HOST", "laptop")
+	t.Setenv("CX_CLAUDE_DIR", "/other") // the test sets the present one
+	const told = "the variable CX_HOST has no effect any more; it is CLAUDE_EXCHANGE_HOST now"
+	lines, _ := h.sync()
+	var out bytes.Buffer
+	_ = doctor(h.env, &out, h.run, "linux")
+	for what, text := range map[string]string{"sync": strings.Join(lines, "\n"), "doctor": out.String(), "session": namesLine(h.env, "startup")} {
+		if !strings.Contains(text, told) || strings.Contains(text, "CX_CLAUDE_DIR") {
+			t.Errorf("%s:\n%s", what, text)
+		}
+	}
+	if got := h.read(h.claudeJSON); !strings.Contains(got, `"env":{"CLAUDE_EXCHANGE_CLAUDE_DIR":"/other","CX_APIKEY":"k","A":"b"}`) {
+		t.Errorf("the entry is %s", got)
+	}
+}

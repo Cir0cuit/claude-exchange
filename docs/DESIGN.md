@@ -1452,7 +1452,9 @@ there, so a run that was stopped is finished by the next one:
    the scheduled task is made again for `claude-exchangew.exe`; one that was
    switched off stays off.
 4. The skill: the present one is installed, the former folder moves to `<state
-   dir>/former-skill`, because the user may have changed it.
+   dir>/former-skill`, because the user may have changed it. Then
+   `Skill(exchange…)` in the permission rules and `exchange` in `skillOverrides`
+   get the present name, so a skill that was denied or switched off stays that.
 5. The MCP server and the permission rules for its tools in `settings.json` and
    `settings.local.json` of the Claude dir (`install/rename.go`). First each rule
    gets its other names beside it: `mcp__exchange__exchange_<tool>` also
@@ -1466,9 +1468,16 @@ there, so a run that was stopped is finished by the next one:
    hand. When another program is the server `exchange`, no rule changes; when
    another one is `claude-exchange`, no rule gets that name. `claude-exchange
    install` changes the rules the same way before it removes the former entry.
+   Variables from before 1.4.0 (`CX_CLAUDE_DIR` …) in the entry's `env` get their
+   present names.
 
 What cannot be moved stays as it is and works; `names.json` in the state dir
 holds it with the command to run, for example when there is no claude command.
+It also holds what only the user can change (`by_hand`): `allowedMcpServers`,
+`deniedMcpServers`, matchers of hooks, and the lists of MCP servers of the
+projects in `.claude.json` that name `exchange` and not `claude-exchange`. A `CX_…` variable
+of ours that is set, while the present one is not, is named as long as the host
+has the former program or `names.json`.
 `claude-exchange doctor` prints it. The first `startup` or `resume` after a move
 says once, in one line, what the names are now and what is left; `compact` and
 `clear` happen in a session that still has the former server.

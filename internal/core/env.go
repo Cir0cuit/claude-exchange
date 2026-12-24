@@ -158,6 +158,28 @@ func LoadWithin(wait time.Duration) (*Env, error) {
 	return e, nil
 }
 
+// formerVarNames are the variables that versions before 1.4.0 read, without
+// CX_ in front. Other programs have variables with CX_ too.
+var formerVarNames = []string{"HOME", "CONFIG_DIR", "STATE_DIR", "HOST", "CLAUDE_DIR", "CLAUDE_JSON", "SCRATCH", "SHARE", "NOW"}
+
+// PresentVar is the present name of a variable that versions before 1.4.0 read.
+func PresentVar(name string) (string, bool) {
+	rest, ok := strings.CutPrefix(name, "CX_")
+	return "CLAUDE_EXCHANGE_" + rest, ok && slices.Contains(formerVarNames, rest)
+}
+
+// FormerVars are the variables of that kind that are set here while the present
+// one is not.
+func FormerVars() []string {
+	var out []string
+	for _, n := range formerVarNames {
+		if os.Getenv("CX_"+n) != "" && os.Getenv("CLAUDE_EXCHANGE_"+n) == "" {
+			out = append(out, "CX_"+n)
+		}
+	}
+	return out
+}
+
 // findHome fills Home and Isolated.
 func (e *Env) findHome() error {
 	if h := os.Getenv("CLAUDE_EXCHANGE_HOME"); h != "" {

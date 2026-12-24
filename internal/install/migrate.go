@@ -43,6 +43,8 @@ type namesRecord struct {
 	// ours. After it is gone, nothing else proves whom the rules for all of
 	// its tools are about.
 	Server bool `json:"server,omitempty"`
+	// ByHand is what only the user can change.
+	ByHand []string `json:"by_hand,omitempty"`
 }
 
 func namesPath(env *core.Env) string { return filepath.Join(env.StateDir, namesFile) }
@@ -88,8 +90,8 @@ func Migrate(env *core.Env) []string {
 // mover carries one run of Migrate.
 type mover struct {
 	*installer
-	rec        *namesRecord
-	done, left []string
+	rec                *namesRecord
+	done, left, byHand []string
 }
 
 func (m *mover) moved(format string, args ...any) {
@@ -137,7 +139,7 @@ func (in *installer) migrate() []string {
 	if len(m.done) > 0 || rec.Moved.IsZero() || rec.Moved.After(now) {
 		rec.Moved = now.UTC()
 	}
-	rec.Left = m.left
+	rec.Left, rec.ByHand = m.left, m.byHand
 	if hasFormer && len(m.left) == 0 && now.Sub(rec.Moved) >= formerProgramStays {
 		m.dropFormer()
 		hasFormer = m.hasFormer()
@@ -146,9 +148,9 @@ func (in *installer) migrate() []string {
 		rec.Told = rec.Told || latest.Told
 	}
 	switch {
-	case !hasFormer && len(rec.Left) == 0 && rec.Told:
+	case !hasFormer && len(rec.Left)+len(rec.ByHand) == 0 && rec.Told:
 		_ = os.Remove(namesPath(env))
-	case !recorded || rec.Server != before.Server || !rec.Moved.Equal(before.Moved) || !slices.Equal(rec.Left, before.Left):
+	case !recorded || rec.Server != before.Server || !rec.Moved.Equal(before.Moved) || !slices.Equal(rec.Left, before.Left) || !slices.Equal(rec.ByHand, before.ByHand):
 		if err := rec.save(env); err != nil {
 			m.keep("%v", err)
 		}
@@ -157,6 +159,9 @@ func (in *installer) migrate() []string {
 	lines := m.done
 	for _, l := range m.left {
 		lines = append(lines, "Still under the former name: "+l)
+	}
+	for _, l := range append(m.byHand, formerVars()...) {
+		lines = append(lines, "Change by hand: "+l)
 	}
 	return lines
 }
@@ -170,6 +175,7 @@ func (m *mover) parts() []func() bool {
 		part(m.moveHooks),
 		part(m.moveScheduler),
 		part(m.moveSkill),
+		part(m.moveSkillSettings),
 		part(m.moveServer),
 		part(m.findUses),
 	}
@@ -408,6 +414,21 @@ func (m *mover) moveSkill() {
 	m.moved("the skill is /%s; the folder %s is now %s", ours.Name, former, to)
 }
 
+// moveSkillSettings changes the name of the skill in the settings, so that one
+// that is denied or switched off stays that.
+func (m *mover) moveSkillSettings() {
+	if !m.skillMoved() {
+		return
+	}
+	changed, err := m.editUserSettings(presentSkill)
+	if err != nil {
+		m.keep("the settings about the skill: %v", err)
+	}
+	for _, path := range changed {
+		m.moved("the skill in the settings of %s", path)
+	}
+}
+
 // setAside moves the skill folder dir into the state dir and returns where it
 // is now. Nobody can tell whether the user changed something in it, so it is
 // not deleted.
@@ -499,6 +520,11 @@ func (m *mover) moveServer() {
 	for _, p := range changed {
 		m.moved("the permission rules in %s", p)
 	}
+	if m.rec.Server {
+		for _, l := range m.serverLists() {
+			m.byHand = append(m.byHand, fmt.Sprintf("%s names the MCP server %q, which is %q now; add the present name there", l, formerMCPName, mcpName))
+		}
+	}
 }
 
 // replaceServer registers our server under its present name in path, whose
@@ -512,6 +538,14 @@ func (m *mover) replaceServer(path string, servers *ojson.Object) bool {
 	add := mcpAddArgs(m.env.LocalBin)
 	def := servers.Object(formerMCPName)
 	def.Set("command", m.env.LocalBin)
+	if vars := def.Object("env"); vars != nil {
+		def.Set("env", renameKeys(vars, func(key string) string {
+			if present, ok := core.PresentVar(key); ok {
+				return present
+			}
+			return key
+		}))
+	}
 	if text, err := ojson.MarshalCompact(def); err == nil {
 		add[len(add)-1] = string(text)
 	}
@@ -624,7 +658,10 @@ func namesLine(env *core.Env, source string) string {
 		}
 	}
 	if len(rec.Left) > 0 {
-		line += " Not moved yet, tried again at every sync: " + strings.Join(rec.Left, "; ")
+		line += " Not moved yet, tried again at every sync: " + strings.Join(rec.Left, "; ") + "."
+	}
+	if byHand := append(rec.ByHand, formerVars()...); len(byHand) > 0 {
+		line += " To change by hand: " + strings.Join(byHand, "; ") + "."
 	}
 	return core.Truncate(oneLine(line), 2000)
 }

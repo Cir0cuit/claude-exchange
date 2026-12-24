@@ -425,6 +425,9 @@ func (in *installer) copySkill() {
 		in.fail("skill", err)
 	} else {
 		in.step("skill", "moved the skill with the former name to %s", to)
+		if _, err := in.editUserSettings(presentSkill); err != nil {
+			in.fail("skill", fmt.Errorf("its name in the settings: %v", err))
+		}
 	}
 }
 

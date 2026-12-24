@@ -1,6 +1,7 @@
 package install
 
 import (
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -208,4 +209,109 @@ func namesFormerProgram(v any) bool {
 		})
 	}
 	return false
+}
+
+// presentSkill gives our skill its present name in the permission rules and in
+// skillOverrides.
+func presentSkill(settings *ojson.Object) {
+	eachRule(settings, func(rule string) []string {
+		if rest, ok := strings.CutPrefix(rule, "Skill("+ours.FormerName); ok && rest != "" && strings.ContainsRune("): ", rune(rest[0])) {
+			return []string{"Skill(" + ours.Name + rest}
+		}
+		return []string{rule}
+	})
+	if o := settings.Object("skillOverrides"); o.Has(ours.FormerName) {
+		settings.Set("skillOverrides", renameKeys(o, func(key string) string {
+			if key == ours.FormerName {
+				return ours.Name
+			}
+			return key
+		}))
+	}
+}
+
+// renameKeys is o with other names for its members, in the same order. A name
+// that o has already keeps its value.
+func renameKeys(o *ojson.Object, name func(string) string) *ojson.Object {
+	out := ojson.NewObject()
+	for _, key := range o.Keys() {
+		if to := name(key); to == key || !(o.Has(to) || out.Has(to)) {
+			v, _ := o.Get(key)
+			out.Set(to, v)
+		}
+	}
+	return out
+}
+
+// skillMoved reports whether our skill has its present name now and the folder
+// with the former one was ours: it is in the state dir since.
+func (in *installer) skillMoved() bool {
+	if skillState(skillDir(in.env)) != mine || skillState(formerSkillDir(in.env)) != absent {
+		return false
+	}
+	kept, _ := filepath.Glob(filepath.Join(globQuote(in.env.StateDir), formerSkill+"*"))
+	return slices.ContainsFunc(kept, func(dir string) bool { return skillState(dir) == mine })
+}
+
+// serverLists names the lists of MCP servers and the matchers of hooks that have
+// the former name of our server and not the present one, and their files. They are the user's or
+// belong to Claude Code, which rewrites .claude.json while it runs, so they are
+// not changed.
+func (in *installer) serverLists() []string {
+	names := func(list []any) bool {
+		has := func(name string) bool {
+			return slices.ContainsFunc(list, func(v any) bool {
+				o, _ := v.(*ojson.Object)
+				return v == any(name) || o.String("serverName") == name
+			})
+		}
+		return has(formerMCPName) && !has(mcpName)
+	}
+	read := func(path string) *ojson.Object {
+		data, err := core.ReadFileShared(path)
+		if err != nil {
+			return nil
+		}
+		root, _ := ojson.ParseObject(data)
+		return root
+	}
+	var out []string
+	for _, path := range in.userSettings() {
+		root := read(path)
+		for _, key := range []string{"allowedMcpServers", "deniedMcpServers"} {
+			if names(root.Array(key)) {
+				out = append(out, key+" in "+path)
+			}
+		}
+		hooks := root.Object("hooks")
+		for _, event := range hooks.Keys() {
+			if slices.ContainsFunc(hooks.Array(event), func(v any) bool {
+				o, _ := v.(*ojson.Object)
+				m := o.String("matcher")
+				return strings.Contains(m, formerServerRule+"__") && !strings.Contains(m, serverRule+"__")
+			}) {
+				out = append(out, "a matcher of hooks."+event+" in "+path)
+			}
+		}
+	}
+	projects := read(in.env.ClaudeJSON).Object("projects")
+	for _, p := range projects.Keys() {
+		for _, key := range []string{"enabledMcpServers", "disabledMcpServers"} {
+			if names(projects.Object(p).Array(key)) {
+				out = append(out, key+" of the project "+p+" in "+in.env.ClaudeJSON)
+			}
+		}
+	}
+	return out
+}
+
+// formerVars names the variables from before 1.4.0 that are set here and that
+// no part of this version reads.
+func formerVars() []string {
+	var out []string
+	for _, name := range core.FormerVars() {
+		present, _ := core.PresentVar(name)
+		out = append(out, fmt.Sprintf("the variable %s has no effect any more; it is %s now", name, present))
+	}
+	return out
 }
