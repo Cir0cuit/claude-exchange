@@ -30,7 +30,13 @@ type Config struct {
 	ScratchDirs []string `json:"scratch_dirs"`
 	// Remote is the server this host syncs with, nil without one.
 	Remote *RemoteConfig `json:"remote,omitempty"`
+	// SelfUpdate set to false keeps the program and the skill of this host as
+	// they are when the exchange has other ones.
+	SelfUpdate *bool `json:"self_update,omitempty"`
 }
+
+// UpdatesItself reports whether this host takes the program on the exchange.
+func (c Config) UpdatesItself() bool { return c.SelfUpdate == nil || *c.SelfUpdate }
 
 // Env is the resolved environment of one cx invocation.
 type Env struct {

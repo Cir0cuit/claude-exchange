@@ -199,6 +199,21 @@ func TestSelfUpdateKeepsSkillWhenShareHasNone(t *testing.T) {
 	}
 }
 
+func TestSelfUpdateSwitchedOff(t *testing.T) {
+	te := newTestEnv(t)
+	writeFile(t, filepath.Join(te.configDir, "config.json"), `{"self_update": false}`)
+	env := te.load(t)
+	setVersion(t, "v1")
+	installed(t, te, env)
+	if up, err := selfUpdate(env, env.LocalBin, "linux", "amd64"); err != nil || up != (Updated{}) {
+		t.Errorf("updated = %+v, %v", up, err)
+	}
+	must(t, env.SaveConfig())
+	if te.load(t).Config.UpdatesItself() {
+		t.Error("saving the config switched it on again")
+	}
+}
+
 func TestSelfUpdateUnavailableShare(t *testing.T) {
 	te := newTestEnv(t)
 	t.Setenv("CX_SHARE", filepath.Join(t.TempDir(), "nothing"))

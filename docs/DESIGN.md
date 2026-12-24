@@ -70,7 +70,8 @@ Local config file `config.json`:
 ```
 
 A host with a server also has `remote` in it (§12). Without that, `cx` never
-starts ssh.
+starts ssh. `"self_update": false` keeps the program and the skill of this host
+as they are (§10).
 
 Empty `claude_dir` / `claude_json` / `scratch_dirs` mean the defaults:
 `$CLAUDE_CONFIG_DIR` or `~/.claude`; `~/.claude.json` (or
@@ -1324,7 +1325,14 @@ read-only comparison first, a write only when something differs. So a skill
 that changed on the share without a new version, or was edited or damaged
 here, is put right at the next session start or sync. Nothing is done
 while running from the share itself, when cx is not installed locally, or
-when the share announces a version it has no binary of for this OS.
+when the share announces a version it has no binary of for this OS, or with
+`"self_update": false` in the config.
+
+**Trust.** Nothing on the exchange is signed. Whoever can write to it, on a host
+or on the server, runs programs as the user on every host, and the hosts trust each
+other fully (`SECURITY.md`). Text of other hosts is still handled as text: names
+and sources in commands are quoted or refused, control characters are not printed,
+paths are checked before anything is written or removed.
 
 A copy on the share with the same time counts as the same program only when its
 content is the same too: all files of a release have the time of its commit.

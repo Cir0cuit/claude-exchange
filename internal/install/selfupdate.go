@@ -39,8 +39,8 @@ type Updated struct {
 // refreshes the installed skill whenever that differs from the share's,
 // also when the binary was already current, but only when the share says
 // its skill belongs to that version (<share>/skill/VERSION). It does nothing when running
-// from the share, when cx is not installed locally or when the share is
-// unavailable.
+// from the share, when cx is not installed locally, when the share is
+// unavailable or when the config has "self_update": false.
 func SelfUpdate(env *core.Env) (Updated, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -51,7 +51,7 @@ func SelfUpdate(env *core.Env) (Updated, error) {
 
 func selfUpdate(env *core.Env, exe, goos, goarch string) (Updated, error) {
 	var up Updated
-	if env.ShareRoot == "" {
+	if env.ShareRoot == "" || !env.Config.UpdatesItself() {
 		return up, nil
 	}
 	data, err := os.ReadFile(env.SharePath("bin", "VERSION"))
