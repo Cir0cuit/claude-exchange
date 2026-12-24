@@ -359,6 +359,11 @@ partition to do this.
   fix; explain it and ask before running anything that needs sudo or changes
   the system.
 
+- Update cx: when the user has a new release, unpack its archive in a folder
+  of its own and run `deploy` with the program in it, for example
+  `./cx-linux-amd64 deploy`. It puts the release on the exchange; every host
+  then updates itself at its next session start or sync.
+
 ## Exchange not available
 
 The tools then answer with a one-line reason. Do this:

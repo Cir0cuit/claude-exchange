@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -57,7 +58,9 @@ func runStatus(env *core.Env, _ args) (string, error) {
 		shareVer = strings.TrimSpace(string(data))
 	}
 	fmt.Fprintf(&b, "Versions: running cx %s; the exchange holds %s", core.Version, shareVer)
-	if shareVer != "none" && shareVer != core.Version {
+	if shareVer != "none" && shareVer != core.Version && !install.HasProgram(env) {
+		fmt.Fprintf(&b, " (without a program for %s/%s, so this host does not update)", runtime.GOOS, runtime.GOARCH)
+	} else if shareVer != "none" && shareVer != core.Version {
 		b.WriteString(" (the local copy updates itself at the next session start or sync)")
 	}
 	b.WriteString(".\n")

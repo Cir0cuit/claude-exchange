@@ -22,6 +22,11 @@ func shareBinary(shareRoot, prefix, goos, goarch string) string {
 	return filepath.Join(shareRoot, "bin", name)
 }
 
+// HasProgram reports whether the exchange holds a program for this platform.
+func HasProgram(env *core.Env) bool {
+	return core.Exists(shareBinary(env.ShareRoot, "cx", runtime.GOOS, runtime.GOARCH))
+}
+
 // Updated says what a self-update brought from the share.
 type Updated struct {
 	Binary bool // the local binary was replaced
@@ -138,15 +143,16 @@ func runningFrom(shareRoot, exe string) bool {
 	return core.InsideDir(resolve(shareRoot), resolve(exe)) || core.InsideDir(shareRoot, exe)
 }
 
-// sameFile reports whether dst already is a copy of src: same size and
-// modification time (CopyFile keeps the mtime), or the very same file.
+// sameFile reports whether dst already is a copy of src: the very same file,
+// or same modification time (CopyFile keeps it) and content. The time alone
+// says too little: every file of a release has the time of its commit.
 func sameFile(src, dst string) bool {
 	s, err1 := os.Stat(src)
 	d, err2 := os.Stat(dst)
 	if err1 != nil || err2 != nil {
 		return false
 	}
-	return os.SameFile(s, d) || (s.Size() == d.Size() && s.ModTime().Equal(d.ModTime()))
+	return os.SameFile(s, d) || (s.ModTime().Equal(d.ModTime()) && sameContent(src, dst))
 }
 
 // replaceBinary copies src over dst unless dst already is a copy. On Windows
@@ -207,17 +213,23 @@ func globQuote(p string) string {
 	return strings.NewReplacer("[", "[[]", "*", "[*]", "?", "[?]").Replace(p)
 }
 
-// syncDir makes dst an exact copy of the regular files under src: new or
-// changed files are copied, files and folders that src does not have are
-// removed. It returns the number of files copied or removed.
+// syncDir is syncFS for a folder on disk.
 func syncDir(src, dst string, dryRun bool) (int, error) {
+	return syncFS(os.DirFS(src), src, dst, dryRun)
+}
+
+// syncFS makes dst an exact copy of the regular files in src: new or changed
+// files are written, files and folders that src does not have are removed.
+// It returns the number of files written or removed. from names src in
+// errors.
+func syncFS(src fs.FS, from, dst string, dryRun bool) (int, error) {
 	want := map[string]bool{}
 	changes := 0
-	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(src, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(src, path)
+		rel := filepath.FromSlash(path)
 		if d.IsDir() || !d.Type().IsRegular() {
 			if d.IsDir() {
 				want[rel] = true
@@ -225,21 +237,28 @@ func syncDir(src, dst string, dryRun bool) (int, error) {
 			return nil
 		}
 		want[rel] = true
+		data, err := fs.ReadFile(src, path)
+		if err != nil {
+			return err
+		}
 		target := filepath.Join(dst, rel)
-		if sameContent(path, target) {
-			return nil
+		if st, err := os.Lstat(target); err == nil && st.Mode().IsRegular() && st.Size() == int64(len(data)) {
+			if old, err := os.ReadFile(target); err == nil && bytes.Equal(old, data) {
+				return nil
+			}
 		}
 		changes++
 		if dryRun {
 			return nil
 		}
-		if err := core.CopyFile(path, target); err != nil {
-			return err
+		perm := fs.FileMode(0o644)
+		if info, err := d.Info(); err == nil {
+			perm |= info.Mode().Perm() & 0o111
 		}
-		return os.Chmod(target, 0o644|(fileMode(path)&0o111))
+		return core.AtomicWrite(target, data, perm)
 	})
 	if err != nil {
-		return changes, fmt.Errorf("cannot copy %s: %w", src, err)
+		return changes, fmt.Errorf("cannot copy the skill from %s: %w", from, err)
 	}
 	var extra []string
 	_ = filepath.WalkDir(dst, func(path string, d fs.DirEntry, err error) error {
@@ -265,13 +284,6 @@ func syncDir(src, dst string, dryRun bool) (int, error) {
 		}
 	}
 	return changes, nil
-}
-
-func fileMode(path string) fs.FileMode {
-	if st, err := os.Stat(path); err == nil {
-		return st.Mode().Perm()
-	}
-	return 0
 }
 
 func sameContent(a, b string) bool {

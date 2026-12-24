@@ -1,0 +1,188 @@
+package install
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/Cir0cuit/claude-exchange/internal/core"
+	"github.com/Cir0cuit/claude-exchange/skill"
+)
+
+// releasePrograms are the programs of a release, one for each platform cx is
+// built for, plus the windowless twin that the Windows scheduled task runs.
+var releasePrograms = []string{"cx-linux-amd64", "cx-linux-arm64", "cx-windows-amd64.exe", "cxw-windows-amd64.exe"}
+
+// releaseDocs go to the top of the exchange when the release has them.
+var releaseDocs = []string{"INSTALL.md", "README.md", "LICENSE"}
+
+const deployLock = "deploy"
+
+// release is an unpacked release archive.
+type release struct{ dir, version string }
+
+// openRelease checks that dir holds a complete release.
+func openRelease(dir string) (release, error) {
+	r := release{dir: dir}
+	missing := func(name string) error {
+		return fmt.Errorf("%s is not a release of cx: it has no %s; unpack a release archive and run its cx deploy, or name the unpacked folder with --from DIR", dir, name)
+	}
+	for _, name := range append([]string{"VERSION", "skill/exchange/SKILL.md"}, releasePrograms...) {
+		if st, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); err != nil || !st.Mode().IsRegular() {
+			return r, missing(name)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "VERSION"))
+	if err != nil {
+		return r, fmt.Errorf("cannot read the version of the release: %w", err)
+	}
+	r.version = strings.TrimSpace(string(data))
+	if r.version == "" || strings.ContainsAny(r.version, " \t\r\n") {
+		return r, fmt.Errorf("%s holds no version", filepath.Join(dir, "VERSION"))
+	}
+	return r, nil
+}
+
+// Deploy runs `cx deploy` (DESIGN §10): it puts the release that the folder
+// from holds ("" means the folder of the running program) onto the exchange.
+// The other hosts update themselves from there.
+func Deploy(env *core.Env, from string, w io.Writer) error {
+	if err := env.RequireShare(); err != nil {
+		return err
+	}
+	rel, err := findRelease(env, from, "")
+	if err != nil {
+		return err
+	}
+	if err := deploy(env, rel, w); err != nil {
+		return err
+	}
+	fmt.Fprintln(w, "Every host updates itself at its next session start or sync.")
+	return nil
+}
+
+// findRelease opens the release in from, or in the folder of the program exe
+// ("" means the running one).
+func findRelease(env *core.Env, from, exe string) (release, error) {
+	if from == "" {
+		if exe == "" {
+			var err error
+			if exe, err = os.Executable(); err != nil {
+				return release{}, fmt.Errorf("cannot find the running program: %w", err)
+			}
+		}
+		if r, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = r
+		}
+		from = filepath.Dir(exe)
+	} else {
+		from = userPath(env, from)
+	}
+	if env.ShareRoot != "" && runningFrom(env.ShareRoot, from) {
+		return release{}, fmt.Errorf("%s is on the exchange already; unpack a release elsewhere and run its cx deploy, or name that folder with --from DIR", from)
+	}
+	return openRelease(from)
+}
+
+// userPath makes a path given on the command line absolute.
+func userPath(env *core.Env, p string) string {
+	p = core.NativePath(core.ExpandHome(p, env.Home))
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
+}
+
+// deploy copies rel to the exchange. The other hosts update when bin/VERSION
+// changes, so that comes last. skill/VERSION is written before the skill:
+// from then until bin/VERSION says the same, no host takes the skill, so none
+// gets the new skill with the old program. A deploy that stops anywhere
+// leaves every host with what it has.
+func deploy(env *core.Env, rel release, w io.Writer) error {
+	step := func(name, format string, args ...any) {
+		fmt.Fprintf(w, "%-10s %s\n", name+":", fmt.Sprintf(format, args...))
+	}
+	unlock, err := core.ShareLock(env, deployLock)
+	if errors.Is(err, core.ErrLocked) {
+		return fmt.Errorf("another deploy is running: %w", err)
+	}
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	bin, skillTo := env.SharePath("bin"), env.SharePath("skill", "exchange")
+	for _, dir := range []string{bin, skillTo} {
+		if err := core.MkdirShare(dir); err != nil {
+			return err
+		}
+	}
+	for _, name := range releasePrograms {
+		dst := filepath.Join(bin, name)
+		// The Windows program can be the one that runs from the exchange
+		// right now; replaceBinary moves it aside.
+		if _, err := replaceBinary(filepath.Join(rel.dir, name), dst, runtime.GOOS); err != nil {
+			return err
+		}
+		core.SharePerm(dst)
+	}
+	step("programs", "%s", bin)
+
+	var docs []string
+	for _, name := range releaseDocs {
+		src := filepath.Join(rel.dir, name)
+		if !core.Exists(src) {
+			continue
+		}
+		if err := core.CopyFile(src, env.SharePath(name)); err != nil {
+			return err
+		}
+		core.SharePerm(env.SharePath(name))
+		docs = append(docs, name)
+	}
+	if len(docs) > 0 {
+		step("documents", "%s", strings.Join(docs, ", "))
+	}
+
+	version := []byte(rel.version + "\n")
+	if err := core.AtomicWrite(env.SharePath("skill", "VERSION"), version, 0o666); err != nil {
+		return err
+	}
+	if _, err := syncDir(filepath.Join(rel.dir, "skill", "exchange"), skillTo, false); err != nil {
+		return err
+	}
+	_ = filepath.WalkDir(skillTo, func(path string, _ fs.DirEntry, err error) error {
+		if err == nil {
+			core.SharePerm(path)
+		}
+		return nil
+	})
+	step("skill", "%s", skillTo)
+
+	versionFile := filepath.Join(bin, "VERSION")
+	old, _ := os.ReadFile(versionFile)
+	if err := core.AtomicWrite(versionFile, version, 0o666); err != nil {
+		return err
+	}
+	if was := strings.TrimSpace(string(old)); was != "" && was != rel.version {
+		step("version", "%s, before that %s", rel.version, was)
+	} else {
+		step("version", "%s", rel.version)
+	}
+	return nil
+}
+
+// skillSource is where an install takes the skill from: the exchange, or the
+// program itself when the exchange has none.
+func skillSource(env *core.Env) (src fs.FS, from string) {
+	dir := env.SharePath("skill", "exchange")
+	if core.Exists(filepath.Join(dir, "SKILL.md")) {
+		return os.DirFS(dir), dir
+	}
+	return skill.Exchange(), "this program"
+}

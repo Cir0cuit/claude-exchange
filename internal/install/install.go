@@ -16,7 +16,7 @@ import (
 	"github.com/Cir0cuit/claude-exchange/internal/mirror"
 )
 
-// Options are the flags of `cx install` and `cx uninstall`.
+// Options are the flags of `cx init`, `cx install` and `cx uninstall`.
 type Options struct {
 	Host        string // --host: explicit host name
 	Share       string // --share: share root
@@ -110,12 +110,23 @@ func Install(opts Options, w io.Writer) error {
 }
 
 func (in *installer) install() error {
-	if in.opts.DryRun {
-		fmt.Fprintln(in.w, "Dry run: nothing is written and no command is run.")
-	}
+	in.begin()
 	if err := in.resolveShare(); err != nil {
 		return err
 	}
+	return in.setUpHost()
+}
+
+func (in *installer) begin() {
+	if in.opts.DryRun {
+		fmt.Fprintln(in.w, "Dry run: nothing is written and no command is run.")
+	}
+}
+
+// setUpHost is every step after the exchange is known. The step before it,
+// resolveShare or createExchange, leaves a usable share root in in.env,
+// wherever it takes that from; nothing here asks how it got there.
+func (in *installer) setUpHost() error {
 	if err := in.resolveHost(); err != nil {
 		return err
 	}
@@ -144,10 +155,15 @@ func (in *installer) resolveShare() error {
 	share := ""
 	switch {
 	case in.opts.Share != "":
-		if !core.IsShareRoot(in.opts.Share) {
-			return fmt.Errorf("%s is not an exchange: it has no %s file", in.opts.Share, core.MarkerFile)
+		share = userPath(in.env, in.opts.Share)
+		is, answered := core.LookAtShare(share, core.ShareWait)
+		if !answered {
+			return core.NoAnswer(share)
 		}
-		share = in.opts.Share
+		if !is {
+			return fmt.Errorf("%s is not an exchange: it has no %s file; to create one there, run cx init --share %s",
+				share, core.MarkerFile, quoteIfNeeded(share))
+		}
 	default:
 		if s, err := core.FindShareUp(in.exe); err == nil {
 			share = s
@@ -266,7 +282,13 @@ func (in *installer) writeConfig() error {
 func (in *installer) copyBinary() error {
 	pairs := [][2]string{{in.exe, in.env.LocalBin}}
 	if in.goos == "windows" && in.env.LocalBinW != "" {
-		pairs = append(pairs, [2]string{shareBinary(in.env.ShareRoot, "cxw", in.goos, runtime.GOARCH), in.env.LocalBinW})
+		src := shareBinary(in.env.ShareRoot, "cxw", in.goos, runtime.GOARCH)
+		if !core.Exists(src) { // a dry run of cx init, or an incomplete exchange
+			if beside := filepath.Join(filepath.Dir(in.exe), filepath.Base(src)); core.Exists(beside) {
+				src = beside
+			}
+		}
+		pairs = append(pairs, [2]string{src, in.env.LocalBinW})
 	}
 	for _, p := range pairs {
 		src, dst := p[0], p[1]
@@ -290,13 +312,8 @@ func (in *installer) copyBinary() error {
 }
 
 func (in *installer) copySkill() {
-	src := in.env.SharePath("skill", "exchange")
-	if !core.Exists(src) {
-		in.step("skill", "%s is missing on the exchange; skipped", src)
-		in.problems = append(in.problems, "skill")
-		return
-	}
-	n, err := syncDir(src, skillDir(in.env), in.opts.DryRun)
+	src, from := skillSource(in.env)
+	n, err := syncFS(src, from, skillDir(in.env), in.opts.DryRun)
 	switch {
 	case err != nil:
 		in.fail("skill", err)

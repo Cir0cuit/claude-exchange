@@ -94,7 +94,9 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 	}
 	if shareOK {
 		if data, err := os.ReadFile(env.SharePath("bin", "VERSION")); err == nil {
-			if v := strings.TrimSpace(string(data)); v != "" && v != core.Version {
+			if v := strings.TrimSpace(string(data)); v != "" && v != core.Version && !HasProgram(env) {
+				c.warn("the exchange has version %s, but no program for %s/%s, so this host stays at %s; deploy a complete release", v, goos, runtime.GOARCH, core.Version)
+			} else if v != "" && v != core.Version {
 				c.warn("the exchange has version %s, this program is %s; the next session start or sync updates it", v, core.Version)
 			}
 		}

@@ -32,7 +32,13 @@ Usage: cx <command> [--key value]… [--flag]
 Exchange commands (the same as the exchange_* MCP tools):
   ` + strings.Join(app.Commands(), ", ") + `
 Setup and plumbing:
-  install [--host NAME] [--share PATH] [--no-scheduler] [--dry-run]
+  init --share PATH [--host NAME] [--no-scheduler] [--dry-run]
+             create a new exchange in a folder and install this host
+  install [--share PATH] [--host NAME] [--no-scheduler] [--dry-run]
+             join an exchange that exists
+  deploy [--from DIR]
+             put the release in DIR (default: the folder of this program) on
+             the exchange; every host then updates itself
   uninstall [--dry-run]
   doctor     check config, exchange, hooks, MCP registration and scheduler
   mcp        run the stdio MCP server
@@ -73,8 +79,12 @@ func run(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return fail(stderr, err)
 		}
 		return 0
+	case "init":
+		return runSetup("init", install.Init, rest, stdout, stderr)
 	case "install":
-		return runInstall(rest, stdout, stderr)
+		return runSetup("install", install.Install, rest, stdout, stderr)
+	case "deploy":
+		return runDeploy(rest, stdout, stderr)
 	case "uninstall":
 		fs := newFlags("uninstall", stderr)
 		dry := fs.Bool("dry-run", false, "show what would be removed")
@@ -191,14 +201,21 @@ func runReview(argv []string, stdout, stderr io.Writer) int {
 	return review.Run(env, opt, stdout)
 }
 
-func runInstall(argv []string, stdout, stderr io.Writer) int {
-	fs := newFlags("install", stderr)
+// runSetup is cx init and cx install: the same options, another first step.
+func runSetup(name string, setUp func(install.Options, io.Writer) error, argv []string, stdout, stderr io.Writer) int {
+	fs := newFlags(name, stderr)
 	opts := install.Options{}
+	share := "folder of the exchange (the one holding .cx-root)"
+	if name == "init" {
+		share = "empty or new folder for the exchange, which every host can reach"
+	}
 	fs.StringVar(&opts.Host, "host", "", "name of this host on the exchange (default: the operating system, e.g. fedora)")
-	fs.StringVar(&opts.Share, "share", "", "folder of the exchange (the one holding .cx-root)")
+	fs.StringVar(&opts.Share, "share", "", share)
 	fs.BoolVar(&opts.NoScheduler, "no-scheduler", false, "do not install the periodic sync")
 	fs.BoolVar(&opts.DryRun, "dry-run", false, "show what would be done")
-	if parseFlags(fs, argv, stderr) != nil {
+	if err := parseFlags(fs, argv, stderr); errors.Is(err, flag.ErrHelp) {
+		return 0
+	} else if err != nil {
 		return 1
 	}
 	opts.Status = func(env *core.Env) string {
@@ -208,7 +225,25 @@ func runInstall(argv []string, stdout, stderr io.Writer) int {
 		}
 		return out
 	}
-	if err := install.Install(opts, stdout); err != nil {
+	if err := setUp(opts, stdout); err != nil {
+		return fail(stderr, err)
+	}
+	return 0
+}
+
+func runDeploy(argv []string, stdout, stderr io.Writer) int {
+	fs := newFlags("deploy", stderr)
+	from := fs.String("from", "", "folder of an unpacked release (default: the folder of this program)")
+	if err := parseFlags(fs, argv, stderr); errors.Is(err, flag.ErrHelp) {
+		return 0
+	} else if err != nil {
+		return 1
+	}
+	env, err := core.Load()
+	if err != nil {
+		return fail(stderr, err)
+	}
+	if err := install.Deploy(env, *from, stdout); err != nil {
 		return fail(stderr, err)
 	}
 	return 0

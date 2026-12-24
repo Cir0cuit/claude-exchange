@@ -1,323 +1,245 @@
-//go:build !windows
-
 package install
 
 import (
+	"bytes"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Cir0cuit/claude-exchange/internal/core"
+	"github.com/Cir0cuit/claude-exchange/skill"
 )
 
-// These tests run the real build.sh on a small made-up tree. Self-update
-// depends on what it promises: the other hosts update when bin/VERSION
-// changes, so VERSION must be the last thing a deploy writes.
-
-// buildTree is a copy of build.sh with just enough around it to build and
-// deploy, plus stand-ins for the programs whose calls the tests watch.
-type buildTree struct {
-	dir   string // the source tree with build.sh
-	share string // a share root
-	log   string // one line per watched call
-	env   []string
-}
-
-// stub writes a stand-in program into dir.
-func stub(t *testing.T, dir, name, script string) {
+// newRelease unpacks a made-up release and returns its folder.
+func newRelease(t *testing.T, version string) string {
 	t.Helper()
-	path := filepath.Join(dir, name)
-	writeFile(t, path, "#!/bin/sh\n"+script)
-	must(t, os.Chmod(path, 0o755))
+	dir := filepath.Join(t.TempDir(), "claude-exchange")
+	for _, name := range releasePrograms {
+		writeFile(t, filepath.Join(dir, name), version+" "+name)
+	}
+	writeFile(t, filepath.Join(dir, "VERSION"), version+"\n")
+	writeFile(t, filepath.Join(dir, "skill", "exchange", "SKILL.md"), "skill "+version+"\n")
+	writeFile(t, filepath.Join(dir, "INSTALL.md"), "install "+version+"\n")
+	writeFile(t, filepath.Join(dir, "LICENSE"), "licence\n")
+	return dir
 }
 
-func newBuildTree(t *testing.T) *buildTree {
-	t.Helper()
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skip("bash is not installed")
-	}
-	realMv, err := exec.LookPath("mv")
-	if err != nil {
-		t.Skip("mv is not installed")
-	}
-	script, err := os.ReadFile(filepath.Join("..", "..", "build.sh"))
-	must(t, err)
-
-	root := t.TempDir()
-	bt := &buildTree{
-		dir:   filepath.Join(root, "tree"),
-		share: filepath.Join(root, "share", "claude-exchange"),
-		log:   filepath.Join(root, "calls.log"),
-	}
-	writeFile(t, filepath.Join(bt.dir, "build.sh"), string(script))
-	for path, content := range map[string]string{
-		"go.mod":                  "module github.com/Cir0cuit/claude-exchange\n",
-		"cmd/cx/main.go":          "package main\n",
-		"internal/core/x.go":      "package core\n",
-		"LICENSE":                 "licence\n",
-		"docs/INSTALL.md":         "install v2\n",
-		"docs/README.md":          "readme v2\n",
-		"skill/exchange/SKILL.md": "skill v2\n",
-	} {
-		writeFile(t, filepath.Join(bt.dir, filepath.FromSlash(path)), content)
-	}
-	for path, content := range map[string]string{
-		".cx-root":                "1",
-		"bin/VERSION":             "1.1.1\n",
-		"bin/cx-linux-amd64":      "binary v1",
-		"skill/exchange/SKILL.md": "skill v1\n",
-		"skill/exchange/gone.md":  "removed upstream\n",
-		"hosts/other/host.json":   "{}\n",
-	} {
-		writeFile(t, filepath.Join(bt.share, filepath.FromSlash(path)), content)
-	}
-
-	// mv is how every file and folder reaches its place on the share. The
-	// stand-in notes each call, can be told to fail for one target, and
-	// then does the real move.
-	bin := filepath.Join(root, "stubs")
-	stub(t, bin, "mv", `for last; do :; done
-echo "mv $last" >>"$CX_TEST_LOG"
-if [ -n "$CX_TEST_FAIL_MV" ] && [ "$last" = "$CX_TEST_FAIL_MV" ]; then
-    echo "mv: made to fail for $last" >&2
-    exit 1
-fi
-exec "`+realMv+`" "$@"
-`)
-	// go: "version" prints a line; "build" notes its arguments and whether
-	// dist/VERSION exists at that moment, then creates the output file.
-	stub(t, bin, "go", `if [ "$1" = version ]; then echo "go version stand-in"; exit 0; fi
-out=
-prev=
-for a; do
-    if [ "$prev" = "-o" ]; then out=$a; fi
-    prev=$a
-done
-state=absent
-if [ -e dist/VERSION ]; then state=present; fi
-echo "go VERSION-$state $*" >>"$CX_TEST_LOG"
-if [ -n "$CX_TEST_FAIL_GO" ] && [ "$out" = "$CX_TEST_FAIL_GO" ]; then
-    echo "go: made to fail for $out" >&2
-    exit 1
-fi
-echo "built" >"$out"
-`)
-	bt.env = append(os.Environ(),
-		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"CX_TEST_LOG="+bt.log,
-		"GO=", // the stand-in on PATH, whatever this shell has set
-	)
-	return bt
-}
-
-// dist puts a finished build of the given version into the tree.
-func (bt *buildTree) dist(t *testing.T, version string) {
-	t.Helper()
-	for _, f := range []string{"cx-linux-amd64", "cx-windows-amd64.exe", "cxw-windows-amd64.exe"} {
-		writeFile(t, filepath.Join(bt.dir, "dist", f), "binary v2 "+f)
-	}
-	writeFile(t, filepath.Join(bt.dir, "dist", "VERSION"), version+"\n")
-}
-
-// run runs build.sh with args; extra are more environment settings.
-func (bt *buildTree) run(t *testing.T, extra []string, args ...string) (string, error) {
-	t.Helper()
-	cmd := exec.Command("bash", append([]string{filepath.Join(bt.dir, "build.sh")}, args...)...)
-	cmd.Dir = t.TempDir() // build.sh must not depend on the working folder
-	cmd.Env = append(append([]string{}, bt.env...), extra...)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
-}
-
-// calls returns the logged calls that start with prefix, without it.
-func (bt *buildTree) calls(t *testing.T, prefix string) []string {
-	t.Helper()
-	data, err := os.ReadFile(bt.log)
-	if err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	var out []string
-	for _, line := range strings.Split(string(data), "\n") {
-		if rest, ok := strings.CutPrefix(line, prefix); ok {
-			out = append(out, rest)
-		}
-	}
-	return out
-}
-
-func TestDeployWritesVersionLast(t *testing.T) {
-	bt := newBuildTree(t)
-	bt.dist(t, "1.1.2")
-	out, err := bt.run(t, nil, "deploy", bt.share)
-	if err != nil {
-		t.Fatalf("deploy failed: %v\n%s", err, out)
-	}
-
+func TestDeploy(t *testing.T) {
+	te := newTestEnv(t)
+	env := te.load(t)
+	writeFile(t, filepath.Join(te.share, "skill", "exchange", "gone.md"), "removed upstream\n")
+	writeFile(t, filepath.Join(te.share, "README.md"), "older readme\n")
+	var out bytes.Buffer
+	must(t, Deploy(env, newRelease(t, "3.0.0"), &out))
 	for path, want := range map[string]string{
-		"bin/VERSION":                 "1.1.2\n",
-		"bin/cx-linux-amd64":          "binary v2 cx-linux-amd64",
-		"bin/cx-windows-amd64.exe":    "binary v2 cx-windows-amd64.exe",
-		"bin/cxw-windows-amd64.exe":   "binary v2 cxw-windows-amd64.exe",
-		"skill/exchange/SKILL.md":     "skill v2\n",
-		"skill/VERSION":               "1.1.2\n",
-		"INSTALL.md":                  "install v2\n",
-		"README.md":                   "readme v2\n",
-		"src/build.sh":                readFile(t, filepath.Join(bt.dir, "build.sh")),
-		"src/LICENSE":                 "licence\n",
-		"src/skill/exchange/SKILL.md": "skill v2\n",
-		"hosts/other/host.json":       "{}\n",
+		"bin/VERSION":               "3.0.0\n",
+		"bin/cx-linux-amd64":        "3.0.0 cx-linux-amd64",
+		"bin/cx-linux-arm64":        "3.0.0 cx-linux-arm64",
+		"bin/cx-windows-amd64.exe":  "3.0.0 cx-windows-amd64.exe",
+		"bin/cxw-windows-amd64.exe": "3.0.0 cxw-windows-amd64.exe",
+		"skill/VERSION":             "3.0.0\n",
+		"skill/exchange/SKILL.md":   "skill 3.0.0\n",
+		"INSTALL.md":                "install 3.0.0\n",
+		"LICENSE":                   "licence\n",
+		"README.md":                 "older readme\n", // this release has none
 	} {
-		if got := readFile(t, filepath.Join(bt.share, filepath.FromSlash(path))); got != want {
+		if got := readFile(t, filepath.Join(te.share, filepath.FromSlash(path))); got != want {
 			t.Errorf("%s holds %q, want %q", path, got, want)
 		}
 	}
-	if fileExists(filepath.Join(bt.share, "skill", "exchange", "gone.md")) {
-		t.Error("a file the new skill no longer has was left on the share")
+	if fileExists(filepath.Join(te.share, "skill", "exchange", "gone.md")) {
+		t.Error("a file the new skill no longer has was left on the exchange")
+	}
+	if !strings.Contains(out.String(), "3.0.0, before that v2") {
+		t.Errorf("output:\n%s", out.String())
 	}
 
-	// Everything reaches the share through a move. The move of VERSION
-	// must be the last one, and the skill's the one before it.
-	moved := bt.calls(t, "mv ")
-	var onShare []string
-	for _, target := range moved {
-		if rel, err := filepath.Rel(bt.share, target); err == nil && !strings.HasPrefix(rel, "..") {
-			onShare = append(onShare, filepath.ToSlash(rel))
-		}
-	}
-	want := []string{
-		"bin/cx-linux-amd64", "bin/cx-windows-amd64.exe", "bin/cxw-windows-amd64.exe",
-		"INSTALL.md", "README.md", "src", "skill/VERSION", "skill/exchange", "bin/VERSION",
-	}
-	if strings.Join(onShare, " ") != strings.Join(want, " ") {
-		t.Errorf("deploy wrote in this order:\n  %s\nwant:\n  %s", strings.Join(onShare, " "), strings.Join(want, " "))
+	// Another host takes program and skill.
+	setVersion(t, "v2")
+	installed(t, te, env)
+	got, err := selfUpdate(env, env.LocalBin, "linux", "arm64")
+	must(t, err)
+	if !got.Binary || !got.Skill || readFile(t, env.LocalBin) != "3.0.0 cx-linux-arm64" {
+		t.Errorf("updated = %+v, program %q", got, readFile(t, env.LocalBin))
 	}
 }
 
-// A deploy that fails anywhere leaves the old VERSION, so no host updates
-// itself to a share that holds only part of the new version.
+// Two builds of one commit have files of the same time and size.
+func TestDeployComparesContent(t *testing.T) {
+	te := newTestEnv(t)
+	env := te.load(t)
+	commit := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	for _, version := range []string{"3.0.1", "3.0.2"} {
+		rel := newRelease(t, version)
+		for _, name := range releasePrograms {
+			must(t, os.Chtimes(filepath.Join(rel, name), commit, commit))
+		}
+		must(t, Deploy(env, rel, &bytes.Buffer{}))
+		if got := readFile(t, env.SharePath("bin", "cx-linux-amd64")); got != version+" cx-linux-amd64" {
+			t.Errorf("after the deploy of %s the exchange has %q", version, got)
+		}
+	}
+}
+
+// A deploy that fails anywhere leaves the old bin/VERSION, so no host updates
+// itself to an exchange that holds only part of the new version.
 func TestFailedDeployKeepsOldVersion(t *testing.T) {
-	for _, target := range []string{
-		"bin/cx-windows-amd64.exe", "README.md", "src", "skill/exchange",
-	} {
+	for _, target := range []string{"bin/cxw-windows-amd64.exe", "INSTALL.md", "skill/VERSION", "skill/exchange/SKILL.md"} {
 		t.Run(target, func(t *testing.T) {
-			bt := newBuildTree(t)
-			bt.dist(t, "1.1.2")
-			fail := filepath.Join(bt.share, filepath.FromSlash(target))
-			out, err := bt.run(t, []string{"CX_TEST_FAIL_MV=" + fail}, "deploy", bt.share)
-			if err == nil {
-				t.Fatalf("deploy succeeded although a step failed:\n%s", out)
+			if runtime.GOOS == "windows" && strings.HasPrefix(target, "bin/") {
+				t.Skip("on Windows a program is moved aside, whatever it is")
 			}
-			if got := readFile(t, filepath.Join(bt.share, "bin", "VERSION")); got != "1.1.1\n" {
-				t.Errorf("VERSION is %q after a failed deploy, want the old 1.1.1", got)
+			te := newTestEnv(t)
+			env := te.load(t)
+			// A folder where the file belongs cannot be replaced by a file.
+			p := filepath.Join(te.share, filepath.FromSlash(target))
+			_ = os.Remove(p)
+			writeFile(t, filepath.Join(p, "in-the-way"), "x")
+			if err := Deploy(env, newRelease(t, "3.0.0"), &bytes.Buffer{}); err == nil {
+				t.Fatal("deploy succeeded although a step failed")
+			}
+			if got := readFile(t, filepath.Join(te.share, "bin", "VERSION")); got != "v2\n" {
+				t.Errorf("VERSION is %q after a failed deploy, want the old v2", got)
+			}
+			if entries, _ := os.ReadDir(filepath.Join(te.share, core.LocksDir)); len(entries) != 0 {
+				t.Errorf("locks left behind: %v", entries)
 			}
 		})
 	}
 }
 
-func TestDeployRefusesWrongPlaces(t *testing.T) {
-	bt := newBuildTree(t)
-	// No build yet.
-	if out, err := bt.run(t, nil, "deploy", bt.share); err == nil || !strings.Contains(out, "run ./build.sh first") {
-		t.Errorf("deploy without a build: %v\n%s", err, out)
+func TestDeployRefuses(t *testing.T) {
+	te := newTestEnv(t)
+	env := te.load(t)
+	for _, name := range append([]string{"VERSION", "skill/exchange/SKILL.md"}, releasePrograms...) {
+		rel := newRelease(t, "3.0.0")
+		must(t, os.Remove(filepath.Join(rel, filepath.FromSlash(name))))
+		if err := Deploy(env, rel, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "it has no "+name) {
+			t.Errorf("without %s: err = %v", name, err)
+		}
 	}
-	bt.dist(t, "1.1.2")
-	// A build without VERSION is a build that did not finish.
-	must(t, os.Remove(filepath.Join(bt.dir, "dist", "VERSION")))
-	if out, err := bt.run(t, nil, "deploy", bt.share); err == nil || !strings.Contains(out, "dist/VERSION is missing") {
-		t.Errorf("deploy of an unfinished build: %v\n%s", err, out)
+	if err := Deploy(env, filepath.Join(te.share, "bin"), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "on the exchange already") {
+		t.Errorf("from the exchange itself: err = %v", err)
 	}
-	bt.dist(t, "1.1.2")
-	// A folder that is not a share root.
-	other := t.TempDir()
-	if out, err := bt.run(t, nil, "deploy", other); err == nil || !strings.Contains(out, ".cx-root") {
-		t.Errorf("deploy into a folder without .cx-root: %v\n%s", err, out)
-	}
-	if entries, _ := os.ReadDir(other); len(entries) != 0 {
-		t.Errorf("deploy wrote into a folder it refused: %v", entries)
-	}
-	if got := readFile(t, filepath.Join(bt.share, "bin", "VERSION")); got != "1.1.1\n" {
-		t.Errorf("a refused deploy changed VERSION to %q", got)
-	}
-	if moved := bt.calls(t, "mv "); len(moved) != 0 {
-		t.Errorf("a refused deploy moved files: %v", moved)
+	if got := readFile(t, filepath.Join(te.share, "bin", "cx-linux-amd64")); got != "binary v2" {
+		t.Errorf("a refused deploy changed the program to %q", got)
 	}
 }
 
-func TestBuildVersion(t *testing.T) {
-	binaries := []string{"dist/cx-linux-amd64", "dist/cx-windows-amd64.exe", "dist/cxw-windows-amd64.exe"}
+func TestInitCreatesAnExchange(t *testing.T) {
+	te := newTestEnv(t)
+	te.fakeClaude(t)
+	t.Setenv("CX_SHARE", "")
+	rel := newRelease(t, "3.0.0")
+	exe := filepath.Join(rel, "cx-linux-amd64")
+	root := filepath.Join(t.TempDir(), "new exchange")
+	run := func(opts Options) (string, error) {
+		t.Helper()
+		opts.run, opts.exe, opts.goos, opts.NoScheduler = newFakeRunner().run, exe, "linux", true
+		var out bytes.Buffer
+		err := Init(opts, &out)
+		return out.String(), err
+	}
 
-	t.Run("default", func(t *testing.T) {
-		bt := newBuildTree(t)
-		// A VERSION left by an earlier build must not survive into this one.
-		writeFile(t, filepath.Join(bt.dir, "dist", "VERSION"), "0.9.9\n")
-		out, err := bt.run(t, nil)
-		if err != nil {
-			t.Fatalf("build failed: %v\n%s", err, out)
-		}
-		version := strings.TrimSpace(readFile(t, filepath.Join(bt.dir, "dist", "VERSION")))
-		if !regexp.MustCompile(`^1\.4\.0-dev\.[0-9]{12}$`).MatchString(version) {
-			t.Fatalf("default version is %q, want 1.4.0-dev.<date and time>", version)
-		}
-		builds := bt.calls(t, "go ")
-		if len(builds) != len(binaries) {
-			t.Fatalf("%d builds, want %d:\n%s", len(builds), len(binaries), strings.Join(builds, "\n"))
-		}
-		for i, call := range builds {
-			if !strings.HasPrefix(call, "VERSION-absent ") {
-				t.Errorf("dist/VERSION existed while %s was being built", binaries[i])
-			}
-			if !strings.Contains(call, "-X github.com/Cir0cuit/claude-exchange/internal/core.Version="+version+" ") {
-				t.Errorf("build of %s does not carry version %s: %s", binaries[i], version, call)
-			}
-			if !strings.Contains(call, "-o "+binaries[i]+" ") {
-				t.Errorf("build %d is not %s: %s", i+1, binaries[i], call)
-			}
-		}
-	})
+	out, err := run(Options{Share: root, DryRun: true})
+	if err != nil || !strings.Contains(out, "would create") {
+		t.Fatalf("dry run: %v\n%s", err, out)
+	}
+	if fileExists(root) || fileExists(te.configDir) {
+		t.Fatal("a dry run created something")
+	}
 
-	t.Run("given", func(t *testing.T) {
-		bt := newBuildTree(t)
-		if out, err := bt.run(t, nil, "2.0.0-rc1"); err != nil {
-			t.Fatalf("build failed: %v\n%s", err, out)
-		}
-		if got := readFile(t, filepath.Join(bt.dir, "dist", "VERSION")); got != "2.0.0-rc1\n" {
-			t.Errorf("VERSION is %q", got)
-		}
-		for _, call := range bt.calls(t, "go ") {
-			if !strings.Contains(call, "github.com/Cir0cuit/claude-exchange/internal/core.Version=2.0.0-rc1") {
-				t.Errorf("build without the given version: %s", call)
+	out, err = run(Options{Share: root})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	env := te.load(t) // found through the config that init wrote
+	if env.ShareRoot != root {
+		t.Fatalf("share root %q (%v), want %q", env.ShareRoot, env.ShareErr, root)
+	}
+	if readFile(t, filepath.Join(root, core.MarkerFile)) != "1" ||
+		readFile(t, filepath.Join(root, "bin", "VERSION")) != "3.0.0\n" ||
+		readFile(t, env.LocalBin) != "3.0.0 cx-linux-amd64" ||
+		readFile(t, filepath.Join(te.claudeDir, "skills", "exchange", "SKILL.md")) != "skill 3.0.0\n" ||
+		!fileExists(filepath.Join(root, "hosts", env.Host, "host.json")) {
+		t.Errorf("incomplete setup:\n%s", out)
+	}
+
+	// The second time it is joined, not made anew.
+	writeFile(t, filepath.Join(root, "bin", "VERSION"), "3.0.1\n")
+	out, err = run(Options{Share: root})
+	if err != nil || !strings.Contains(out, "is an exchange already") || readFile(t, filepath.Join(root, "bin", "VERSION")) != "3.0.1\n" {
+		t.Errorf("second init: %v\n%s", err, out)
+	}
+	// One that stopped before its program was there is completed.
+	must(t, os.Remove(filepath.Join(root, "bin", "VERSION")))
+	if out, err = run(Options{Share: root}); err != nil || readFile(t, filepath.Join(root, "bin", "VERSION")) != "3.0.0\n" {
+		t.Errorf("init after a broken one: %v\n%s", err, out)
+	}
+}
+
+func TestInitRefuses(t *testing.T) {
+	te := newTestEnv(t)
+	t.Setenv("CX_SHARE", "")
+	exe := filepath.Join(newRelease(t, "3.0.0"), "cx-linux-amd64")
+	full := t.TempDir()
+	writeFile(t, filepath.Join(full, "photo.jpg"), "x")
+	missing := filepath.Join(t.TempDir(), "not-mounted", "claude-exchange")
+	empty := t.TempDir()
+	tests := []struct{ name, share, exe, want string }{
+		{"no folder named", "", exe, "--share PATH"},
+		{"folder with files", full, exe, "is not empty"},
+		{"folder above is missing", missing, exe, "mount the drive"},
+		{"program without its release", empty, filepath.Join(te.pathDir, "cx"), "is not a release"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeRunner()
+			var out bytes.Buffer
+			err := Init(Options{Share: tt.share, exe: tt.exe, run: f.run, goos: "linux"}, &out)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("err = %v, want %q", err, tt.want)
 			}
-		}
-	})
+			if len(f.calls) != 0 || fileExists(te.configDir) {
+				t.Error("something was set up")
+			}
+		})
+	}
+	if fileExists(filepath.Join(full, core.MarkerFile)) || fileExists(filepath.Join(empty, core.MarkerFile)) || fileExists(filepath.Dir(missing)) {
+		t.Error("a refused init created something")
+	}
+}
 
-	t.Run("bad version", func(t *testing.T) {
-		bt := newBuildTree(t)
-		if out, err := bt.run(t, nil, "1.1 beta"); err == nil {
-			t.Errorf("a version with a space was accepted:\n%s", out)
-		}
-		if len(bt.calls(t, "go ")) != 0 {
-			t.Error("something was built for a refused version")
-		}
-	})
+// The skill comes from the program when the exchange has none.
+func TestInstallUsesEmbeddedSkill(t *testing.T) {
+	te := newTestEnv(t)
+	te.fakeClaude(t)
+	must(t, os.RemoveAll(filepath.Join(te.share, "skill")))
+	out, err := runInstall(t, te, newFakeRunner(), Options{NoScheduler: true})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	want, err := os.ReadFile(filepath.Join("..", "..", "skill", "exchange", "SKILL.md"))
+	must(t, err)
+	if got := readFile(t, filepath.Join(te.claudeDir, "skills", "exchange", "SKILL.md")); got != string(want) {
+		t.Errorf("the installed skill is not the one of the source tree (%d bytes, want %d)", len(got), len(want))
+	}
+	if n, err := syncFS(skill.Exchange(), "", filepath.Join(te.claudeDir, "skills", "exchange"), true); n != 0 || err != nil {
+		t.Errorf("a second look finds %d changes (%v)", n, err)
+	}
+}
 
-	// VERSION is written after the last binary, so a build that failed
-	// half way has none and cannot be deployed.
-	t.Run("failed build", func(t *testing.T) {
-		bt := newBuildTree(t)
-		writeFile(t, filepath.Join(bt.dir, "dist", "VERSION"), "0.9.9\n")
-		out, err := bt.run(t, []string{"CX_TEST_FAIL_GO=" + binaries[2]})
-		if err == nil {
-			t.Fatalf("build succeeded although a step failed:\n%s", out)
-		}
-		if fileExists(filepath.Join(bt.dir, "dist", "VERSION")) {
-			t.Error("a failed build left a dist/VERSION")
-		}
-		if out, err := bt.run(t, nil, "deploy", bt.share); err == nil {
-			t.Errorf("a failed build could be deployed:\n%s", out)
-		}
-		if got := readFile(t, filepath.Join(bt.share, "bin", "VERSION")); got != "1.1.1\n" {
-			t.Errorf("VERSION on the share is %q", got)
-		}
-	})
+func TestDoctorOnDeadShare(t *testing.T) {
+	te := newTestEnv(t)
+	err := error(core.NoAnswer(te.share))
+	env := te.load(t)
+	env.ShareRoot, env.ShareErr = "", err
+	var out bytes.Buffer
+	if doctor(env, &out, newFakeRunner().run, "linux") == nil ||
+		!strings.Contains(out.String(), "does not answer") || !strings.Contains(out.String(), "check the network and the server") {
+		t.Errorf("doctor says:\n%s", out.String())
+	}
 }
