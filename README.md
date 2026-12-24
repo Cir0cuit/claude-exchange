@@ -21,40 +21,62 @@ It is one program that works as an MCP server for Claude Code, as session hooks 
 
 ## What you can do with it
 
-A *host* is one Claude Code install, for example `fedora`, `windows` or `workstation`. The *exchange* is the folder
-that connects them. The lines in italics are what you say to Claude.
+A *host* is one Claude Code install, for example `laptop`, `workstation` or `windows`. The *exchange* is the folder
+that connects them. The lines in italics are what you type into Claude Code.
 
-**Find what another Claude already did**
+### Stop solving the same problem twice
 
-- *Last week we fixed the printer on Windows. How?* Claude searches the conversations of every host and reads the one
-  that matches.
-- *Is there already a script that renames these photos?* Claude looks through the shared tools and old sessions
-  before it writes a new one.
+You spent an evening with Claude on the workstation until the GPU worked inside containers. A month later the laptop
+has the same error, and that Claude starts from zero.
 
-**Bring your setup to every host**
+- *CDI fails with "unresolvable device" again. We fixed this on the workstation, look up how.* Claude searches the
+  conversations of every host, opens the right one and has the commands that worked, and the ones that did not.
+- *Which session raised the nginx timeout on the server, and what was the reason?* The conversation has the date, the
+  edit and what you said about it.
+- *Rewrite the backup job from the Windows machine as a systemd timer.* Claude reads the original script and the
+  discussion that led to it, so you do not have to describe either.
 
-- `/claude-exchange` compares the `CLAUDE.md` rules, settings, skills, agents, commands, plugins, MCP servers and
-  hooks of your hosts. It leaves out what cannot work here, such as a PowerShell hook on Linux, and asks once about
-  what is left, with a recommendation for each item. Only what you approve is applied. What you do not answer stays
-  open; it never counts as a no.
+### Keep the setups from drifting apart
 
-**Continue work somewhere else**
+You forbid something in `CLAUDE.md` on one machine, and the others go on doing it. `/claude-exchange` shows what the
+other hosts have and this one lacks:
 
-- *Hand this over to the workstation, it has the graphics card.* Claude writes a brief: the goal, what was done, what
-  to watch out for. The next session on the workstation mentions it and can carry on.
-- *Send this folder to the laptop.* The files wait in the laptop's inbox.
+```
+5 to review on laptop (from workstation).
 
-**Teach it once**
+CLAUDE.md rules (2)
+- claude_md:database-migrations — new section "Database migrations" [workstation]
+- claude_md:terraform — section "Terraform" differs from the one here [workstation]
+Settings (1)
+- setting:worktree — new setting worktree = {"baseRef":"fresh"} [workstation]
+Skills (1)
+- skill:pg-explain — new skill pg-explain: Reads EXPLAIN ANALYZE output and names the slow node [workstation]
+MCP servers (1)
+- mcp:grafana — new MCP server grafana [workstation]
 
-- *Remember on all hosts that I want metric units.* Shared notes are listed at the start of every session, on every
-  host.
-- *Save this script so the others can use it.* The script is stored with how to run it, what it needs and where it
-  was tested.
+1 hidden (1 specific to one host): show with --show all.
+```
 
-**Keep a copy of your sessions**
+The hidden item is a PowerShell hook, which is of no use on this Linux laptop. Claude recommends an answer for each
+item, asks you once about all of them and applies only what you approve. What you leave open stays open.
 
-- The conversations of each host are copied to the exchange and stay there when Claude Code deletes old ones on the
-  host itself.
+### Change machines in the middle of a task
+
+- *I have to leave. Hand this over to the laptop.* Claude writes down the goal, what is done, which test still fails and
+  what is not worth trying again. The next session on the laptop brings it up by itself.
+- *Put the core dump and the build log into the workstation's inbox.* The files are there after the next sync.
+
+### Say it once
+
+- *Remember for all hosts: staging and production share one Redis, never flush it.* Every new session on every host
+  starts with a list of these notes.
+- *Save the log parser as a shared tool.* It is stored with how to run it, what it needs and where it was tested, so the
+  next Claude finds it instead of writing another one.
+
+### Keep the conversations
+
+Claude Code deletes conversations after 30 days unless you change `cleanupPeriodDays`. The copies on the exchange stay
+and can still be searched.
 
 ## Where the exchange lives
 
