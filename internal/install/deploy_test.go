@@ -167,6 +167,9 @@ func TestInitCreatesAnExchange(t *testing.T) {
 		!fileExists(filepath.Join(root, "hosts", env.Host, "host.json")) {
 		t.Errorf("incomplete setup:\n%s", out)
 	}
+	if dir := core.OpenToOthers(root); dir != "" {
+		t.Errorf("other users can write to %s", dir)
+	}
 
 	// The second time it is joined, not made anew.
 	writeFile(t, filepath.Join(root, "bin", "VERSION"), "3.0.1\n")

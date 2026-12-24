@@ -23,6 +23,17 @@ func SharePerm(path string) {
 	_ = os.Chmod(path, st.Mode().Perm()|0o200)
 }
 
+// SharePermIn is SharePerm for a file that is about to be moved into another
+// folder.
+func SharePermIn(path, _ string) { SharePerm(path) }
+
+// ShareRootPerm gives a folder that becomes an exchange its permissions.
+func ShareRootPerm(string) error { return nil }
+
+// OpenToOthers names a folder of the exchange that other users can write to.
+// Unix modes say nothing about that on Windows.
+func OpenToOthers(string) string { return "" }
+
 // OpenShared opens path for reading with FILE_SHARE_DELETE added to Go's
 // usual sharing mode, so that Claude Code can still rename a new version
 // over a file cx is reading (.claude.json, settings.json).

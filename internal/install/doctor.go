@@ -84,6 +84,9 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 		if free, err := core.DiskFree(env.ShareRoot); err == nil && free < lowSpace {
 			c.warn("only %s free on the exchange", core.HumanSize(int64(free)))
 		}
+		if dir := core.OpenToOthers(env.ShareRoot); dir != "" {
+			c.warn("other users of this computer can write to %s, and every host runs the program that is on the exchange; if nobody else uses it: chmod go-rwx %s", dir, quoteIfNeeded(env.ShareRoot))
+		}
 		doctorShared(env, c)
 	}
 	doctorServer(env, c)

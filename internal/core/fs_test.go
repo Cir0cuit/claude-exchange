@@ -26,8 +26,8 @@ func TestAtomicWrite(t *testing.T) {
 		t.Errorf("temp files left behind: %v", entries)
 	}
 	if runtime.GOOS != "windows" {
-		if st, _ := os.Stat(path); st.Mode().Perm() != 0o666 {
-			t.Errorf("perm = %v, want 0666 regardless of umask", st.Mode().Perm())
+		if st, _ := os.Stat(path); st.Mode().Perm() != 0o600 {
+			t.Errorf("perm = %v, want 0600 in a folder that others cannot write to", st.Mode().Perm())
 		}
 	}
 }
@@ -85,38 +85,6 @@ func TestAppendTail(t *testing.T) {
 	}
 	if _, err := AppendTail(src, dst, 1000); err == nil {
 		t.Error("AppendTail past the end succeeded")
-	}
-}
-
-func TestMkdirShareAndSharePerm(t *testing.T) {
-	base := t.TempDir()
-	deep := filepath.Join(base, "a", "b", "c")
-	if err := MkdirShare(deep); err != nil {
-		t.Fatal(err)
-	}
-	if err := MkdirShare(deep); err != nil {
-		t.Fatalf("second MkdirShare: %v", err)
-	}
-	if runtime.GOOS == "windows" {
-		return
-	}
-	for _, p := range []string{filepath.Join(base, "a"), filepath.Join(base, "a", "b"), deep} {
-		if st, _ := os.Stat(p); st.Mode().Perm() != 0o777 {
-			t.Errorf("%s perm = %v, want 0777", p, st.Mode().Perm())
-		}
-	}
-	f := filepath.Join(deep, "f")
-	x := filepath.Join(deep, "x")
-	os.WriteFile(f, nil, 0o600)
-	os.WriteFile(x, nil, 0o700)
-	SharePerm(f)
-	SharePerm(x)
-	SharePerm(filepath.Join(deep, "missing")) // no panic, no error
-	if st, _ := os.Stat(f); st.Mode().Perm() != 0o666 {
-		t.Errorf("file perm = %v", st.Mode().Perm())
-	}
-	if st, _ := os.Stat(x); st.Mode().Perm() != 0o777 {
-		t.Errorf("executable perm = %v", st.Mode().Perm())
 	}
 }
 

@@ -8,13 +8,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
 // AtomicWrite writes data to path through a temp file in the same directory
 // and a rename, so readers never see a half-written file. Missing parent
 // directories are created. perm is applied exactly (not masked by umask);
-// pass 0o666 for files on the share.
+// 0o666 stands for a file on the share, which gets the mode SharePerm chooses.
 func AtomicWrite(path string, data []byte, perm fs.FileMode) error {
 	return atomicReplace(path, perm, func(f *os.File) error {
 		_, err := f.Write(data)
@@ -51,7 +52,11 @@ func atomicReplace(path string, perm fs.FileMode, fill func(*os.File) error, mti
 	if err := f.Close(); err != nil {
 		return fail(err)
 	}
-	chmodBestEffort(tmp, perm)
+	if perm == 0o666 {
+		SharePerm(tmp)
+	} else {
+		chmodBestEffort(tmp, perm)
+	}
 	if mtime != nil {
 		mt := (*mtime).ModTime()
 		if err := os.Chtimes(tmp, mt, mt); err != nil {
@@ -138,7 +143,7 @@ func AppendTail(src, dst string, fromOffset int64) (int64, error) {
 }
 
 // MkdirShare creates path and its missing parents, giving each directory it
-// creates share permissions (0777, best effort).
+// creates share permissions (SharePerm).
 func MkdirShare(path string) error {
 	path = filepath.Clean(path)
 	var created []string
@@ -154,7 +159,7 @@ func MkdirShare(path string) error {
 	if err := os.MkdirAll(path, 0o777); err != nil {
 		return fmt.Errorf("cannot create the folder %s: %w", path, err)
 	}
-	for _, p := range created {
+	for _, p := range slices.Backward(created) { // each takes them from the one above
 		SharePerm(p)
 	}
 	return nil

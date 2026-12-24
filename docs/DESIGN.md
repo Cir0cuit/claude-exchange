@@ -189,10 +189,18 @@ published, but their files stay readable. They do not read `exchange.json` and
 keep the lists that were built into them; both kinds of host can use the same
 exchange.
 
-**NTFS notes.** An NTFS partition is mounted on Linux with `ntfs3`, which stores
-unix owner and mode per file. So every file or directory `cx` creates on the share
-gets, best effort, mode `0666` / `0777` (ignore errors) so that another uid
-(root on Debian) or another OS can still manage it. File names that NTFS/Windows
+**Permissions.** Transcripts and API keys are on the exchange, and every host
+runs the program that is there. `cx init` gives the folder mode 0700, and what
+`cx` creates in it follows the mode of the folder it is in: open to every user
+only where that is, 0600 / 0700 otherwise. Root gives its files to the owner of
+the folder. So for an exchange that several accounts use, open the folder
+itself (`chmod 777`). On NTFS, exFAT, FAT, FUSE and network mounts everything
+gets, best effort, mode `0666` / `0777`, as in every version before 1.4.0:
+`ntfs3` stores unix owner and mode per file, and another uid or another OS must
+still be able to manage it. `cx doctor` warns when others can write to the
+folder or to `bin/` on any other file system.
+
+**NTFS notes.** File names that NTFS/Windows
 reject are escaped component-wise by `core.ShareSafeName`: each of
 `< > : " | ? * \` and control chars → `%XX`; a trailing dot or space → `%XX`;
 reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9, case-insensitive,

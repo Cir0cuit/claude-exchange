@@ -17,7 +17,8 @@ func init() {
 }
 
 // assertSharePerms checks that everything under the share root, except the
-// marker the test created, has the share permissions of DESIGN §2.
+// marker the test created, has the permissions of DESIGN §2 for an exchange
+// that every account may use.
 func assertSharePerms(t *testing.T, root string) {
 	t.Helper()
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {

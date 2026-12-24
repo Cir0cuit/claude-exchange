@@ -93,6 +93,9 @@ func makeFolder(root string) error {
 	if err := core.MkdirShare(root); err != nil {
 		return err
 	}
+	if err := core.ShareRootPerm(root); err != nil {
+		return fmt.Errorf("cannot protect the folder %s from other users: %w", root, err)
+	}
 	return core.AtomicWrite(filepath.Join(root, core.MarkerFile), []byte(layoutVersion), 0o666)
 }
 

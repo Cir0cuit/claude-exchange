@@ -297,7 +297,7 @@ func (r *session) put(staged, rel string, from *File, f File) error {
 	if f.Exec && runtime.GOOS != "windows" {
 		_ = os.Chmod(staged, 0o700)
 	}
-	core.SharePerm(staged)
+	core.SharePermIn(staged, filepath.Dir(dst))
 	if err := core.RenameOver(staged, dst); err != nil {
 		return fmt.Errorf("cannot write %s: %w", dst, err)
 	}

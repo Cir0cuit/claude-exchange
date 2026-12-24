@@ -24,6 +24,9 @@ func newShare(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(share, core.MarkerFile), []byte("1"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(share, 0o777); err != nil { // an exchange for every account
+		t.Fatal(err)
+	}
 	home := filepath.Join(base, "home")
 	t.Setenv("CX_HOME", home)
 	t.Setenv("CX_CONFIG_DIR", filepath.Join(home, "config"))
