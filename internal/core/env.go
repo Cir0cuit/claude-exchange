@@ -155,6 +155,10 @@ func LoadWithin(wait time.Duration) (*Env, error) {
 	return e, nil
 }
 
+// FindShareAgain looks for the share as Load does. The installer calls it after
+// it changed e.Config.
+func (e *Env) FindShareAgain() { e.findShare(ShareWait) }
+
 // findShare fills ShareRoot and ShareErr.
 func (e *Env) findShare(wait time.Duration) {
 	configured, scan := e.Config.ShareRoot, !e.Isolated
@@ -163,6 +167,13 @@ func (e *Env) findShare(wait time.Duration) {
 	}
 	override := os.Getenv("CX_SHARE")
 	e.ShareRoot, e.ShareErr = FindShare(override, configured, scan, wait)
+	if e.LocalCopyMissing() {
+		var se *ShareError
+		if !errors.As(e.ShareErr, &se) || !se.NoAnswer {
+			e.ShareErr = &ShareError{Reason: fmt.Sprintf("there is no local copy in %s yet; cx sync fetches it from the server", configured)}
+		}
+		return
+	}
 	if e.ShareRoot == "" || override != "" || !e.HasRemote() || e.ShareRoot == absClean(configured) {
 		return
 	}
@@ -216,7 +227,7 @@ func (e *Env) SaveConfig() error {
 	if cfg.Host == "" {
 		cfg.Host = e.Host
 	}
-	if cfg.ShareRoot == "" && !(cfg.Remote != nil && e.ShareRoot == absClean(e.LocalCopy())) {
+	if cfg.ShareRoot == "" && !(cfg.Remote != nil && e.IsLocalCopy()) {
 		cfg.ShareRoot = e.ShareRoot
 	}
 	if e.ClaudeFromVar {

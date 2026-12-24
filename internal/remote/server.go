@@ -20,6 +20,9 @@ const (
 	lockWait = 30 * time.Second
 	// lockBeat is how often a long transfer shows the server a sign of life.
 	lockBeat = 2 * time.Minute
+	// callLimit ends a script on a server whose disk does not answer. ssh does
+	// not notice that. The longest scripts copy one batch.
+	callLimit = 20 * time.Minute
 	// maxOps is the number of steps in one script.
 	maxOps = 500
 )
@@ -72,8 +75,13 @@ func (s *server) call(ctx context.Context, body string, vals ...value) (answer, 
 	sb.WriteString(body)
 	sb.WriteString("\nsay done\n")
 	args := append(s.sshOptions(), "-T", "-C", "--", s.target.Login(), "sh", "-s")
-	out, err := s.runner.Run(ctx, Command{Name: "ssh", Args: args, Stdin: []byte(sb.String())})
+	limited, cancel := context.WithTimeout(ctx, callLimit)
+	defer cancel()
+	out, err := s.runner.Run(limited, Command{Name: "ssh", Args: args, Stdin: []byte(sb.String())})
 	if err != nil {
+		if limited.Err() != nil && ctx.Err() == nil {
+			return answer{}, &Error{Kind: KindUnreachable, Target: s.target, Detail: "a command there did not end; its disk may hang"}
+		}
 		return answer{}, s.wrap(err)
 	}
 	a := answer{mark: mark}

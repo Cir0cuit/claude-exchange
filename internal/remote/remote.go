@@ -41,6 +41,9 @@ type Options struct {
 	// Limit is how long the transfer after the mirror run may take, 0 for as
 	// long as it needs (the sync at logout has little time).
 	Limit time.Duration
+	// Deadline is when everything must be done, zero for no such time. The
+	// steps before the mirror run then leave most of the time to it.
+	Deadline time.Time
 	// Wait is how long Sync waits for another sync of this host to end.
 	Wait time.Duration
 	// TakeOver sends the own mirror over that of another install (cx
@@ -80,9 +83,12 @@ type Result struct {
 	BytesSent, BytesFetched int64
 	// Late counts files that changed during the sync; the next one looks
 	// at them again.
-	Late      int
-	Hosts     []string // "sent fedora", "fetched windows"
-	Program   string   // "sent cx 1.4.0" or "fetched cx 1.4.0"
+	Late    int
+	Hosts   []string // "sent fedora", "fetched windows"
+	Program string   // "sent cx 1.4.0" or "fetched cx 1.4.0"
+	// Version is the cx version on the server after the sync, "" when it has
+	// none or did not answer.
+	Version   string
 	Conflicts []string // new copies in .conflicts/
 	Notes     []string
 	// LeftOut are files whose names cannot be used on both sides.
@@ -312,9 +318,16 @@ func lockHere(ctx context.Context, env *core.Env, wait time.Duration) (func(), e
 // res.Err; the mirror run happens in any case.
 func (r *session) run(ctx context.Context, runMirror func() error) error {
 	res := r.res
-	v, err := r.srv.look(ctx, r.st.Token, false, 0, false)
+	// The mirror run must not wait for a server that accepts the connection
+	// and then says nothing.
+	early, stopEarly := r.early(ctx)
+	v, err := r.srv.look(early, r.st.Token, false, 0, false)
+	stopEarly()
+	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		err = &Error{Kind: KindUnreachable, Target: r.srv.target, Detail: "it did not answer in time"}
+	}
 	if err == nil {
-		res.Reached = true
+		res.Reached, res.Version = true, v.Versions.Bin
 		r.free, r.clock = v.Free, int64(clockOff(v)/time.Second)
 		r.method, err = chooseMethod(r.env, r.srv, v.HasRsync)
 		res.Method = r.method
@@ -335,8 +348,13 @@ func (r *session) run(ctx context.Context, runMirror func() error) error {
 			res.Busy = true
 		} else if err != nil {
 			res.Err = err
-		} else if err := r.fetchHost(ctx, own, true); err != nil {
-			res.Err = err
+		} else {
+			fetch, stop := ctx, func() {}
+			if !r.opts.Deadline.IsZero() {
+				fetch, stop = r.early(ctx)
+			}
+			res.Err = r.fetchHost(fetch, own, true)
+			stop()
 		}
 	}
 	if r.stopped() {
@@ -357,6 +375,11 @@ func (r *session) run(ctx context.Context, runMirror func() error) error {
 		defer cancel()
 		ctx = short
 	}
+	if !r.opts.Deadline.IsZero() {
+		short, cancel := context.WithDeadline(ctx, r.opts.Deadline)
+		defer cancel()
+		ctx = short
+	}
 	if err := r.transfer(ctx, v); err != nil {
 		if ctx.Err() != nil {
 			err = context.Cause(ctx)
@@ -364,6 +387,19 @@ func (r *session) run(ctx context.Context, runMirror func() error) error {
 		res.Err = err
 	}
 	return mirrorErr
+}
+
+// lookLimit is how long the first look at the server may take.
+const lookLimit = time.Minute
+
+// early limits a step before the mirror run: to lookLimit, and with a deadline
+// to a third of the time that is left.
+func (r *session) early(ctx context.Context) (context.Context, context.CancelFunc) {
+	d := lookLimit
+	if !r.opts.Deadline.IsZero() {
+		d = min(d, time.Until(r.opts.Deadline)/3)
+	}
+	return context.WithTimeout(ctx, d)
 }
 
 // transfer plans from the first look and does what the plan says. When there
@@ -703,14 +739,14 @@ func (res Result) Lines() []string {
 			plural(res.Fetched, "file", "files"), core.HumanSize(res.BytesFetched), res.Removed, res.Method)
 	case res.Busy:
 		add("server %s: another sync is at work", host)
-	case res.Err == nil && res.Target != "":
+	case res.Err == nil && res.Program == "" && res.Target != "":
 		add("server %s: nothing to do", host)
 	}
 	if res.Program != "" {
-		add("%s", res.Program)
+		add("server %s: %s", host, res.Program)
 	}
 	for _, c := range res.Conflicts {
-		add("changed on both sides: %s; the other version is %s", conflictOf(c), c)
+		add("changed on both sides: %s; the other version is %s", ConflictOf(c), c)
 	}
 	if res.Late > 0 {
 		add("%s during the sync; the next one looks again", plural(res.Late, "file changed", "files changed"))
@@ -718,8 +754,8 @@ func (res Result) Lines() []string {
 	return append(out, res.Notes...)
 }
 
-// conflictOf is the path a conflict copy was made from.
-func conflictOf(c string) string {
+// ConflictOf is the path a conflict copy was made from.
+func ConflictOf(c string) string {
 	p := strings.TrimPrefix(c, conflictDir+"/")
 	if ext := path.Ext(p); len(ext) == len(conflictLayout)+1 {
 		p = strings.TrimSuffix(p, ext)

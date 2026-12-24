@@ -171,3 +171,67 @@ func writeStatus(env *core.Env, s Status) error {
 	}
 	return core.AtomicWrite(statusPath(env), append(data, '\n'), 0o644)
 }
+
+// KnownTargets lists the servers that the exchange at root was synced with,
+// from any host.
+func KnownTargets(root string) []string {
+	dir := filepath.Join(root, core.RemoteStateDir)
+	files, _ := os.ReadDir(dir)
+	var out []string
+	for _, f := range files {
+		var s state
+		if data, err := os.ReadFile(filepath.Join(dir, f.Name())); err == nil && json.Unmarshal(data, &s) == nil {
+			if _, err := core.ParseTarget(s.Target); err == nil {
+				out = append(out, s.Target)
+			}
+		}
+	}
+	return compact(out)
+}
+
+// Problem says in one sentence what went wrong at the last sync and what can
+// be done, "" when it worked.
+func (s Status) Problem() string {
+	if s.LastError == "" {
+		return ""
+	}
+	text := s.LastError
+	if s.Fix != "" {
+		text += "; " + s.Fix
+	}
+	if s.Waiting > 0 {
+		text += "; " + plural(s.Waiting, "change waits", "changes wait") + " here"
+	}
+	return text
+}
+
+// Summary describes the server of this host for a session: its address, the
+// last sync, and what is wrong. It is "" without a server and never uses the
+// network.
+func Summary(env *core.Env) string {
+	if env.RemoteErr != nil {
+		return fmt.Sprintf("The server is not used: %v; correct it in %s.", env.RemoteErr, env.ConfigPath())
+	}
+	if !env.HasRemote() {
+		return ""
+	}
+	name := "Server " + env.Remote.Target.String()
+	s, ok := ReadStatus(env)
+	if !ok {
+		return name + ": not synced yet."
+	}
+	text := name + ": last sync " + core.FormatTime(s.LastSuccess) + "."
+	if s.LastSuccess.IsZero() {
+		text = name + ": not synced yet."
+	}
+	if p := s.Problem(); p != "" {
+		text += " Problem at the last try: " + p + "."
+	} else if s.Waiting > 0 {
+		text += " " + plural(s.Waiting, "change waits", "changes wait") + " for the next sync."
+	}
+	if n := len(s.Conflicts); n > 0 {
+		text += fmt.Sprintf(" %s on two hosts at once; the other version is in %s (exchange_status lists them, the skill /exchange settles them).",
+			plural(n, "file was changed", "files were changed"), filepath.Join(env.ShareRoot, conflictDir))
+	}
+	return text
+}

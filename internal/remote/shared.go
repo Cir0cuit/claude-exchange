@@ -575,7 +575,7 @@ func (r *session) syncProgram(ctx context.Context, v *seen) error {
 		if slices.Contains(done, false) {
 			return r.fault("server %s could not store cx %s", r.srv.target.Host, here.Bin)
 		}
-		r.res.Program = "sent cx " + here.Bin
+		r.res.Program, r.res.Version = "sent cx "+here.Bin, here.Bin
 	case ProgramFetch:
 		put, del := programSteps(v.Program, files)
 		size, want := sum(v.Program, put)

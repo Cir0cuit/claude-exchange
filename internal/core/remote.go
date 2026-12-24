@@ -140,7 +140,16 @@ func (t Target) Login() string {
 // LocalCopy is the folder that holds the exchange of a host that has a server
 // and no share_root.
 func (e *Env) LocalCopy() string {
-	return filepath.Join(e.StateDir, "exchange")
+	return absClean(filepath.Join(e.StateDir, "exchange"))
+}
+
+// IsLocalCopy reports whether the exchange in use is LocalCopy.
+func (e *Env) IsLocalCopy() bool { return e.ShareRoot == e.LocalCopy() }
+
+// LocalCopyMissing reports whether this host works on LocalCopy and has none:
+// the next sync makes it, see EnsureLocalCopy.
+func (e *Env) LocalCopyMissing() bool {
+	return e.ShareRoot == "" && e.usesLocalCopy() && os.Getenv("CX_SHARE") == ""
 }
 
 // HasRemote reports whether this host syncs with a server.
@@ -228,10 +237,10 @@ func (e *Env) EnsureLocalCopy() error {
 	if e.ShareRoot != "" {
 		return nil
 	}
-	if !e.usesLocalCopy() || os.Getenv("CX_SHARE") != "" {
+	if !e.LocalCopyMissing() {
 		return e.RequireShare()
 	}
-	root := absClean(e.LocalCopy())
+	root := e.LocalCopy()
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return &ShareError{Reason: fmt.Sprintf("cannot create the local copy %s (%v)", root, err)}
 	}
