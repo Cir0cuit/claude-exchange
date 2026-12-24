@@ -12,11 +12,6 @@ import (
 // quoted here-document. Every line of the answer that is ours starts with a
 // random mark, so what a login script prints is ignored.
 
-// quote makes s one word of a POSIX shell.
-func quote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 // library is the start of every script. It ends in the exchange's folder.
 const library = `
 LC_ALL=C; export LC_ALL

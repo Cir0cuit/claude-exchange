@@ -64,7 +64,7 @@ func (in *installer) useFolder(root string) error {
 	if in.env.HasRemote() && in.opts.Remote == "" && root != in.env.LocalCopy() &&
 		root != in.env.Config.ShareRoot && !in.syncedWithServer(root) {
 		return fmt.Errorf("this host syncs with the server %s, and the exchange in %s never did; to bring the two together, add --remote %s; to leave the server, delete \"remote\" from %s first",
-			in.env.Remote.Target, root, quoteIfNeeded(in.env.Remote.Target.String()), in.env.ConfigPath())
+			in.env.Remote.Target, root, core.ShellWord(in.env.Remote.Target.String()), in.env.ConfigPath())
 	}
 	in.env.ShareRoot, in.env.ShareErr = root, nil
 	return nil
@@ -90,7 +90,7 @@ func (in *installer) localSide() error {
 		return err
 	}
 	if found != "" && found != in.env.ShareRoot {
-		in.step("exchange", "the one in %s is not used; to sync that one with the server, add --share %s", found, quoteIfNeeded(found))
+		in.step("exchange", "the one in %s is not used; to sync that one with the server, add --share %s", found, core.ShellWord(found))
 	}
 	return nil
 }
@@ -106,7 +106,7 @@ func (in *installer) stepExchange() {
 		return
 	}
 	for _, t := range remote.KnownTargets(in.env.ShareRoot) {
-		in.step("server", "another host syncs this exchange with %s; to do that from this host too, run cx install --remote %s", t, quoteIfNeeded(t))
+		in.step("server", "another host syncs this exchange with %s; to do that from this host too, run cx install --remote %s", t, core.ShellWord(t))
 	}
 }
 

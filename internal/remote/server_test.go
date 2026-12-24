@@ -51,7 +51,7 @@ func (s *realServer) sh(script string, args ...string) string {
 	s.t.Helper()
 	set := "set --"
 	for _, a := range args {
-		set += " " + quote(a)
+		set += " " + core.ShellQuote(a)
 	}
 	cmd := exec.Command("ssh", "-F", s.config, "-o", "BatchMode=yes", "nas", "sh", "-s")
 	cmd.Stdin = strings.NewReader(set + "\n" + script + "\n")

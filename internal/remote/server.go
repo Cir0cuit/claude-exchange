@@ -69,7 +69,7 @@ func (s *server) call(ctx context.Context, body string, vals ...value) (answer, 
 	mark := "cx-" + id
 	var sb strings.Builder
 	for _, v := range append([]value{{"M", mark}, {"X", id}, {"R", s.root()}, {"STG", s.stage}, {"O", s.owner}}, vals...) {
-		sb.WriteString(v.name + "=" + quote(v.text) + "\n")
+		sb.WriteString(v.name + "=" + core.ShellQuote(v.text) + "\n")
 	}
 	sb.WriteString(library)
 	sb.WriteString(body)

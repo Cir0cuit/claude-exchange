@@ -176,7 +176,7 @@ func (in *installer) resolveShare() error {
 		}
 		if !is {
 			return fmt.Errorf("%s is not an exchange: it has no %s file; to create one there, run cx init --share %s",
-				share, core.MarkerFile, quoteIfNeeded(share))
+				share, core.MarkerFile, core.ShellWord(share))
 		}
 	case in.env.HasRemote():
 		if err := in.localSide(); err != nil {

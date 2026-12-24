@@ -40,7 +40,7 @@ func mcpRemoveArgs() []string {
 func manualMCPCommand(env *core.Env, goos string) string {
 	prefix := ""
 	if extra := claudeCLIEnv(env); len(extra) > 0 {
-		prefix = "CLAUDE_CONFIG_DIR=" + quoteIfNeeded(strings.TrimPrefix(extra[0], "CLAUDE_CONFIG_DIR=")) + " "
+		prefix = "CLAUDE_CONFIG_DIR=" + core.ShellWord(strings.TrimPrefix(extra[0], "CLAUDE_CONFIG_DIR=")) + " "
 		if goos == "windows" {
 			prefix = "set " + extra[0] + " && "
 		}
@@ -52,13 +52,6 @@ func manualMCPCommand(env *core.Env, goos string) string {
 	args := mcpAddArgs("")
 	cmd := "claude " + strings.Join(args[:len(args)-1], " ") + ` "` + strings.ReplaceAll(def, `"`, `\"`) + `"`
 	return prefix + cmd + "\n           (in PowerShell type claude --% and the rest of the line)"
-}
-
-func quoteIfNeeded(s string) string {
-	if strings.ContainsAny(s, " '\"$`\\") {
-		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-	}
-	return s
 }
 
 // claudeCLIEnv is the environment the claude CLI needs to use the same
@@ -83,15 +76,11 @@ func claudeJSONMismatch(env *core.Env) string {
 	return fmt.Sprintf("Claude Code keeps its MCP servers in %s, but cx reads %s; set claude_json in the cx config to %s", want, env.ClaudeJSON, want)
 }
 
-// manualCommand renders a claude command for a bash shell, with the JSON
-// argument in single quotes.
+// manualCommand renders a claude command for a POSIX shell.
 func manualCommand(args []string) string {
 	parts := []string{"claude"}
 	for _, a := range args {
-		if strings.ContainsAny(a, ` "{}'`) {
-			a = "'" + strings.ReplaceAll(a, "'", "''") + "'"
-		}
-		parts = append(parts, a)
+		parts = append(parts, core.ShellWord(a))
 	}
 	return strings.Join(parts, " ")
 }

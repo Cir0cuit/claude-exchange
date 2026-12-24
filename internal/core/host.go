@@ -66,6 +66,10 @@ func (h *HostInfo) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &j); err != nil {
 		return err
 	}
+	// The texts are shown to the user and to sessions.
+	for _, s := range []*string{&j.Host, &j.OS, &j.OSPretty, &j.Hostname, &j.User, &j.Home, &j.ClaudeDir, &j.CxVersion} {
+		*s = NoControls(*s)
+	}
 	*h = HostInfo{
 		Host: j.Host, OS: j.OS, OSPretty: j.OSPretty, Hostname: j.Hostname,
 		User: j.User, Home: j.Home, ClaudeDir: j.ClaudeDir, CxVersion: j.CxVersion,

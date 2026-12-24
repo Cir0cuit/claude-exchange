@@ -1074,7 +1074,9 @@ One item in full: exchange_diff item=<id>. Ask the user once, in groups (skill /
 - `item=<id>`: the summary line; a second line that starts `To review:`,
   `For information:`, `Hidden:` or `Part of <head id>:` with the reason
   sentence and the sources; "Comes with (N), decided together with it:"
-  and its parts; notes; `Source:`; `Apply to:` or `Apply with:`; for
+  and its parts; notes; `Source:`; `Apply to:` or `Apply with:`, or `No
+  command:` when a name or source from the other host has characters that mean
+  something in a shell; for
   `adds_entries` a block `--- adds (only these entries are new here) ---`;
   then `--- theirs (<host>) ---` and, when both sides exist, `--- diff (`.
   These substrings are stable: `--- theirs (<host>) ---`, `--- diff (`,

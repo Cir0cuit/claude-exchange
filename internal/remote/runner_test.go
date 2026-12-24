@@ -104,7 +104,7 @@ func TestArguments(t *testing.T) {
 	if s.root() != "./my files/x" || s.target.Login() != "alex@fe80::1" {
 		t.Errorf("root = %q, login = %q", s.root(), s.target.Login())
 	}
-	if got := quote("it's $x"); got != `'it'\''s $x'` {
+	if got := core.ShellQuote("it's $x"); got != `'it'\''s $x'` {
 		t.Errorf("quote = %s", got)
 	}
 }

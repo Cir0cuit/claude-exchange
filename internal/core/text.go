@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -164,6 +165,17 @@ func formatHunks(ops []diffOp, context int) string {
 		k = end
 	}
 	return sb.String()
+}
+
+// NoControls replaces the control characters in s, such as the escape codes of
+// a terminal, by spaces.
+func NoControls(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
 }
 
 // Truncate shortens s to at most n characters (runes) and appends a marker

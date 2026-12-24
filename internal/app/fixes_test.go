@@ -4,11 +4,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/Cir0cuit/claude-exchange/internal/core"
+	"github.com/Cir0cuit/claude-exchange/internal/items"
 )
 
 // MCP, plugin and marketplace items are applied with the claude command,
@@ -35,6 +37,43 @@ func TestDiffDetailApplyCommands(t *testing.T) {
 	wantContains(t, out, "Apply with: claude plugin install alpha@mkt", "never edit installed_plugins.json")
 	out = f.mustCall("exchange_diff", map[string]any{"item": "marketplace:mkt"})
 	wantContains(t, out, "Apply with: claude plugin marketplace add example/mkt")
+}
+
+// A name or source from another host never brings its own shell code along.
+func TestApplyCommandFromAnotherHost(t *testing.T) {
+	market := func(src string) items.Item {
+		return items.Item{ID: "marketplace:m", Kind: items.KindMarketplace, Theirs: `{"known_marketplaces":{"source":{"repo":` + strconv.Quote(src) + `}}}`}
+	}
+	for _, tt := range []struct {
+		it      items.Item
+		cmd     string
+		refused bool
+	}{
+		{it: items.Item{ID: "mcp:$(touch x)", Kind: items.KindMCP, Theirs: "{}"}, refused: true},
+		{it: items.Item{ID: "mcp:a b;c", Kind: items.KindMCP, Theirs: "{}"}, refused: true},
+		{it: items.Item{ID: "mcp:-x", Kind: items.KindMCP, Theirs: "{}"}, refused: true},
+		{it: items.Item{ID: "mcp:slug/$(x)", Kind: items.KindMCP, Theirs: "{}", Note: "project scope"}, refused: true},
+		{it: items.Item{ID: "plugin:a;touch X@m", Kind: items.KindPlugin}, refused: true},
+		{it: items.Item{ID: "plugin:a@m", Kind: items.KindPlugin}, cmd: "claude plugin install a@m"},
+		{it: market("--help"), refused: true},
+		{it: market("x;touch y"), cmd: "claude plugin marketplace add 'x;touch y'"},
+		{it: market("https://example.org/a.git"), cmd: "claude plugin marketplace add https://example.org/a.git"},
+	} {
+		if cmd, unusual := applyCommand(tt.it); cmd != tt.cmd || (unusual != "") != tt.refused {
+			t.Errorf("%s: %q, %q", tt.it.ID, cmd, unusual)
+		}
+	}
+}
+
+// Text of another host's host.json is shown without control characters.
+func TestHostInfoIsPrintable(t *testing.T) {
+	var h core.HostInfo
+	if err := h.UnmarshalJSON([]byte(`{"os_pretty":"Fedora\u001b[31m","user":"al\nex"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.Describe(); got != "Fedora [31m (user al ex)" {
+		t.Errorf("Describe = %q", got)
+	}
 }
 
 // Blocked items say so once and are not counted as pending in the header.

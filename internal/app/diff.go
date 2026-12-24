@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -664,9 +665,12 @@ func diffItem(env *core.Env, id, host string) (string, error) {
 	}
 
 	fmt.Fprintf(&b, "Source: %s\n", it.SourcePath)
-	if cmd := applyCommand(it); cmd != "" {
+	switch cmd, unusual := applyCommand(it); {
+	case unusual != "":
+		fmt.Fprintf(&b, "No command: %s is unusual and could do harm on a command line; check the source file and ask the user.\n", unusual)
+	case cmd != "":
 		fmt.Fprintf(&b, "Apply with: %s\n", cmd)
-	} else {
+	default:
 		fmt.Fprintf(&b, "Apply to: %s\n", it.LocalPath)
 	}
 	// A list that only gains entries shows those entries and nothing else:
@@ -768,27 +772,46 @@ func closing(it items.Item) string {
 	return approved + ", then " + record
 }
 
+// plainName is a name that can stand in a command as it is. Names come from
+// other hosts, and a session is told to run the command.
+var plainName = regexp.MustCompile(`^[A-Za-z0-9_@.][A-Za-z0-9_@./-]*$`)
+
 // applyCommand is the claude command that applies an MCP, plugin or
-// marketplace item, "" for items that are file edits.
-func applyCommand(it items.Item) string {
+// marketplace item, "" for items that are file edits. unusual says which text
+// from the other host does not belong on a command line; then there is no
+// command.
+func applyCommand(it items.Item) (cmd, unusual string) {
 	_, key, _ := strings.Cut(it.ID, ":")
 	switch it.Kind {
 	case items.KindMCP:
-		def := compactJSON(it.Theirs)
-		if def == "" || it.Truncated {
-			def = "<the definition from the source file, adapted to this host>"
-		}
+		scope, hint := "user", ""
 		if strings.Contains(it.Note, "project scope") {
-			_, name, _ := strings.Cut(key, "/")
-			return fmt.Sprintf("claude mcp add-json --scope local %s '%s' (run in that project's folder on this host)", name, def)
+			_, key, _ = strings.Cut(key, "/")
+			scope, hint = "local", " (run in that project's folder on this host)"
 		}
-		return fmt.Sprintf("claude mcp add-json --scope user %s '%s'", key, def)
+		def := "'<the definition from the source file, adapted to this host>'"
+		if d := compactJSON(it.Theirs); d != "" && !it.Truncated {
+			def = core.ShellQuote(d)
+		}
+		cmd = fmt.Sprintf("claude mcp add-json --scope %s %s %s%s", scope, key, def, hint)
 	case items.KindPlugin:
-		return "claude plugin install " + key
+		cmd = "claude plugin install " + key
 	case items.KindMarketplace:
-		return "claude plugin marketplace add " + marketplaceSource(it.Theirs)
+		src := marketplaceSource(it.Theirs)
+		switch {
+		case src == "":
+			return "claude plugin marketplace add <its source, shown above>", ""
+		case strings.HasPrefix(src, "-"):
+			return "", "the source " + items.Printable(src)
+		}
+		return "claude plugin marketplace add " + core.ShellWord(src), ""
+	default:
+		return "", ""
 	}
-	return ""
+	if !plainName.MatchString(key) {
+		return "", "the name " + items.Printable(key)
+	}
+	return cmd, ""
 }
 
 func compactJSON(s string) string {
@@ -800,16 +823,16 @@ func compactJSON(s string) string {
 	if err != nil {
 		return ""
 	}
-	return strings.ReplaceAll(string(data), "'", `'\''`)
+	return string(data)
 }
 
 // marketplaceSource finds the repository, URL or path a marketplace item's
-// definition names.
+// definition names, "" when it names none.
 func marketplaceSource(theirs string) string {
 	v, err := ojson.Parse([]byte(theirs))
 	obj, ok := v.(*ojson.Object)
 	if err != nil || !ok {
-		return "<its source>"
+		return ""
 	}
 	for _, k := range []string{"known_marketplaces", "extraKnownMarketplaces"} {
 		src := obj.Object(k).Object("source")
@@ -819,7 +842,7 @@ func marketplaceSource(theirs string) string {
 			}
 		}
 	}
-	return "<its source, shown above>"
+	return ""
 }
 
 // runDecide records the outcome of a review. It takes one of two forms: the
