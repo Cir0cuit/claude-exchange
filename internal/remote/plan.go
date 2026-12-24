@@ -402,10 +402,10 @@ func PlanHost(in HostInput) HostPlan {
 	plan := HostPlan{Host: in.Host}
 	push := func(del bool) HostPlan {
 		plan.Act, plan.Delete = HostPush, del
-		// When the server has another state than this folder last knew of,
-		// the folder went back in time or was made new, and may lack archived
-		// files.
-		plan.Union = t.complete() && (in.Known.ID != t.ID || in.Known.Gen != t.Gen)
+		// When the server has another state than this folder last knew of, or
+		// the mirror here is another one, the folder went back in time or was
+		// made new, and may lack archived files.
+		plan.Union = t.complete() && (in.Known.ID != t.ID || in.Known.Gen != t.Gen || h.ID != t.ID)
 		if !in.Own {
 			plan.Skip = in.Known.Skipped
 		}

@@ -269,7 +269,8 @@ func TestPlanHost(t *testing.T) {
 			known: HostState{Fetched: true, Skipped: []string{"scratch", "state"}}, skip: []string{"scratch"}, want: "fetch delete skip=scratch"},
 		{name: "other, new id there, fetched before", here: m("a", 3, other), there: m("b", 1, other), known: HostState{Fetched: true}, want: "fetch"},
 		{name: "other, new id here, never fetched", here: m("a", 3, other), there: m("b", 1, other), want: "push union"},
-		{name: "other, new id here, the server as it was", here: m("b", 9, me), there: m("a", 3, other), known: HostState{ID: "a", Gen: 3}, want: "push"},
+		{name: "other, new id here, the server as it was", here: m("b", 9, me), there: m("a", 3, other), known: HostState{ID: "a", Gen: 3}, want: "push union"},
+		{name: "own, a new mirror, the server as it was", own: true, here: m("b", 1, me), there: m("a", 3, me), known: HostState{ID: "a", Gen: 3}, ids: []string{"b", "a"}, want: "push union"},
 		{name: "other, taken over on the server by a computer that looks the same", here: m("a", 3, other), there: m("b", 4, other), known: HostState{ID: "a", Gen: 3}, want: "refuse"},
 		{name: "earlier mirror of this host", here: m("a", 3, me), there: m("b", 1, other), ids: []string{"c", "a"}, want: "refuse"},
 		{name: "two installs with one name", here: m("a", 3, me), there: m("b", 1, other), want: "refuse"},
@@ -277,7 +278,7 @@ func TestPlanHost(t *testing.T) {
 		{name: "seeded by hand, newer there", here: seeded(at(other, 3)), there: seeded(at(other, 5)), want: "fetch"},
 		{name: "seeded by hand, equal", here: seeded(at(other, 3)), there: seeded(at(other, 3)), want: ""},
 		{name: "seeded here, a real mirror there", here: seeded(at(other, 5)), there: m("a", 1, at(other, 3)), want: "fetch"},
-		{name: "a real mirror here, seeded there", here: m("a", 1, at(other, 3)), there: seeded(at(other, 5)), want: "push"},
+		{name: "a real mirror here, seeded there", here: m("a", 1, at(other, 3)), there: seeded(at(other, 5)), want: "push union"},
 		{name: "ids without generation, newer there", here: m("a", 0, at(other, 3)), there: m("a", 0, at(other, 5)), want: "fetch"},
 	}
 	for _, tt := range tests {

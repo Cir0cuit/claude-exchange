@@ -357,7 +357,7 @@ func (r *session) run(ctx context.Context, runMirror func() error) error {
 		if r.stopped() {
 			return nil
 		}
-		return runMirror()
+		return r.runOwn(runMirror)
 	}
 
 	// The copy of this host is gone here, or older than the server's: bring
@@ -385,7 +385,7 @@ func (r *session) run(ctx context.Context, runMirror func() error) error {
 	if r.stopped() {
 		return nil
 	}
-	mirrorErr := runMirror()
+	mirrorErr := r.runOwn(runMirror)
 	r.ids = nil
 	if errors.Is(mirrorErr, mirror.ErrBusy) {
 		// That run does the server part as well.
@@ -413,6 +413,31 @@ func (r *session) run(ctx context.Context, runMirror func() error) error {
 		res.Err = joinErrors(back, err)
 	}
 	return mirrorErr
+}
+
+// runOwn does the mirror run. When the own mirror here is still lost or older
+// than the last sync left it, the archive on the server has files that are
+// missing here, and the mirror run hides that: it starts a new mirror or raises
+// the generation. So what the state knows of the server's mirror is forgotten
+// first, and the next push fetches those files.
+func (r *session) runOwn(runMirror func() error) error {
+	here, _, _ := r.localMirror(r.env.Host)
+	k := r.st.Hosts[r.env.Host]
+	if k == nil || k.ID == "" || (here.complete() && here.ID == k.ID && here.Gen >= k.Gen) {
+		return runMirror()
+	}
+	err := r.lockShare()
+	if errors.Is(err, core.ErrLocked) {
+		return runMirror() // that sync has the state; a new mirror has another id anyway
+	}
+	if err == nil {
+		k.ID, k.Gen = "", 0
+		err = r.saveState()
+	}
+	if err != nil {
+		r.note("%v", err)
+	}
+	return runMirror()
 }
 
 // gone reports whether err means that nothing more can be done with the

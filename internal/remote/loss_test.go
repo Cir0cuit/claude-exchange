@@ -292,6 +292,82 @@ func TestSharedFolderLost(t *testing.T) {
 	})
 }
 
+// The mirror of this host is lost here, or older than it was, and the first try
+// to fetch it back fails in some way. The transcripts that only the server has
+// still come back.
+func TestOwnMirrorFetchedLater(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		for i, restored := range []bool{false, true} {
+			for j, fault := range []string{"part", "full", "away"} {
+				t.Run(fmt.Sprint(fault, restored), func(t *testing.T) {
+					s.t = t
+					one := newComputer(t, s)
+					a := one.host(fmt.Sprintf("host%d%d", i, j))
+					log := filepath.Join(a.ClaudeDir, "projects", "p", "old.jsonl")
+					write(t, filepath.Join(a.ClaudeDir, "projects", "p", "first.jsonl"), "first", 1)
+					one.sync(a)
+					mine := one.file("hosts/" + a.Host)
+					backup := filepath.Join(t.TempDir(), "backup")
+					copyTree(t, mine, backup)
+					write(t, log, "archived", 1)
+					one.sync(a)
+					remove(t, log) // Claude Code cleans up
+					one.sync(a)
+
+					os.RemoveAll(mine)
+					if restored {
+						copyTree(t, backup, mine)
+					}
+					write(t, filepath.Join(a.ClaudeDir, "CLAUDE.md"), "changed since", 0)
+					bad := &badRunner{fakeServer: s, fault: fault}
+					res, err := Sync(t.Context(), a, Options{Runner: bad, Mirror: mirrorOf(a)})
+					if err != nil || res.Err == nil || !bad.done {
+						t.Fatalf("no fault: %+v, %v", res, err)
+					}
+					one.sync(a)
+					one.sync(a)
+					for _, root := range []string{one.share, s.root} {
+						wantFile(t, filepath.Join(root, "hosts", a.Host, "claude/projects/p/old.jsonl"), "archived")
+						wantFile(t, filepath.Join(root, "hosts", a.Host, "claude/CLAUDE.md"), "changed since")
+					}
+				})
+			}
+		}
+	})
+}
+
+// badRunner is a server with one fault: "part" ends the first transfer with a
+// file that is missing, "full" says that this side has no space, "away" does
+// not answer at all.
+type badRunner struct {
+	*fakeServer
+	fault string
+	done  bool
+}
+
+func (b *badRunner) Run(ctx context.Context, c Command) (Output, error) {
+	switch {
+	case b.fault == "away":
+		b.done = true
+		return Output{Code: 255, Stderr: "ssh: connect to host nas port 22: Connection timed out"}, nil
+	case b.done || c.Name == "ssh":
+	case b.fault == "part":
+		b.done = true
+		if c.Name == "scp" {
+			out, err := b.fakeServer.Run(ctx, c)
+			if err == nil { // all but one file arrived
+				err = os.Remove(filepath.Join(c.Args[len(c.Args)-1], "out", "1"))
+			}
+			return out, err
+		}
+		return Output{Code: 23, Stderr: "rsync: some files could not be transferred"}, nil
+	case b.fault == "full":
+		b.done = true
+		return Output{Code: 11, Stderr: "write failed: No space left on device"}, nil
+	}
+	return b.fakeServer.Run(ctx, c)
+}
+
 // The local copy is lost while the server is away, and a path changed between
 // file and folder.
 func TestNewMirrorWithAnotherType(t *testing.T) {

@@ -1453,7 +1453,8 @@ server, or whose mirror run ended early, leaves its reason and the old time.
 **Order of a sync.** Probe; own mirror back when it is lost or older here; mirror
 run; plan; shared areas and program under the server lock; host mirrors, the own
 one first; self-update check. When the own mirror cannot be brought back, the
-rest goes on. The probe is one ssh call. When its plan is empty,
+rest goes on, and the state forgets the server's id and generation of it before
+the mirror run, so that the push fetches the archive first. The probe is one ssh call. When its plan is empty,
 it stays the only one.
 
 **Time.** The probe may take 60 s, so a server that accepts the connection and
@@ -1528,8 +1529,8 @@ executable tools 0700.
   smaller one replaces it. What is a file on one side and a folder on the other
   goes first on the receiving side, in the archive zones by the same renaming.
   `host.json` and `.mirror-id` come last.
-- A mirror is sent although the server has another id or generation than this
-  folder last knew of: the folder went back in time or is new, so archived files
+- A mirror is sent although the server has another id than it, or another id or
+  generation than this folder last knew of: the folder went back in time or is new, so archived files
   that only the server has are fetched first. Under another id nothing is deleted
   there. The own mirror goes over one with another id only when that is an earlier
   one of this install (`earlier_ids`, §2). Two installs with one host name are
