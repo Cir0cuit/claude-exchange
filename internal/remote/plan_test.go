@@ -1,0 +1,392 @@
+package remote
+
+import (
+	"fmt"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Cir0cuit/claude-exchange/internal/core"
+)
+
+func f(size, mtime int64) File { return File{Size: size, Mtime: mtime} }
+
+// steps writes a shared plan as "act path [copy]".
+func steps(p SharedPlan) []string {
+	out := []string{}
+	for _, c := range p.Changes {
+		s := string(c.Act) + " " + c.Path
+		if c.Copy != "" {
+			s += " -> " + c.Copy
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func TestPlanShared(t *testing.T) {
+	old, new, newer := f(10, 1000), f(11, 5000), f(12, 9000)
+	const p = "memory/a.md"
+	one := func(x File) Listing { return Listing{p: x} }
+	// The stamps are of the seconds 1000, 5000 and 9000 after 1970.
+	const at1000, at5000 = "19700101-001640", "19700101-012320"
+	tests := []struct {
+		name              string
+		here, there, base Listing
+		noHere, noThere   map[string]bool
+		same              map[string]bool
+		want              []string
+		wantBase          Listing
+		check             []string
+	}{
+		{name: "nothing anywhere", want: []string{}, wantBase: Listing{}},
+		{name: "first sync, server empty", here: one(old), want: []string{"push " + p}, wantBase: Listing{}},
+		{name: "first sync, server full", there: one(old), want: []string{"fetch " + p}, wantBase: Listing{}},
+		{name: "first sync, both have it", here: one(old), there: one(old), want: []string{}, wantBase: one(old)},
+		{name: "times within the slack", here: one(f(10, 1000)), there: one(f(10, 1002)), want: []string{}, wantBase: one(old)},
+		{name: "equal size and time, other content, counts as equal", here: one(old), there: one(old), base: one(old),
+			same: map[string]bool{p: false}, want: []string{}, wantBase: one(old)},
+		{name: "changed here", here: one(new), there: one(old), base: one(old), want: []string{"push " + p}, wantBase: one(old)},
+		{name: "changed there", here: one(old), there: one(new), base: one(old), want: []string{"fetch " + p}, wantBase: one(old)},
+		{name: "changed here to an older time (clock behind)", here: one(f(11, 500)), there: one(old), base: one(old),
+			want: []string{"push " + p}, wantBase: one(old)},
+		{name: "changed there with a clock far ahead", here: one(old), there: one(f(11, 99999999)), base: one(old),
+			want: []string{"fetch " + p}, wantBase: one(old)},
+		{name: "deleted here", there: one(old), base: one(old), want: []string{"trash there " + p}, wantBase: one(old)},
+		{name: "deleted there", here: one(old), base: one(old), want: []string{"trash here " + p}, wantBase: one(old)},
+		{name: "deleted on both sides", base: one(old), want: []string{}, wantBase: Listing{}},
+		{name: "deleted here, changed there", there: one(new), base: one(old), want: []string{"fetch " + p}, wantBase: one(old)},
+		{name: "deleted there, changed here", here: one(new), base: one(old), want: []string{"push " + p}, wantBase: one(old)},
+		{name: "changed on both, ours newer", here: one(newer), there: one(new), base: one(old),
+			want: []string{"keep here " + p + " -> .conflicts/" + p + ".server." + at5000}, wantBase: one(old)},
+		{name: "changed on both, theirs newer", here: one(new), there: one(newer), base: one(old),
+			want: []string{"keep there " + p + " -> .conflicts/" + p + ".fedora." + at5000}, wantBase: one(old)},
+		{name: "changed on both to the same", here: one(new), there: one(new), base: one(old), want: []string{}, wantBase: one(new)},
+		{name: "no base, both differ", here: one(old), there: one(new),
+			want: []string{"keep there " + p + " -> .conflicts/" + p + ".fedora." + at1000}, wantBase: Listing{}},
+		{name: "same size, other time, content unknown", here: one(f(10, 9000)), there: one(f(10, 5000)),
+			want: []string{"keep here " + p + " -> .conflicts/" + p + ".server." + at5000}, wantBase: Listing{}, check: []string{p}},
+		{name: "same size, other time, same content", here: one(f(10, 9000)), there: one(f(10, 5000)),
+			same: map[string]bool{p: true}, want: []string{"touch " + p}, wantBase: Listing{}},
+		{name: "area folder lost here", there: one(old), base: one(old), noHere: map[string]bool{"memory": true},
+			want: []string{"fetch " + p}, wantBase: Listing{}},
+		{name: "area folder lost there", here: one(old), base: one(old), noThere: map[string]bool{"memory": true},
+			want: []string{"push " + p}, wantBase: Listing{}},
+		{name: "conflicts folder removed here", there: Listing{".conflicts/x": old}, base: Listing{".conflicts/x": old},
+			noHere: map[string]bool{".conflicts": true}, want: []string{"trash there .conflicts/x"}, wantBase: Listing{".conflicts/x": old}},
+		{name: "inbox log changed on both", here: Listing{"inbox/w/.log": new}, there: Listing{"inbox/w/.log": newer},
+			want: []string{"merge inbox/w/.log"}, wantBase: Listing{}},
+		{name: "a log elsewhere is an ordinary file", here: Listing{"inbox/w/d/.log": new}, there: Listing{"inbox/w/d/.log": newer},
+			want: []string{"keep there inbox/w/d/.log -> .conflicts/inbox/w/d/.log.fedora." + at5000}, wantBase: Listing{}},
+		{name: "exchange.json is one of the shared files", here: Listing{"exchange.json": new}, there: Listing{"exchange.json": old},
+			base: Listing{"exchange.json": old}, want: []string{"push exchange.json"}, wantBase: Listing{"exchange.json": old}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := PlanShared(SharedInput{Host: "fedora", Here: tt.here, There: tt.there, Base: tt.base,
+				NoHere: tt.noHere, NoThere: tt.noThere, Same: tt.same})
+			if s := steps(got); !reflect.DeepEqual(s, tt.want) {
+				t.Errorf("steps = %q, want %q", s, tt.want)
+			}
+			if !reflect.DeepEqual(got.Base, tt.wantBase) {
+				t.Errorf("base = %v, want %v", got.Base, tt.wantBase)
+			}
+			if !reflect.DeepEqual(got.Check, tt.check) {
+				t.Errorf("check = %v, want %v", got.Check, tt.check)
+			}
+		})
+	}
+}
+
+func TestPlanSharedClash(t *testing.T) {
+	got := PlanShared(SharedInput{Host: "h", Here: Listing{"tools/a": f(1, 1)}, There: Listing{"tools/a/b": f(1, 1)}})
+	if len(got.Changes) != 0 || !reflect.DeepEqual(got.Clash, []string{"tools/a", "tools/a/b"}) {
+		t.Errorf("plan = %+v", got)
+	}
+}
+
+// Whatever two sides did, after the plan both have the same files, and every
+// version that was new on a side is still there: at its place or as a copy.
+func TestPlanSharedNeverLosesAChange(t *testing.T) {
+	versions := []*File{nil, {Size: 1, Mtime: 100}, {Size: 2, Mtime: 200}, {Size: 3, Mtime: 300}}
+	const p = "memory/a.md"
+	side := func(v *File) Listing {
+		if v == nil {
+			return Listing{}
+		}
+		return Listing{p: *v}
+	}
+	for _, b := range versions {
+		for _, h := range versions {
+			for _, th := range versions {
+				name := fmt.Sprintf("base=%v here=%v there=%v", b, h, th)
+				plan := PlanShared(SharedInput{Host: "h", Here: side(h), There: side(th), Base: side(b)})
+				here, there := side(h), side(th)
+				for _, c := range plan.Changes {
+					switch c.Act {
+					case ActPush:
+						there[p] = *c.Here
+					case ActFetch:
+						here[p] = *c.There
+					case ActTrashHere:
+						delete(here, p)
+					case ActTrashThere:
+						delete(there, p)
+					case ActKeepHere:
+						here[c.Copy], there[c.Copy], there[p] = *c.There, *c.There, *c.Here
+					case ActKeepThere:
+						here[c.Copy], there[c.Copy], here[p] = *c.Here, *c.Here, *c.There
+					default:
+						t.Fatalf("%s: act %q", name, c.Act)
+					}
+				}
+				if !reflect.DeepEqual(here, there) {
+					t.Errorf("%s: sides differ: %v and %v", name, here, there)
+				}
+				for _, v := range []*File{h, th} {
+					if v == nil || (b != nil && *v == *b) {
+						continue
+					}
+					found := false
+					for _, x := range here {
+						found = found || x == *v
+					}
+					if !found {
+						t.Errorf("%s: %v is lost, left is %v", name, *v, here)
+					}
+				}
+				// A second plan from the result has nothing to do.
+				if again := PlanShared(SharedInput{Host: "h", Here: here, There: there, Base: here}); len(again.Changes) != 0 {
+					t.Errorf("%s: second plan %v", name, steps(again))
+				}
+			}
+		}
+	}
+}
+
+func TestMergeLogs(t *testing.T) {
+	a := "2026-01-01T10:00:00Z\tfedora\ta\t\n2026-01-03T10:00:00Z\tfedora\tc\t\n"
+	b := "2026-01-01T10:00:00Z\tfedora\ta\t\n2026-01-02T12:00:00+02:00\twindows\tb\tnote\r\n"
+	want := "2026-01-01T10:00:00Z\tfedora\ta\t\n2026-01-02T12:00:00+02:00\twindows\tb\tnote\n2026-01-03T10:00:00Z\tfedora\tc\t\n"
+	for _, got := range [][]byte{mergeLogs([]byte(a), []byte(b)), mergeLogs([]byte(b), []byte(a)), mergeLogs([]byte(want), []byte(a))} {
+		if string(got) != want {
+			t.Errorf("merged = %q, want %q", got, want)
+		}
+	}
+	if got := mergeLogs(nil, []byte("\n")); got != nil {
+		t.Errorf("empty logs = %q", got)
+	}
+}
+
+func TestPlanHost(t *testing.T) {
+	me := core.HostInfo{OS: "linux", OSPretty: "Fedora", User: "alex", Hostname: "laptop"}
+	other := core.HostInfo{OS: "linux", OSPretty: "Fedora", User: "alex", Hostname: "workstation"}
+	at := func(i core.HostInfo, h int) core.HostInfo {
+		i.LastSync = time.Date(2026, 1, 1, h, 0, 0, 0, time.UTC)
+		return i
+	}
+	m := func(id string, gen int64, i core.HostInfo) Mirror {
+		return Mirror{Exists: true, ID: id, Gen: gen, Info: i, HasInfo: true}
+	}
+	seeded := func(i core.HostInfo) Mirror { return Mirror{Exists: true, Info: i, HasInfo: true} }
+	broken := Mirror{Exists: true}
+	tests := []struct {
+		name        string
+		own         bool
+		before      bool
+		takeOver    bool
+		here, there Mirror
+		known       HostState
+		skip        []string
+		want        string // act, then "delete", "union", "skip=…"
+	}{
+		{name: "own, new on the server", own: true, here: m("a", 1, me), want: "push"},
+		{name: "own, server has the rest of a broken push", own: true, here: m("a", 1, me), there: broken, want: "push"},
+		{name: "own, equal", own: true, here: m("a", 3, me), there: m("a", 3, me), want: ""},
+		{name: "own, changed", own: true, here: m("a", 4, me), there: m("a", 3, me), want: "push delete"},
+		{name: "own, server restored from an old backup", own: true, here: m("a", 90, me), there: m("a", 3, me), want: "push delete"},
+		{name: "own, server newer after the mirror run", own: true, here: m("a", 2, me), there: m("a", 3, me), want: ""},
+		{name: "own, other id, same install", own: true, here: m("b", 1, me), there: m("a", 3, me), want: "push union"},
+		{name: "own, other id, other install", own: true, here: m("b", 1, me), there: m("a", 3, other), want: "refuse"},
+		{name: "own, other install, taken over", own: true, takeOver: true, here: m("b", 1, me), there: m("a", 3, other), want: "push"},
+		{name: "own, same id, computer renamed", own: true, here: m("a", 4, me), there: m("a", 3, other), want: "push delete"},
+		{name: "own, no mirror here after the run", own: true, there: m("a", 3, me), want: ""},
+		{name: "before the run: lost here", own: true, before: true, there: m("a", 3, me), want: "fetch"},
+		{name: "before the run: a broken fetch here", own: true, before: true, here: broken, there: m("a", 3, me), want: "fetch"},
+		{name: "before the run: name taken by another install", own: true, before: true, there: m("a", 3, other), want: ""},
+		{name: "before the run: local copy restored from a backup", own: true, before: true, here: m("a", 2, me), there: m("a", 9, me), want: "fetch"},
+		{name: "before the run: normal", own: true, before: true, here: m("a", 3, me), there: m("a", 3, me), want: ""},
+		{name: "before the run: new on the server", own: true, before: true, here: m("a", 3, me), want: ""},
+		{name: "before the run: other id", own: true, before: true, here: m("b", 1, me), there: m("a", 3, me), want: ""},
+		{name: "before the run: no host.json on the server", own: true, before: true, there: Mirror{Exists: true, ID: "a", Gen: 1}, want: ""},
+
+		{name: "other, new here", there: m("a", 3, other), want: "fetch"},
+		{name: "other, new here, scratch skipped", there: m("a", 3, other), skip: []string{"scratch"}, want: "fetch skip=scratch"},
+		{name: "other, a broken push there", there: broken, want: ""},
+		{name: "other, a broken fetch here", here: broken, there: m("a", 3, other), want: "fetch"},
+		{name: "other, a broken fetch here and gone there", here: broken, want: ""},
+		{name: "other, newer there", here: m("a", 2, other), there: m("a", 3, other), want: "fetch delete"},
+		{name: "other, equal", here: m("a", 3, other), there: m("a", 3, other), want: ""},
+		{name: "same partition: newer here", here: m("a", 4, other), there: m("a", 3, other), want: "push delete"},
+		{name: "same partition: new on the server", here: m("a", 4, other), want: "push"},
+		{name: "other, removed on the server", here: m("a", 3, other), known: HostState{Fetched: true}, want: "gone"},
+		{name: "other, server went back", here: m("a", 9, other), there: m("a", 3, other), known: HostState{Fetched: true, Skipped: []string{"scratch"}},
+			want: "push delete skip=scratch"},
+		{name: "other, skip_on_pull made shorter", here: m("a", 3, other), there: m("a", 3, other),
+			known: HostState{Fetched: true, Skipped: []string{"scratch", "state"}}, skip: []string{"scratch"}, want: "fetch delete skip=scratch"},
+		{name: "other, new id there, fetched before", here: m("a", 3, other), there: m("b", 1, other), known: HostState{Fetched: true}, want: "fetch"},
+		{name: "other, new id here, never fetched", here: m("a", 3, other), there: m("b", 1, other), want: "push"},
+		{name: "two installs with one name", here: m("a", 3, me), there: m("b", 1, other), want: "refuse"},
+		{name: "seeded by hand, newer here", here: seeded(at(other, 5)), there: seeded(at(other, 3)), want: "push"},
+		{name: "seeded by hand, newer there", here: seeded(at(other, 3)), there: seeded(at(other, 5)), want: "fetch"},
+		{name: "seeded by hand, equal", here: seeded(at(other, 3)), there: seeded(at(other, 3)), want: ""},
+		{name: "seeded here, a real mirror there", here: seeded(at(other, 5)), there: m("a", 1, at(other, 3)), want: "fetch"},
+		{name: "a real mirror here, seeded there", here: m("a", 1, at(other, 3)), there: seeded(at(other, 5)), want: "push"},
+		{name: "ids without generation, newer there", here: m("a", 0, at(other, 3)), there: m("a", 0, at(other, 5)), want: "fetch"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := PlanHost(HostInput{Host: "fedora", Own: tt.own, Me: me, Here: tt.here, There: tt.there,
+				Known: tt.known, SkipOnPull: tt.skip, BeforeMirror: tt.before, TakeOver: tt.takeOver})
+			s := string(got.Act)
+			if got.Delete {
+				s += " delete"
+			}
+			if got.Union {
+				s += " union"
+			}
+			if len(got.Skip) > 0 {
+				s += " skip=" + strings.Join(got.Skip, ",")
+			}
+			if s != tt.want {
+				t.Errorf("plan = %q, want %q", s, tt.want)
+			}
+			if (got.Act == HostRefuse || got.Act == HostGone) != (got.Why != "") {
+				t.Errorf("act %q has the reason %q", got.Act, got.Why)
+			}
+		})
+	}
+}
+
+func TestPlanFiles(t *testing.T) {
+	from := Listing{
+		".mirror-id": f(9, 9), "host.json": f(9, 9),
+		"claude/CLAUDE.md": f(5, 100), "claude/projects/p/a.jsonl": f(50, 100), "claude/projects/p/b.jsonl": f(5, 100),
+		"claude/agents/same.md": f(7, 101), "scratch/s/x": f(1, 1),
+	}
+	to := Listing{
+		".mirror-id": f(1, 1), "host.json": f(1, 1),
+		"claude/projects/p/a.jsonl": f(40, 50), "claude/projects/p/b.jsonl": f(500, 50), "claude/projects/p/gone.jsonl": f(1, 1),
+		"claude/agents/same.md": f(7, 100), "claude/agents/gone.md": f(1, 1), "claude/agents/gone.md.cx-20260101-000000": f(1, 1),
+		"claude/history.jsonl": f(1, 1), "claude/file-history/x": f(1, 1), "scratch/s/gone": f(1, 1),
+		"state/seen.json": f(1, 1), "claude.json": f(1, 1),
+	}
+	got := PlanFiles(from, to, true, nil)
+	want := FilePlan{
+		Copy:   []string{"claude/CLAUDE.md", "claude/projects/p/a.jsonl", "claude/projects/p/b.jsonl", "scratch/s/x"},
+		Delete: []string{"claude.json", "claude/agents/gone.md"},
+		Aside:  map[string]string{"claude/projects/p/b.jsonl": "claude/projects/p/b.jsonl.cx-19700101-000050"},
+		Bytes:  61,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("plan = %+v\nwant   %+v", got, want)
+	}
+	if got := PlanFiles(from, to, false, []string{"scratch"}); len(got.Delete) != 0 || len(got.Copy) != 3 {
+		t.Errorf("without delete and scratch: %+v", got)
+	}
+	if got := PlanFiles(from, to, true, []string{"claude"}); !reflect.DeepEqual(got.Delete, []string{"claude.json"}) {
+		t.Errorf("claude skipped: %+v", got)
+	}
+	if got := PlanFiles(Listing{}, to, true, nil); !reflect.DeepEqual(got.Delete, []string{"claude.json"}) {
+		t.Errorf("an empty sender deletes %v", got.Delete)
+	}
+	if got := PlanUnion(from, to); !reflect.DeepEqual(got, []string{"claude/file-history/x", "claude/history.jsonl", "claude/projects/p/gone.jsonl", "scratch/s/gone"}) {
+		t.Errorf("union = %v", got)
+	}
+}
+
+func TestPlanProgram(t *testing.T) {
+	p := func(v string) Program { return Program{Bin: v, Skill: v} }
+	tests := []struct {
+		here, there Program
+		want        ProgramAct
+	}{
+		{p("1.4.0"), p("1.4.0"), ProgramNone},
+		{p("1.10.0"), p("1.9.9"), ProgramPush},
+		{p("1.4"), p("1.4.0"), ProgramNone},
+		{p("1.4.0"), p("1.4.0.1"), ProgramFetch},
+		{p("1.4.0"), Program{}, ProgramPush},
+		{Program{}, p("1.4.0"), ProgramFetch},
+		{Program{}, Program{}, ProgramNone},
+		{p("1.5.0-dev.202601010000"), p("1.4.0"), ProgramFetch},
+		{p("1.4.0"), p("dev"), ProgramPush},
+		{p("dev-2"), p("dev-1"), ProgramNone},
+		{p("dev-2"), Program{}, ProgramPush},
+		{Program{Bin: "1.4.0", Skill: "1.5.0"}, p("1.3.0"), ProgramNone}, // a deploy is at work
+		{Program{Bin: "1.4.0"}, p("1.3.0"), ProgramPush},                 // no skill at all
+	}
+	for _, tt := range tests {
+		if got := PlanProgram(tt.here, tt.there); got != tt.want {
+			t.Errorf("PlanProgram(%v, %v) = %q, want %q", tt.here, tt.there, got, tt.want)
+		}
+	}
+	files := Listing{"bin/VERSION": f(1, 1), "bin/cx-linux-amd64": f(1, 1), "skill/VERSION": f(1, 1), "skill/exchange/SKILL.md": f(1, 1)}
+	put, del := programSteps(files, Listing{"skill/exchange/old.md": f(1, 1), "bin/other": f(1, 1)})
+	if !reflect.DeepEqual(put, []string{"bin/cx-linux-amd64", "skill/VERSION", "skill/exchange/SKILL.md", "bin/VERSION"}) ||
+		!reflect.DeepEqual(del, []string{"skill/exchange/old.md"}) {
+		t.Errorf("steps = %v, %v", put, del)
+	}
+}
+
+func TestFoldNames(t *testing.T) {
+	here := Listing{"memory/Foo.md": f(1, 1), "memory/renamed.md": f(1, 1)}
+	there := Listing{"memory/Foo.md": f(1, 1), "memory/foo.md": f(1, 1), "memory/Renamed.md": f(1, 1),
+		"memory/B.md": f(1, 1), "memory/b.md": f(1, 1)}
+	left := foldNames(here, there)
+	sort.Strings(left)
+	if !reflect.DeepEqual(left, []string{"memory/b.md", "memory/foo.md"}) {
+		t.Errorf("left out = %v", left)
+	}
+	if !reflect.DeepEqual(sortedKeys(there), []string{"memory/B.md", "memory/Foo.md", "memory/Renamed.md"}) {
+		t.Errorf("kept = %v", sortedKeys(there))
+	}
+}
+
+func TestUsable(t *testing.T) {
+	for p, want := range map[string][2]bool{ // on Linux, on Windows
+		"memory/a b'c é.md":     {true, true},
+		"memory/-rf":            {true, true},
+		"memory/100%.md":        {true, true},
+		"memory/say \"hi\".md":  {true, false},
+		"memory/a:b":            {true, false},
+		"memory/con.txt":        {true, false},
+		"memory/dot.":           {true, false},
+		"memory/../../etc/cron": {false, false},
+		"/etc/passwd":           {false, false},
+		"memory//a":             {false, false},
+		"memory/./a":            {false, false},
+		"memory/a\\b":           {false, false},
+		"memory/a\nb":           {false, false},
+		"memory/a\tb":           {false, false},
+		"memory/\xff":           {false, false},
+		"":                      {false, false},
+		"tools/x/.cx-partial/a": {false, false},
+		"tools/.a.123.tmp":      {false, false},
+	} {
+		if got := [2]bool{usable(p, false), usable(p, true)}; got != want {
+			t.Errorf("usable(%q) = %v, want %v", p, got, want)
+		}
+	}
+}
+
+func TestBatches(t *testing.T) {
+	defer func(n int, b int64) { batchFiles, batchBytes = n, b }(batchFiles, batchBytes)
+	batchFiles, batchBytes = 3, 100
+	got := batches([]int64{1, 2, 3, 4, 500, 90, 11}, func(n int64) int64 { return n })
+	want := [][]int64{{1, 2, 3}, {4}, {500}, {90}, {11}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("batches = %v, want %v", got, want)
+	}
+}

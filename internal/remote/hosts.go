@@ -1,0 +1,406 @@
+package remote
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+
+	"github.com/Cir0cuit/claude-exchange/internal/core"
+)
+
+// localMirror reads the head of hosts/<host>/ here.
+func (r *session) localMirror(host string) (m Mirror, idLine string, info []byte) {
+	dir := r.path("hosts/" + host)
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return m, "", nil
+	}
+	m.Exists = true
+	if data, err := os.ReadFile(filepath.Join(dir, ".mirror-id")); err == nil {
+		idLine, _, _ = strings.Cut(string(data), "\n")
+		idLine = strings.TrimSpace(idLine)
+		m.ID, m.Gen = parseMirrorID(idLine)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "host.json")); err == nil {
+		info = data
+		m.HasInfo = json.Unmarshal(data, &m.Info) == nil
+	}
+	return m, idLine, info
+}
+
+// localHosts lists the folders in hosts/.
+func (r *session) localHosts() ([]string, error) {
+	entries, err := os.ReadDir(r.path("hosts"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cannot list the hosts on the exchange: %w", err)
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() && core.ValidHost(e.Name()) {
+			out = append(out, e.Name())
+		}
+	}
+	return out, nil
+}
+
+// planHost asks PlanHost about one host.
+func (r *session) planHost(host string, there Mirror, before bool) HostPlan {
+	here, _, _ := r.localMirror(host)
+	in := HostInput{
+		Host: host, Own: host == r.env.Host, Me: r.env.LocalHostInfo(),
+		Here: here, There: there, SkipOnPull: r.env.Remote.SkipOnPull,
+		BeforeMirror: before, TakeOver: r.opts.TakeOver,
+	}
+	if k := r.st.Hosts[host]; k != nil {
+		in.Known = *k
+	}
+	if in.Own && r.joining && !here.complete() && there.HasInfo {
+		// This install has no mirror and may not even have its name yet:
+		// what another install left under it comes along like any host.
+		if ok, _ := core.SameInstall(there.Info, in.Me); !ok {
+			in.Own = false
+		}
+	}
+	return PlanHost(in)
+}
+
+// planHosts plans every host of both sides.
+func (r *session) planHosts(there map[string]Mirror) ([]HostPlan, error) {
+	names, err := r.localHosts()
+	if err != nil {
+		return nil, err
+	}
+	for h := range there {
+		names = append(names, h)
+	}
+	slices.Sort(names)
+	var out []HostPlan
+	for _, h := range slices.Compact(names) {
+		out = append(out, r.planHost(h, there[h], false))
+	}
+	return out, nil
+}
+
+// syncHost carries out the plan for one host.
+func (r *session) syncHost(ctx context.Context, p HostPlan, there Mirror) error {
+	switch p.Act {
+	case HostNone:
+		if there.complete() {
+			k := r.st.host(p.Host)
+			k.ID, k.Gen = there.ID, there.Gen
+		}
+	case HostPush:
+		return r.pushHost(ctx, p.Host)
+	case HostFetch:
+		return r.fetchHost(ctx, p.Host, false)
+	case HostRefuse, HostGone:
+		r.settled[p.Host] = true
+		r.lasting("%s", p.Why)
+	}
+	return nil
+}
+
+func (r *session) listHost(host string) (Listing, error) {
+	raw := Listing{}
+	prefix := "hosts/" + host
+	_, left, err := listLocal(r.env.ShareRoot, prefix, raw)
+	if err != nil {
+		return nil, err
+	}
+	r.leftOut(left)
+	out := make(Listing, len(raw))
+	for p, f := range raw {
+		out[strings.TrimPrefix(p, prefix+"/")] = f
+	}
+	return out, nil
+}
+
+// pushHost sends a mirror to the server: files, then host.json, then
+// .mirror-id.
+func (r *session) pushHost(ctx context.Context, host string) (err error) {
+	// The id is read before the files are listed. A mirror run that comes in
+	// between makes the server's copy newer than its id says, never older.
+	_, idLine, info := r.localMirror(host)
+	v, err := r.srv.lookHost(ctx, host, true, r.method != core.MethodRsync)
+	if err != nil {
+		r.release(hostLock(host), false)
+		return err
+	}
+	if v.Busy != "" {
+		r.note("another computer is sending the host %s right now; the next sync goes on", host)
+		return nil
+	}
+	finished := false
+	stop := r.keepAlive(ctx, hostLock(host))
+	defer func() {
+		stop()
+		if !finished {
+			r.release(hostLock(host), false)
+		}
+	}()
+	plan := r.planHost(host, v.Mirror, false)
+	if plan.Act != HostPush || info == nil {
+		return nil // another computer was faster
+	}
+	r.leftOut(v.Left)
+	here, err := r.listHost(host)
+	if err != nil {
+		return err
+	}
+	if runtime.GOOS == "windows" {
+		r.leftOut(foldNames(here, v.Files))
+	}
+	if plan.Union {
+		if err := r.bring(ctx, host, PlanUnion(here, v.Files), v.Files); err != nil {
+			return err
+		}
+	}
+	files := PlanFiles(here, v.Files, plan.Delete, plan.Skip)
+	if err := r.room(files.Bytes, false); err != nil {
+		return err
+	}
+	var ops []op
+	prefix := "hosts/" + host + "/"
+	for _, p := range sortedKeys(files.Aside) {
+		ops = append(ops, op{do: "aside", path: prefix + p, arg: prefix + files.Aside[p], from: anyFile})
+	}
+	for _, p := range files.Delete {
+		ops = append(ops, op{do: "del", path: prefix + p, from: anyFile})
+	}
+	for part := range slices.Chunk(ops, maxOps) {
+		done, err := r.srv.apply(ctx, hostLock(host), part, "", false)
+		if err != nil {
+			return err
+		}
+		if slices.Contains(done, false) {
+			return r.fault("server %s could not delete or rename files of the host %s", r.srv.target.Host, host)
+		}
+	}
+	r.res.Removed += len(files.Delete)
+	sent := 0
+	for _, part := range batches(files.Copy, func(p string) int64 { return here[p].Size }) {
+		if err := r.sendPart(ctx, host, part, here); err != nil {
+			return err
+		}
+		sent += len(part)
+		r.res.Sent += len(part)
+		for _, p := range part {
+			r.res.BytesSent += here[p].Size
+		}
+		r.progress("sent %d of %d files of the host %s", sent, len(files.Copy), host)
+	}
+	if err := r.srv.finishHost(ctx, host, info, idLine); err != nil {
+		return err
+	}
+	finished = true
+	k := r.st.host(host)
+	k.ID, k.Gen = parseMirrorID(idLine)
+	if host == r.env.Host {
+		k.Fetched, k.Skipped = false, nil
+	}
+	r.res.Hosts = append(r.res.Hosts, "sent "+host)
+	return r.saveState()
+}
+
+func (r *session) sendPart(ctx context.Context, host string, part []string, here Listing) error {
+	full := make([]string, len(part))
+	for i, p := range part {
+		full[i] = "hosts/" + host + "/" + p
+	}
+	if r.method == core.MethodRsync {
+		// Straight into the mirror: rsync then sends only the new end of a
+		// transcript. Every file arrives under a temp name.
+		partial, err := r.rsync(ctx, []string{"--chmod=D700,F600", "--temp-dir=" + tmpDir}, full,
+			r.env.ShareRoot+"/", r.srv.place("", false))
+		if err != nil {
+			return err
+		}
+		if partial != "" {
+			return r.fault("not all files of the host %s were sent (%s); the next sync goes on", host, partial)
+		}
+		return nil
+	}
+	want := make([]File, len(part))
+	for i, p := range part {
+		// A transcript that grew since is as good.
+		want[i] = here[p]
+		if f, ok := statFile(r.path(full[i])); ok {
+			want[i] = f
+		}
+	}
+	names, err := r.up(ctx, full, want)
+	if err != nil {
+		return err
+	}
+	var ops []op
+	for i, n := range names {
+		if n == "" {
+			return r.fault("files of the host %s changed while they were sent; the next sync goes on", host)
+		}
+		ops = append(ops, op{do: "put", path: full[i], arg: n, from: anyFile})
+	}
+	done, err := r.srv.apply(ctx, hostLock(host), ops, "", false)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(done, false) {
+		return r.fault("server %s could not store all files of the host %s", r.srv.target.Host, host)
+	}
+	return nil
+}
+
+// fetchHost brings a mirror from the server. .mirror-id gets the value it had
+// before the files were listed, so a mirror that changed meanwhile is fetched
+// again.
+func (r *session) fetchHost(ctx context.Context, host string, before bool) error {
+	v, err := r.srv.lookHost(ctx, host, false, false)
+	if err != nil {
+		return err
+	}
+	plan := r.planHost(host, v.Mirror, before)
+	if plan.Act != HostFetch {
+		return nil
+	}
+	r.leftOut(v.Left)
+	here, err := r.listHost(host)
+	if err != nil {
+		return err
+	}
+	if runtime.GOOS == "windows" {
+		r.leftOut(foldNames(here, v.Files))
+	}
+	k := r.st.host(host)
+	if host != r.env.Host || r.joining {
+		// Recorded first: a fetch that breaks must not make this look like
+		// a host of our own.
+		k.Fetched = true
+		if err := r.saveState(); err != nil {
+			return err
+		}
+	}
+	files := PlanFiles(v.Files, here, plan.Delete, plan.Skip)
+	if err := r.room(files.Bytes, true); err != nil {
+		return err
+	}
+	if err := r.ours(); err != nil {
+		return err
+	}
+	prefix := "hosts/" + host + "/"
+	for _, p := range sortedKeys(files.Aside) {
+		if aside := r.path(prefix + files.Aside[p]); !core.Exists(aside) {
+			if err := os.Rename(r.path(prefix+p), aside); err != nil {
+				return fmt.Errorf("cannot keep the earlier copy of %s: %w", p, err)
+			}
+		}
+	}
+	for _, p := range files.Delete {
+		if err := os.Remove(r.path(prefix + p)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("cannot delete %s: %w", r.path(prefix+p), err)
+		}
+		r.pruneAbove(prefix + p)
+		r.res.Removed++
+	}
+	if err := core.MkdirShare(r.path("hosts/" + host)); err != nil {
+		return err
+	}
+	if err := r.bring(ctx, host, files.Copy, v.Files); err != nil {
+		return err
+	}
+	if v.Mirror.HasInfo {
+		if err := core.AtomicWrite(r.path(prefix+"host.json"), v.JSON, 0o666); err != nil {
+			return err
+		}
+	}
+	if v.Mirror.ID != "" {
+		if err := core.AtomicWrite(r.path(prefix+".mirror-id"), []byte(v.IDLine+"\n"), 0o666); err != nil {
+			return err
+		}
+	}
+	k.ID, k.Gen, k.Skipped = v.Mirror.ID, v.Mirror.Gen, plan.Skip
+	r.res.Hosts = append(r.res.Hosts, "fetched "+host)
+	return r.saveState()
+}
+
+// bring fetches files of a host mirror and puts them in place. It returns
+// without an error only when all of them are there and on the disk.
+func (r *session) bring(ctx context.Context, host string, files []string, there Listing) error {
+	prefix := "hosts/" + host + "/"
+	got := 0
+	for _, part := range batches(files, func(p string) int64 { return there[p].Size }) {
+		if err := r.ours(); err != nil {
+			return err
+		}
+		full := make([]string, len(part))
+		want := make([]File, len(part))
+		for i, p := range part {
+			full[i], want[i] = prefix+p, there[p]
+			want[i].Exec = false
+		}
+		missing := 0
+		if r.method == core.MethodRsync {
+			for _, d := range []string{tmpDir, "hosts/" + host} {
+				if err := core.MkdirShare(r.path(d)); err != nil {
+					return err
+				}
+			}
+			_, err := r.rsync(ctx, []string{"--chmod=D755,F644", "--temp-dir=" + tmpDir}, full,
+				r.srv.place("", false), r.env.ShareRoot+"/")
+			if err != nil {
+				return err
+			}
+			dirs := map[string]bool{}
+			for i, p := range full {
+				if f, ok := statFile(r.path(p)); !ok || !same(f, want[i]) {
+					missing++
+					continue
+				}
+				core.SharePerm(r.path(p))
+				for d := filepath.Dir(r.path(p)); !dirs[d] && core.InsideDir(r.path("hosts/"+host), d); d = filepath.Dir(d) {
+					dirs[d] = true
+					core.SharePerm(d)
+				}
+			}
+		} else {
+			paths, err := r.down(ctx, full, want)
+			if err != nil {
+				return err
+			}
+			if err := r.ours(); err != nil {
+				return err
+			}
+			for i, p := range paths {
+				if p == "" {
+					missing++
+					continue
+				}
+				if err := r.put(p, full[i], anyFile, want[i]); err != nil {
+					return err
+				}
+			}
+		}
+		abs := make([]string, len(full))
+		for i, p := range full {
+			abs[i] = r.path(p)
+			r.res.BytesFetched += want[i].Size
+		}
+		if err := flush(r.env.ShareRoot, abs); err != nil {
+			return fmt.Errorf("cannot write to the exchange: %w", err)
+		}
+		got += len(part) - missing
+		r.res.Fetched += len(part) - missing
+		r.progress("fetched %d of %d files of the host %s", got, len(files), host)
+		if missing > 0 {
+			return r.fault("%d files of the host %s changed on the server while they were fetched; the next sync goes on", missing, host)
+		}
+	}
+	return nil
+}

@@ -1,0 +1,373 @@
+package remote
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Cir0cuit/claude-exchange/internal/core"
+)
+
+const (
+	stageDir   = ".cx-stage"   // in the share root: files on their way in or out
+	tmpDir     = ".cx-tmp"     // where rsync writes before it renames
+	partialDir = ".cx-partial" // where rsync keeps the part of a broken transfer
+)
+
+// One batch is one transfer. What it brought is recorded before the next one
+// starts, so a sync that breaks goes on where it stopped. Tests change these.
+var (
+	batchFiles       = 500
+	batchBytes int64 = 256 << 20
+)
+
+// batches splits items so that no part has more than batchFiles of them or,
+// unless it is a single one, more than batchBytes.
+func batches[T any](items []T, size func(T) int64) [][]T {
+	var out [][]T
+	start, bytes := 0, int64(0)
+	for i, it := range items {
+		n := size(it)
+		if i > start && (i-start >= batchFiles || bytes+n > batchBytes) {
+			out = append(out, items[start:i])
+			start, bytes = i, 0
+		}
+		bytes += n
+	}
+	if start < len(items) {
+		out = append(out, items[start:])
+	}
+	return out
+}
+
+// path is the absolute path of rel, which uses slashes, in the share root.
+func (r *session) path(rel string) string {
+	return filepath.Join(r.env.ShareRoot, filepath.FromSlash(rel))
+}
+
+// place is host:path for rsync and scp. rel is below the exchange.
+func (s *server) place(rel string, quoted bool) string {
+	host := s.target.Host
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if s.target.User != "" {
+		host = s.target.User + "@" + host
+	}
+	p := s.target.Path + "/" + rel
+	// The old protocol of scp hands the path to the login shell; single
+	// quotes mean the same in sh, fish and csh, and a path has none.
+	if quoted && strings.Contains(p, " ") {
+		p = "'" + p + "'"
+	}
+	return host + ":" + p
+}
+
+// rsync runs one transfer of the listed files. partial is what rsync said
+// when it left some of them out.
+func (r *session) rsync(ctx context.Context, args []string, files []string, from, to string) (partial string, err error) {
+	shell := []string{"ssh"}
+	for _, o := range r.srv.sshOptions() {
+		if strings.ContainsAny(o, " '\"\\") {
+			// rsync splits this text itself and knows both quotes.
+			q := "'"
+			if strings.Contains(o, q) {
+				q = `"`
+			}
+			o = q + o + q
+		}
+		shell = append(shell, o)
+	}
+	all := append([]string{"-rtz", "--partial-dir=" + partialDir, "--files-from=-", "--from0",
+		"--protect-args", "--timeout=120", "-e", strings.Join(shell, " ")}, args...)
+	all = append(all, "--", from, to)
+	out, err := r.srv.runner.Run(ctx, Command{Name: "rsync", Args: all, Stdin: []byte(strings.Join(files, "\x00") + "\x00")})
+	if err != nil {
+		return "", r.srv.wrap(err)
+	}
+	switch out.Code {
+	case 0:
+		return "", nil
+	case 23, 24: // some files could not be read, or are gone
+		e := failure(r.srv.target, "rsync", out)
+		if e.Kind != KindServer {
+			return "", e
+		}
+		return e.Detail, nil
+	}
+	return "", failure(r.srv.target, "rsync", out)
+}
+
+// scp copies a whole folder between the sides, in the mode the server knows.
+func (r *session) scp(ctx context.Context, upload bool, local, remote string, again func() error) error {
+	run := func(old bool) (Output, error) {
+		args := []string{"-q", "-r", "-p"}
+		if old {
+			args = append(args, "-O")
+		}
+		args = append(args, r.srv.sshOptions()...)
+		args = append(args, "--")
+		if upload {
+			args = append(args, local, r.srv.place(remote, old))
+		} else {
+			args = append(args, r.srv.place(remote, old), local)
+		}
+		return r.srv.runner.Run(ctx, Command{Name: "scp", Args: args})
+	}
+	out, err := run(r.oldScp)
+	if err != nil {
+		return r.srv.wrap(err)
+	}
+	if out.Code == 0 {
+		return nil
+	}
+	first := failure(r.srv.target, "scp", out)
+	noSFTP := strings.Contains(out.Stderr, "subsystem") || strings.Contains(out.Stderr, "scp: Connection closed")
+	if r.oldScp || !(noSFTP || first.Kind == KindServer) {
+		return first
+	}
+	// The server has no SFTP, or shows other paths over it.
+	if err := again(); err != nil {
+		return err
+	}
+	out, err = run(true)
+	if err != nil {
+		return r.srv.wrap(err)
+	}
+	if out.Code == 0 {
+		r.oldScp = true
+		return nil
+	}
+	if strings.Contains(out.Stderr, "option") { // an scp that has no -O
+		return first
+	}
+	return failure(r.srv.target, "scp", out)
+}
+
+// up brings files of this side, paths in the share root, into our staging
+// folder on the server. It returns the name of each there, "" when it is
+// another version than want by now.
+func (r *session) up(ctx context.Context, files []string, want []File) ([]string, error) {
+	names := make([]string, len(files))
+	if len(files) == 0 {
+		return names, nil
+	}
+	if r.method == core.MethodRsync {
+		partial, err := r.rsync(ctx, []string{"--chmod=D700,F600"}, files, r.env.ShareRoot+"/", r.srv.place(r.srv.stage+"/in/", false))
+		if err != nil {
+			return nil, err
+		}
+		if partial != "" {
+			r.note("%s", partial)
+		}
+		for i, p := range files {
+			if f, ok := statFile(r.path(p)); ok && f.Size == want[i].Size && f.Mtime == want[i].Mtime {
+				names[i] = p
+			}
+		}
+		return names, nil
+	}
+	dir := r.path(stageDir + "/in")
+	if err := os.RemoveAll(dir); err != nil {
+		return nil, fmt.Errorf("cannot empty %s: %w", dir, err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("cannot create %s: %w", dir, err)
+	}
+	defer os.RemoveAll(dir)
+	for i, p := range files {
+		name := strconv.Itoa(i + 1)
+		if err := linkOrCopy(r.path(p), filepath.Join(dir, name)); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return nil, err
+		}
+		// The link is the version that goes out, also when the file is
+		// replaced meanwhile.
+		if f, ok := statFile(filepath.Join(dir, name)); ok && same(f, want[i]) {
+			names[i] = name
+		}
+	}
+	err := r.scp(ctx, true, dir, r.srv.stage+"/", func() error { return nil })
+	return names, err
+}
+
+// down brings files from the server, paths in the exchange, into the staging
+// folder here. It returns where each of them is, "" when it did not come or is
+// another version than want by now.
+func (r *session) down(ctx context.Context, files []string, want []File) ([]string, error) {
+	paths := make([]string, len(files))
+	if len(files) == 0 {
+		return paths, nil
+	}
+	dir := r.path(stageDir + "/out")
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return nil, fmt.Errorf("cannot create %s: %w", dir, err)
+	}
+	at := func(i int) string { return filepath.Join(dir, strconv.Itoa(i+1)) }
+	if r.method == core.MethodRsync {
+		partial, err := r.rsync(ctx, []string{"--chmod=D700,F600"}, files, r.srv.place("", false), dir+"/")
+		if err != nil {
+			return nil, err
+		}
+		if partial != "" {
+			r.note("%s", partial)
+		}
+		at = func(i int) string { return filepath.Join(dir, filepath.FromSlash(files[i])) }
+	} else {
+		empty := func() error {
+			if err := os.RemoveAll(dir); err != nil {
+				return fmt.Errorf("cannot empty %s: %w", dir, err)
+			}
+			return nil
+		}
+		if err := empty(); err != nil {
+			return nil, err
+		}
+		r.staged = true
+		if err := r.srv.gather(ctx, files); err != nil {
+			return nil, err
+		}
+		if err := r.scp(ctx, false, filepath.Dir(dir), r.srv.stage+"/out", empty); err != nil {
+			return nil, err
+		}
+	}
+	for i := range files {
+		if f, ok := statFile(at(i)); ok && same(f, want[i]) {
+			paths[i] = at(i)
+		}
+	}
+	return paths, nil
+}
+
+// linkOrCopy puts src at dst, as a hard link where the file system has them.
+func linkOrCopy(src, dst string) error {
+	if err := os.Link(src, dst); err == nil {
+		return nil
+	} else if errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return core.CopyFile(src, dst)
+}
+
+// errOther is returned for a file that is not the planned version any more;
+// the next sync looks at it again.
+var errOther = errors.New("the file changed during the sync")
+
+// expect checks that the file at rel is the one the plan was made from.
+func (r *session) expect(rel string, from *File) error {
+	if from == anyFile {
+		return nil
+	}
+	info, err := os.Lstat(r.path(rel))
+	if from == nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return errOther
+	}
+	if err != nil || !info.Mode().IsRegular() || !same(fileOf(info), *from) {
+		return errOther
+	}
+	return nil
+}
+
+// put moves a staged file to rel with the time and the permissions of files
+// in the exchange.
+func (r *session) put(staged, rel string, from *File, f File) error {
+	if err := r.expect(rel, from); err != nil {
+		return err
+	}
+	dst := r.path(rel)
+	if err := core.MkdirShare(filepath.Dir(dst)); err != nil {
+		return err
+	}
+	mt := time.Unix(f.Mtime, 0)
+	if err := os.Chtimes(staged, mt, mt); err != nil {
+		return fmt.Errorf("cannot set the time of %s: %w", rel, err)
+	}
+	if f.Exec && runtime.GOOS != "windows" {
+		_ = os.Chmod(staged, 0o700)
+	}
+	core.SharePerm(staged)
+	if err := core.RenameOver(staged, dst); err != nil {
+		return fmt.Errorf("cannot write %s: %w", dst, err)
+	}
+	return nil
+}
+
+// trash moves the file at rel to .remote-trash/<date>/.
+func (r *session) trash(rel string, from *File) error {
+	if err := r.expect(rel, from); err != nil {
+		return err
+	}
+	dst := r.path(r.trashPath(rel))
+	if core.Exists(dst) {
+		dst += "." + r.env.Now().Format("150405.000")
+	}
+	if err := core.MkdirShare(filepath.Dir(dst)); err != nil {
+		return err
+	}
+	if err := core.RenameOver(r.path(rel), dst); err != nil {
+		return fmt.Errorf("cannot move %s to %s: %w", rel, trashDir, err)
+	}
+	r.pruneAbove(rel)
+	return nil
+}
+
+func (r *session) trashPath(rel string) string {
+	return trashDir + "/" + r.env.Now().Format("2006-01-02") + "/" + rel
+}
+
+// pruneAbove removes the folders above rel that are empty now, but not the
+// first one.
+func (r *session) pruneAbove(rel string) {
+	for d := filepath.Dir(filepath.FromSlash(rel)); strings.ContainsRune(filepath.ToSlash(d), '/'); d = filepath.Dir(d) {
+		if os.Remove(filepath.Join(r.env.ShareRoot, d)) != nil {
+			return
+		}
+	}
+}
+
+// touch gives the file at rel the time of f, which has the same content.
+func (r *session) touch(rel string, from *File, f File) error {
+	if err := r.expect(rel, from); err != nil {
+		return err
+	}
+	mt := time.Unix(f.Mtime, 0)
+	if err := os.Chtimes(r.path(rel), mt, mt); err == nil {
+		return nil
+	}
+	// Only its owner may set the time of a file; a copy is ours.
+	tmp := r.path(stageDir + "/touch")
+	if err := os.MkdirAll(filepath.Dir(tmp), 0o700); err != nil {
+		return err
+	}
+	if err := core.CopyFile(r.path(rel), tmp); err != nil {
+		return err
+	}
+	return r.put(tmp, rel, from, f)
+}
+
+// purgeTrash deletes what is in .remote-trash for more than 30 days, by the
+// name of its folder.
+func (r *session) purgeTrash() {
+	entries, err := os.ReadDir(r.path(trashDir))
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		day, err := time.Parse("2006-01-02", e.Name())
+		if err == nil && e.IsDir() && r.env.Now().Sub(day) > 31*24*time.Hour {
+			_ = os.RemoveAll(r.path(trashDir + "/" + e.Name()))
+		}
+	}
+}
