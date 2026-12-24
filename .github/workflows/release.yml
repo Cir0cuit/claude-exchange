@@ -1,0 +1,44 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: write # create the release
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Version from the tag
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          # Hosts compare versions as dotted numbers.
+          if ! [[ $version =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+            echo "the tag $GITHUB_REF_NAME is not v and a dotted number, such as v1.4.0"
+            exit 1
+          fi
+          echo "VERSION=$version" >>"$GITHUB_ENV"
+      - run: go vet ./...
+      - run: go test ./...
+      - run: test/e2e.sh
+      - run: ./build.sh "$VERSION"
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "claude-exchange $VERSION" --generate-notes \
+            dist/claude-exchange*.tar.gz dist/claude-exchange*.zip dist/SHA256SUMS
