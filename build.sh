@@ -18,6 +18,9 @@ cd "$(dirname "$(readlink -f "$0")")"
 RELEASE=dist/claude-exchange
 PROGRAMS=(cx-linux-amd64 cx-linux-arm64 cx-windows-amd64.exe cxw-windows-amd64.exe)
 
+# A missing document never fails a build.
+DOCUMENTS=(README.md docs/INSTALL.md LICENSE)
+
 die() { echo "build.sh: $*" >&2; exit 1; }
 
 find_go() {
@@ -64,8 +67,12 @@ build() {
     program cxw-windows-amd64.exe windows amd64 -H=windowsgui
     cp -R skill/exchange "$RELEASE/skill/exchange"
     local doc
-    for doc in README.md docs/INSTALL.md LICENSE; do
-        cp "$doc" "$RELEASE/" || die "$doc is missing; the release holds it"
+    for doc in "${DOCUMENTS[@]}"; do
+        if [[ -f $doc ]]; then
+            cp "$doc" "$RELEASE/"
+        else
+            echo "build.sh: warning: $doc is missing, so the release is built without it" >&2
+        fi
     done
     # VERSION is written last: a folder without it cannot be deployed, so a
     # build that failed half way never reaches the exchange.
@@ -127,7 +134,11 @@ deploy() {
     snap=$(mktemp -d)
     trap 'rm -rf "$snap"' EXIT
     mkdir "$snap/src"
-    cp -R go.mod cmd internal skill docs test build.sh README.md LICENSE "$snap/src/"
+    cp -R go.mod cmd internal skill test build.sh "$snap/src/"
+    local doc
+    for doc in docs README.md LICENSE; do
+        [[ ! -e $doc ]] || cp -R "$doc" "$snap/src/"
+    done
     replace_dir "$snap/src" "$share/src"
     echo "source:    $share/src"
 

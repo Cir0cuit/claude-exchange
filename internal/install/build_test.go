@@ -4,6 +4,7 @@ package install
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -229,10 +230,17 @@ func TestReleaseArchives(t *testing.T) {
 	if again := build(); again != sums {
 		t.Errorf("a second build differs:\n%s\nfirst:\n%s", again, sums)
 	}
-	// A release without one of its documents is not built.
-	must(t, os.Remove(filepath.Join(bt.dir, "README.md")))
-	if out, err := bt.run(t, nil, "2.0.0"); err == nil || !strings.Contains(out, "README.md is missing") {
-		t.Errorf("build without README.md: %v\n%s", err, out)
+	// Documents never fail a build: without them it only warns.
+	must(t, errors.Join(os.Remove(filepath.Join(bt.dir, "README.md")), os.Remove(filepath.Join(bt.dir, "LICENSE")), os.RemoveAll(filepath.Join(bt.dir, "docs"))))
+	out, err := bt.run(t, nil, "2.0.0")
+	if err != nil || !strings.Contains(out, "warning: README.md is missing") || !strings.Contains(out, "warning: docs/INSTALL.md is missing") {
+		t.Errorf("build without documents: %v\n%s", err, out)
+	}
+	if got := readFile(t, filepath.Join(dist, "claude-exchange", "VERSION")); got != "2.0.0\n" || !fileExists(filepath.Join(dist, "claude-exchange-2.0.0.zip")) {
+		t.Errorf("the build without documents is not complete, VERSION %q", got)
+	}
+	if out, err := bt.run(t, nil, "deploy", bt.share); err != nil {
+		t.Errorf("deploy without documents: %v\n%s", err, out)
 	}
 }
 

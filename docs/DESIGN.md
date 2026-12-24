@@ -1394,8 +1394,9 @@ out under a higher number.
 **Release** (`build.sh [VERSION]`): builds the folder `dist/claude-exchange`
 with the four programs, `skill/exchange/`, `INSTALL.md`, `README.md`,
 `LICENSE` and `VERSION`, written in that order so that an unfinished build
-cannot be deployed. A build without one of the documents fails. It packs the folder as `claude-exchange-<version>.tar.gz`
-and `.zip`, copies both to names without the version, and writes `SHA256SUMS`.
+cannot be deployed. A missing document is only a warning: documentation never
+fails a build. It packs the folder as `claude-exchange-<version>.tar.gz` and
+`.zip`, copies both to names without the version, and writes `SHA256SUMS`.
 Files get fixed modes and the time of the commit (or `SOURCE_DATE_EPOCH`), so
 the same source, toolchain and packers give the same bytes. The default version
 is `1.4.0-dev.<date and time>`. That is no dotted number, so such a build never
