@@ -186,9 +186,10 @@ func (r *run) mirrorProjects(projects []string, ok bool) {
 			if isClaudeDir && strings.HasPrefix(f, ".claude/") {
 				continue
 			}
-			path := filepath.Join(dir, filepath.FromSlash(f))
-			// Named files are followed when they are symlinks: a linked
-			// CLAUDE.md is still the project's instructions.
+			path, ok := r.inProject(dir, f)
+			if !ok {
+				continue
+			}
 			info, err := os.Stat(path)
 			if err != nil || !info.Mode().IsRegular() {
 				continue
@@ -200,7 +201,9 @@ func (r *run) mirrorProjects(projects []string, ok bool) {
 			if isClaudeDir {
 				break
 			}
-			w.tree(filepath.Join(dir, filepath.FromSlash(t)), prefix+"/"+t)
+			if root, ok := r.inProject(dir, t); ok {
+				w.tree(root, prefix+"/"+t)
+			}
 		}
 	}
 	const indexKey = "project-files/index.json"
@@ -213,6 +216,32 @@ func (r *run) mirrorProjects(projects []string, ok bool) {
 		return
 	}
 	r.writeIfChanged(indexKey, append(data, '\n'))
+}
+
+// inProject resolves the path rel of a project. A project can be a cloned
+// repository, and a link in it can point at any file of the user, such as a
+// login token or a key. So a link is followed only to something of the same
+// name inside the project, and from an instruction file to another .md file
+// (a linked CLAUDE.md is still the project's instructions). ok is false for
+// any other link, which the report names, and for a missing path.
+func (r *run) inProject(dir, rel string) (path string, ok bool) {
+	path = filepath.Join(dir, filepath.FromSlash(rel))
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", false
+	}
+	project := resolve(dir)
+	if target == filepath.Join(project, filepath.FromSlash(rel)) {
+		return target, true
+	}
+	isMD := func(p string) bool { return strings.EqualFold(filepath.Ext(p), ".md") }
+	if core.InsideDir(project, target) && strings.EqualFold(filepath.Base(target), filepath.Base(path)) ||
+		isMD(path) && isMD(target) {
+		return target, true
+	}
+	r.rep.Skipped++
+	r.detail("skipped %s: it is a link to %s", path, target)
+	return "", false
 }
 
 // resolve returns path with symlinks resolved, or cleaned when that fails.

@@ -250,6 +250,9 @@ Sources → destinations under `hosts/<host>/`:
    `.claude/skills/**`. `slug` = the path with every char outside
    `[A-Za-z0-9]` replaced by `-` (Claude Code's own rule). `index.json` maps
    slug → original path.
+   A project can be a cloned repository, so its links are not trusted: one is
+   followed only to a file or folder of the same name inside the project, and
+   from a `.md` file to another `.md` file. The report names every other link.
 4. **Scratch dirs → `scratch/`**: what a session wrote itself, not what a
    program made or downloaded and can make again. The archive exists so that
    another host finds a script, a note or a result; it is not a backup.
