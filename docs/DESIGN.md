@@ -1,4 +1,7 @@
-# claude-exchange — design contract
+# claude-exchange: design
+
+How the program works inside, for people who want to change it. Comments in the
+code refer to the sections as "DESIGN §n".
 
 `claude-exchange` connects the Claude Code installs of one person through an
 *exchange*: a folder that every install can reach, for example a partition that
@@ -47,7 +50,7 @@ internal/app            the tool handlers: one function per tool, shared by CLI 
 internal/review         `claude-exchange review`: one local page to answer a whole review
 internal/mcp            JSON-RPC stdio server
 internal/remote         sync of the exchange with a folder on a server over SSH
-skill                   the exchange skill, embedded in the program
+skill                   the skill /claude-exchange, embedded in the program
 ```
 
 ## 1. Hosts, config, paths
@@ -290,8 +293,9 @@ Sources → destinations under `hosts/<host>/`:
    `claudeAiMcpEverConnected`, `installMethod`, `autoUpdates`, and `projects`
    where each project keeps only `mcpServers`, `enabledMcpjsonServers`,
    `disabledMcpjsonServers`, `allowedTools`. Everything else (account, OAuth,
-   ids, caches) is dropped. MCP env values and headers are kept as they are
-   (user decision). Rewritten only when the filtered content changed.
+   ids, caches) is dropped. MCP env values and headers are kept as they are,
+   because another host needs them to use the server. Rewritten only when the
+   filtered content changed.
 3. **Project files → `project-files/<slug>/`** for every key of
    `.claude.json` `projects` whose directory exists: `CLAUDE.md`,
    `CLAUDE.local.md`, `.mcp.json`, `.claude/CLAUDE.md`,
@@ -574,8 +578,8 @@ only `banned` and `tool_injected` feed a rule (1 and 2).
   in its frontmatter.
 - `tool_injected`: a CLAUDE.md section headed `graphify` or as in
   `tool_sections` of `exchange.json`; and what `claude-exchange
-  install` itself creates: the skill `exchange`, the two `claude-exchange`
-  hook entries, the MCP server `exchange`.
+  install` itself creates: the skill and the MCP server `claude-exchange`
+  (`exchange` before 1.4.0) and the two hook entries.
 - `os_specific`: settings `hooks.*`, `statusLine`, `permissions`,
   `autoUpdatesChannel`, `skipAutoPermissionPrompt` and any setting whose
   value holds an absolute path; every hook script; an MCP definition that
