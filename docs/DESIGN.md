@@ -1310,3 +1310,88 @@ Version: `core.Version`, set at build time with
   say that an unanswered item is undecided. No test reads a documentation
   file.
 - Errors are reported in plain words with what to do next; no stack traces.
+
+## 12. Server exchange (`internal/remote`)
+
+A host can sync its exchange with a folder on a server that is reached over
+SSH. The sessions only ever use the local side; `cx sync` brings both sides
+together.
+
+```json
+"remote": {"target": "nas:/share/claude-exchange", "method": "auto", "skip_on_pull": []}
+```
+
+- `target`: `[user@]host:path`, checked by `core.ParseTarget`. Port, key and
+  user belong into the ssh config. IPv6 addresses stand in brackets.
+- `method`: `auto` (rsync when both sides have it and this host is not
+  Windows, else scp), `rsync`, `scp`.
+- `skip_on_pull`: first-level folders of a host mirror that are not fetched
+  from other hosts.
+- `CX_REMOTE` overrides `target`, `off` means none. `CX_SSH_CONFIG` is given to
+  ssh as `-F` (for tests).
+- Without `share_root` the local side is `<state dir>/exchange` (0700), which is
+  made again when it is missing. A configured `share_root` that is missing is
+  an error, because its disk may not be mounted. A folder that the scan finds in
+  its place is used only when it was synced with this server before.
+
+**API.** `Probe`, `Create`, `Fetch` (first sync of a host that joins),
+`Sync(ctx, env, Options{Mirror: …})`, `ReadStatus`. `Sync` returns an error only
+for problems of this host; what is wrong with the server is in `Result.Err`, an
+`*Error` with a `Kind`, a sentence and `Fix()`.
+
+**Order of a sync.** Probe; own mirror back when it is lost or older here; mirror
+run; plan; shared areas and program under the server lock; host mirrors, the own
+one first. The probe is one ssh call. When its plan is empty, it stays the only
+one.
+
+**Transport.** `ssh … host sh -s` with the script on stdin, values as
+single-quoted assignments or here-document lines, output marked with a random
+word (`script.go`, `server.go`). rsync sends host mirrors straight into the
+tree, with `--files-from` from our own plan; it never deletes. scp moves a flat
+numbered staging folder; a script renames the files into place. Shared files and
+the program go through the staging folder with both methods. A batch has at most
+500 files or 256 MB. Folders on the server are 0700, files 0600, programs and
+executable tools 0700.
+
+**Plan** (`plan.go`, pure functions).
+
+- *Shared areas* (`memory/ tools/ handoffs/ inbox/ .conflicts/`,
+  `exchange.json`): three-way comparison per file by size and time (2 s of
+  slack) with `.remote/<hash of the target>.json`. A deleted file goes to
+  `.remote-trash/<date>/` for 30 days; a change wins over a deletion. Changed on
+  both sides: the newer one wins, the other becomes
+  `.conflicts/<path>.<host or server>.<its time>` on both sides. The time is that
+  of the losing version, so a repeated sync writes the same name. Removing the
+  copy on any host settles it everywhere. Inbox logs are merged line by line.
+- An area folder that is missing on one side is a loss, not a deletion of its
+  files. A folder that cannot be listed completely stops the shared areas.
+- `<server>/.remote/changes` gets a random word with every change of the shared
+  areas. The state file keeps the last one it saw. When the server does not know
+  that word any more, it was restored from a backup or made new: the old state is
+  not used, nothing counts as deleted, and different versions are conflicts.
+- *Host mirrors*: `.mirror-id` with the higher generation wins. Files that only
+  the receiver has are deleted with equal ids only, never in the archive zones,
+  never `*.cx-*`, never below a first-level folder that the sender does not have.
+  In the archive zones a larger copy is renamed to `<name>.cx-<its time>` before a
+  smaller one replaces it. `host.json` and `.mirror-id` come last.
+- The own mirror under another id: archived files that only the server has are
+  fetched, then it is sent without deleting. Two installs with one host name are
+  refused, on every host that sees both.
+- *Program and skill*: the higher dotted version, in the order of a deploy.
+
+**Locks.** `remote` in the state dir; `ShareLock` `remote` in the exchange, and
+`bank` or `deploy` while files here change; on the server `.cx-lock` for the
+shared areas and `.cx-lock-<host>` while a mirror is sent. A server lock without
+a sign of life for 10 minutes, by the server's clock, is taken over; one that a
+broken sync of the same host left, at once.
+
+**Before a file is replaced or deleted**, on either side, it must still be the
+version the plan was made from; otherwise the next sync looks at it again.
+Files are on the disk before the state or a `.mirror-id` says so.
+
+Never sent: `.cx-*`, `.*.tmp`, `.locks`, `.remote`, `.remote-trash`,
+`memory/MEMORY.md`, `tools/INDEX.md` (written again on every host).
+
+**Tests.** `plan_test.go`: tables. `sync_test.go`: whole syncs with real scripts,
+the server being a second folder, broken at every command. `test/remote/run.sh`:
+real SSH servers in rootless podman containers.
