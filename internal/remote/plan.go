@@ -691,6 +691,13 @@ func Older(version, there string) bool {
 	return PlanProgram(Program{Bin: version}, Program{Bin: there}) == ProgramFetch
 }
 
+// Before reports whether version is a dotted number below limit.
+func Before(version, limit string) bool {
+	v, ok := dotted(version)
+	l, okl := dotted(limit)
+	return ok && okl && slices.Compare(v, l) < 0
+}
+
 // dotted splits a version such as 1.4.0 into its numbers, without zeros at
 // the end.
 func dotted(v string) ([]int, bool) {

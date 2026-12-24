@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -156,11 +157,122 @@ type settingsResult struct {
 	Backup  string // backup written this time, "" if none
 }
 
+// renameHooks gives our hooks the present name of the program where they have
+// the former one, and changes nothing else about them. A former hook beside a
+// present one for the same event is dropped.
+func renameHooks(settings *ojson.Object, known []string) {
+	hooks := settings.Object("hooks")
+	for _, he := range hookEvents {
+		list := hooks.Array(he.event)
+		present := map[string]bool{}
+		for _, e := range list {
+			entry, _ := e.(*ojson.Object)
+			for _, h := range entry.Array("hooks") {
+				if ho, ok := h.(*ojson.Object); ok {
+					present[ho.String("command")] = true
+				}
+			}
+		}
+		var out []any
+		for _, e := range list {
+			entry, _ := e.(*ojson.Object)
+			var kept []any
+			dropped := false
+			for _, h := range entry.Array("hooks") {
+				if ho, ok := h.(*ojson.Object); ok {
+					if cmd, ok := ours.Renamed(ho.String("command"), "hook "+he.arg, known...); ok {
+						if present[cmd] {
+							dropped = true
+							continue
+						}
+						ho.Set("command", cmd)
+					}
+				}
+				kept = append(kept, h)
+			}
+			if dropped {
+				if len(kept) == 0 {
+					continue
+				}
+				entry.Set("hooks", kept)
+			}
+			out = append(out, e)
+		}
+		if len(out) != len(list) {
+			hooks.Set(he.event, out)
+		}
+	}
+}
+
+// formerTools are the MCP tools of the versions before 1.4.0, which had
+// formerToolPrefix in front.
+var formerTools = []string{"status", "sync", "diff", "decide", "search", "sessions", "transcript", "remember", "tools", "tool_save", "handoff", "inbox"}
+
+const (
+	formerToolRule = "mcp__" + ours.FormerName + "__exchange_"
+	toolRule       = "mcp__" + ours.Name + "__"
+)
+
+// renameRule returns a permission rule for a tool of ours under its present
+// name. wholeServer says that the server with our former name is ours, so
+// that a rule for all of its tools is about them too.
+func renameRule(rule string, wholeServer bool) string {
+	if tool, ok := strings.CutPrefix(rule, formerToolRule); ok {
+		name, _, _ := strings.Cut(tool, "(")
+		if slices.Contains(formerTools, name) || (wholeServer && strings.Contains(name, "*")) {
+			return toolRule + tool
+		}
+	}
+	if wholeServer {
+		switch rule {
+		case "mcp__" + ours.FormerName:
+			return "mcp__" + ours.Name
+		case "mcp__" + ours.FormerName + "__*":
+			return toolRule + "*"
+		}
+	}
+	return rule
+}
+
+// renamePermissions applies renameRule to the permission lists, each rule at
+// its place. A rule that is in the list already is not repeated.
+func renamePermissions(settings *ojson.Object, wholeServer bool) {
+	permissions := settings.Object("permissions")
+	for _, name := range permissions.Keys() {
+		list := permissions.Array(name)
+		var out []any
+		changed := false
+		for _, v := range list {
+			if rule, ok := v.(string); ok {
+				if present := renameRule(rule, wholeServer); present != rule {
+					changed = true
+					if slices.Contains(list, any(present)) || slices.Contains(out, any(present)) {
+						continue
+					}
+					v = present
+				}
+			}
+			out = append(out, v)
+		}
+		if changed {
+			permissions.Set(name, out)
+		}
+	}
+}
+
 // updateSettings applies editHooks to <claude dir>/settings.json. With
 // localBin == "" our hooks are removed. known are the paths of our program on
 // this host, besides localBin. The file is written only when its
 // content changes, after a once-per-day backup.
 func updateSettings(path, localBin, goos string, now time.Time, dryRun bool, known ...string) (settingsResult, error) {
+	return editSettings(path, now, dryRun, localBin != "", func(settings *ojson.Object) error {
+		return editHooks(settings, localBin, goos, append([]string{localBin}, known...))
+	})
+}
+
+// editSettings changes the settings file path with edit, as updateSettings
+// says. A file that does not exist is only made with create.
+func editSettings(path string, now time.Time, dryRun, create bool, edit func(*ojson.Object) error) (settingsResult, error) {
 	var res settingsResult
 	// A settings.json that is a link (into a dotfiles repository) is edited
 	// where it points, so the link stays a link; the backup stays next to
@@ -174,7 +286,7 @@ func updateSettings(path, localBin, goos string, now time.Time, dryRun bool, kno
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return res, fmt.Errorf("cannot read %s: %w", path, err)
 	}
-	if !exists && localBin == "" {
+	if !exists && !create {
 		return res, nil
 	}
 	settings := ojson.NewObject()
@@ -188,7 +300,7 @@ func updateSettings(path, localBin, goos string, now time.Time, dryRun bool, kno
 	if err != nil {
 		return res, err
 	}
-	if err := editHooks(settings, localBin, goos, append([]string{localBin}, known...)); err != nil {
+	if err := edit(settings); err != nil {
 		return res, fmt.Errorf("cannot edit %s: %w", path, err)
 	}
 	if exists && ojson.Equal(before, settings) {

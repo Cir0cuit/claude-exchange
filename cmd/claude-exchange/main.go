@@ -19,6 +19,9 @@ import (
 )
 
 func main() {
+	if code, done := install.HandOver(os.Args[1:]); done {
+		os.Exit(code)
+	}
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 

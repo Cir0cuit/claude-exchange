@@ -74,6 +74,44 @@ func Command(line, args string) (program string, ok bool) {
 	return program, ok && (after == "" || after[0] == ' ')
 }
 
+// formerNames are the file names of the program before 1.4.0, with the
+// present ones.
+var formerNames = map[string]string{"cx": "claude-exchange", "cxw": "claude-exchangew"}
+
+// Renamed returns the command line with the present name of our program, when
+// it runs our program under its former name with the arguments args. The rest
+// of the line stays as it is.
+func Renamed(line, args string, known ...string) (string, bool) {
+	program, ok := Command(line, args)
+	if !ok {
+		return line, false
+	}
+	present, ok := RenamedProgram(program, known...)
+	if !ok {
+		return line, false
+	}
+	i := strings.Index(line, program)
+	return line[:i] + present + line[i+len(program):], true
+}
+
+// RenamedProgram is the present path of our program when path has its former
+// name.
+func RenamedProgram(path string, known ...string) (string, bool) {
+	if !Program(path, known...) {
+		return path, false
+	}
+	i := strings.LastIndexAny(path, `/\`) + 1
+	name, ext := path[i:], ""
+	if n := len(name) - len(".exe"); n > 0 && strings.EqualFold(name[n:], ".exe") {
+		name, ext = name[:n], name[n:]
+	}
+	present, ok := formerNames[strings.ToLower(name)]
+	if !ok {
+		return path, false
+	}
+	return path[:i] + present + ext, true
+}
+
 // HookCommand reports whether cmd is a session hook of ours.
 func HookCommand(cmd string, known ...string) bool {
 	for _, args := range []string{"hook session-start", "hook session-end"} {

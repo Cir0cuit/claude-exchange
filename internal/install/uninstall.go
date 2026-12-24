@@ -214,6 +214,7 @@ func (in *installer) removeBinary() {
 		in.step("binary", "removed %s", bin)
 	}
 	if !in.opts.DryRun {
+		_ = os.Remove(namesPath(in.env))
 		removeIfEmpty(filepath.Dir(in.env.LocalBin))
 	}
 }

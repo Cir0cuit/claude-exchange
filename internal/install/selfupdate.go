@@ -11,6 +11,7 @@ import (
 
 	"github.com/Cir0cuit/claude-exchange/internal/core"
 	"github.com/Cir0cuit/claude-exchange/internal/ours"
+	"github.com/Cir0cuit/claude-exchange/internal/remote"
 )
 
 // The names of the program and of its windowless twin for Windows.
@@ -32,6 +33,20 @@ func shareBinary(shareRoot, prefix, goos, goarch string) string {
 // HasProgram reports whether the exchange holds a program for this platform.
 func HasProgram(env *core.Env) bool {
 	return core.Exists(shareBinary(env.ShareRoot, programName, runtime.GOOS, runtime.GOARCH))
+}
+
+// firstPresentName is the first version with the present names.
+const firstPresentName = "1.4"
+
+// hasFormerNames reports whether version has the names from before 1.4.0. A
+// version that is no dotted number is a development build of a later one.
+func hasFormerNames(version string) bool { return remote.Before(version, firstPresentName) }
+
+// ShareHasFormerNames reports whether the exchange went back to a version from
+// before 1.4.0. Its programs have other names, so this host does not take it.
+func ShareHasFormerNames(env *core.Env) bool {
+	data, err := os.ReadFile(env.SharePath("bin", "VERSION"))
+	return err == nil && hasFormerNames(strings.TrimSpace(string(data)))
 }
 
 // Updated says what a self-update brought from the share.
@@ -72,11 +87,25 @@ func selfUpdate(env *core.Env, exe, goos, goarch string) (Updated, error) {
 	if runningFrom(env.ShareRoot, exe) {
 		return up, nil
 	}
-	if !core.Exists(env.LocalBin) {
+	bin, binW, name, nameW := env.LocalBin, env.LocalBinW, programName, programNameW
+	former := !core.Exists(bin) && env.Successor(exe) != ""
+	if former { // Migrate has not moved this host to the present names yet
+		bin = env.FormerBins[0]
+		if len(env.FormerBins) > 1 {
+			binW = env.FormerBins[1]
+		}
+	}
+	if !core.Exists(bin) {
 		return up, nil
 	}
+	if hasFormerNames(version) {
+		if !former {
+			return up, nil // doctor says how to go back
+		}
+		name, nameW = "cx", "cxw"
+	}
 	if version != core.Version {
-		src := shareBinary(env.ShareRoot, programName, goos, goarch)
+		src := shareBinary(env.ShareRoot, name, goos, goarch)
 		if !core.Exists(src) {
 			// No binary of that version for this OS: its skill is not for
 			// the program installed here either.
@@ -85,17 +114,20 @@ func selfUpdate(env *core.Env, exe, goos, goarch string) (Updated, error) {
 		// "Not replaced" without an error means the local binary already
 		// is a copy of the share's: an earlier run updated it and this
 		// process is still the old program.
-		up.Binary, err = replaceBinary(src, env.LocalBin, goos)
+		up.Binary, err = replaceBinary(src, bin, goos)
 		if err != nil {
 			return up, fmt.Errorf("cannot update claude-exchange to version %s: %w", version, err)
 		}
-		if goos == "windows" && env.LocalBinW != "" {
-			if srcW := shareBinary(env.ShareRoot, programNameW, goos, goarch); core.Exists(srcW) {
-				if _, err := replaceBinary(srcW, env.LocalBinW, goos); err != nil {
+		if goos == "windows" && binW != "" {
+			if srcW := shareBinary(env.ShareRoot, nameW, goos, goarch); core.Exists(srcW) {
+				if _, err := replaceBinary(srcW, binW, goos); err != nil {
 					return up, fmt.Errorf("cannot update claude-exchangew to version %s: %w", version, err)
 				}
 			}
 		}
+	}
+	if former {
+		return up, nil // the skill is one of the things that Migrate moves
 	}
 	// The installed program now has the share's version. The share's skill
 	// belongs to it when skill/VERSION says the same: a deploy that stopped

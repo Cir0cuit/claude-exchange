@@ -127,6 +127,8 @@ explanation; nothing hangs or panics.
   bin/claude-exchange-linux-amd64  bin/claude-exchange-linux-arm64
   bin/claude-exchange-windows-amd64.exe  bin/claude-exchangew-windows-amd64.exe
   bin/VERSION
+  bin/cx-linux-amd64  bin/cx-windows-amd64.exe  bin/cxw-windows-amd64.exe
+                              the same programs for hosts from before 1.4.0 (§10, Former names)
   skill/claude-exchange/SKILL.md   canonical copy of the skill; skill/VERSION beside it
   src/                        source snapshot
   .conflicts/  .remote/  .remote-trash/   only with a server, see §12
@@ -822,6 +824,7 @@ returns their keys.
 | `news-late` | left by a session start whose digest ran out of time; the hook then syncs at once (§10) | — |
 | `hash-cache-2.json` | file hashes with home folder references and a skill's OS marker counts | keeps its own `hash-cache.json` |
 | `seen.json` | `announced_keys` hold `ask <id> <hash>` (§7) | a host put back on an earlier version announces once |
+| `names.json`, `former-skill/` | the move to the present names (§10, Former names) | — |
 | `review/last.json` | result of the last review page, mode 0600 | — |
 
 Only `seen.json` and `decisions.json` are mirrored. The one cross-host read
@@ -1390,8 +1393,7 @@ that file cannot be read, nothing is removed. Anything else under one of our
 names is left alone: install reports a problem and says how the name gets free,
 uninstall says that it left it, doctor names it. An entry `exchange` of another
 program is in nobody's way. After the new MCP entry and skill are in place,
-install removes ours under the former name (`exchange`). The former program
-file stays until uninstall: open sessions run it. The rules of §4 use the same
+install takes ours under the former name (`exchange`) away. The rules of §4 use the same
 proof, so a skill or MCP server of another program is listed like any other.
 
 **Self-update** (`install.SelfUpdate(env) (Updated{Binary, Skill}, error)`,
@@ -1410,6 +1412,57 @@ start or sync. A skill folder that is not ours is not touched. Nothing is done
 while running from the share itself, when claude-exchange is not installed
 locally, or when the share announces a version it has no binary of for this OS,
 or with `"self_update": false` in the config.
+
+**Former names** (`install/migrate.go`, `install/handover.go`). Before 1.4.0 the
+program was `cx` (`cxw`), the MCP server and the skill were `exchange`, and
+the tools began with `exchange_`. A host with such a version copies
+`<share>/bin/cx-<os>-<arch>` over its program when `bin/VERSION` changes. So a
+deploy writes the programs under these names too, on an exchange that has them
+or that a host from before 1.4.0 uses, and removes `skill/exchange` from it:
+the earlier program would go on installing that skill. A server gets the same.
+
+The present program then runs at the former path and moves the host over:
+`install.Migrate(env)`, called by `claude-exchange sync` (timer, detached sync
+or by hand; not the one at logout, not the MCP tool, never a hook), only as the
+installed program, under the local lock `names`. Every part looks at what is
+there, so a run that was stopped is finished by the next one:
+
+1. The program is copied to its present path and must answer `version`. If it
+   does not, nothing else is done.
+2. The hooks in `settings.json`: only the name of the program in the command
+   changes. Backup and formatting as in install.
+3. The permission rules for our tools in `settings.json` and
+   `settings.local.json` of the Claude dir, each at its place:
+   `mcp__exchange__exchange_<tool>` becomes `mcp__claude-exchange__<tool>`. A
+   rule for the whole server `exchange` changes only when that entry is ours.
+   When another program has one of the two server names, no rule changes.
+4. The program in our services, then `daemon-reload`; when that fails the
+   services are put back. Whether a unit is enabled does not change. On Windows
+   the scheduled task is made again for `claude-exchangew.exe`; one that was
+   switched off stays off.
+5. The skill: the present one is installed, the former folder moves to `<state
+   dir>/former-skill`, because the user may have changed it.
+6. The MCP server: the entry with its other fields is added under the present
+   name through the claude CLI, `.claude.json` is read again, and only then the
+   former entry is removed.
+
+What cannot be moved stays as it is and works; `names.json` in the state dir
+holds it with the command to run, for example when there is no claude command.
+`claude-exchange doctor` prints it. The first `startup` or `resume` after a move
+says once, in one line, what the names are now and what is left; `compact` and
+`clear` happen in a session that still has the former server.
+
+The former program stays for 7 days after the last part was moved, and longer
+while something is left, because sessions that were open have it in their hooks
+and as their MCP server. It runs the present program in its place (`exec`; on
+Windows as a child with the same input, output and exit code). Then the next
+sync deletes it.
+
+When the exchange goes back to a version from before 1.4.0, a host that has not
+moved yet goes back with it. A host that has moved stays as it is, moves
+nothing, and `claude-exchange doctor` says how to go back: `claude-exchange
+uninstall`, then `install` with the program on the exchange. Config and state
+stay valid.
 
 **Trust.** Nothing on the exchange is signed. Whoever can write to it, on a host
 or on the server, runs programs as the user on every host, and the hosts trust each
@@ -1468,8 +1521,9 @@ Version: `core.Version`, set at build time with
   exchange against SSH servers in containers (§12), in CI on Linux.
 - No command may write outside: the share root, the local config/state/bin
   dirs (the state dir includes `<state dir>/review`), the Claude dir
-  (install and self-update only: `skills/claude-exchange`; install only:
-  `settings.json` and its backup) and `~/.config/systemd/user` (install
+  (install and self-update only: `skills/claude-exchange`; install and the move
+  from the former names only: `settings.json`, `settings.local.json` and their
+  backups, `skills/exchange`) and `~/.config/systemd/user` (install
   only).
 - Every sorting rule has a table-driven test, and one made-up world with
   many kinds of differences checks the totals (`TestSortingTotals`). The words
@@ -1614,6 +1668,8 @@ executable tools 0700.
   whichever side it is; the server says whether it finds `.CX-ROOT`. In the shared
   areas that includes the files of two folders with such names.
 - *Program and skill*: the higher dotted version, in the order of a deploy.
+  What the skill folders `claude-exchange` and `exchange` have no more is
+  deleted on the other side.
   Every file is sent, also one of the same size and time: two builds of one
   commit have such files.
 

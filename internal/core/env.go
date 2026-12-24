@@ -51,7 +51,8 @@ type Env struct {
 	LocalBin      string // full path of the local claude-exchange binary
 	LocalBinW     string // Windows only: the -H=windowsgui twin claude-exchangew.exe; "" elsewhere
 	// FormerBins are the paths of the program and its windowless twin before
-	// they were called claude-exchange. Sessions that are open still use them.
+	// they were called claude-exchange, in the order of LocalBin and LocalBinW.
+	// Sessions that were open during the update still use them.
 	FormerBins []string
 	ClaudeDir  string
 	ClaudeJSON string
@@ -96,15 +97,8 @@ func Load() (*Env, error) { return LoadWithin(ShareWait) }
 func LoadWithin(wait time.Duration) (*Env, error) {
 	e := &Env{OS: runtime.GOOS, shared: &sharedCache{}}
 
-	if h := os.Getenv("CLAUDE_EXCHANGE_HOME"); h != "" {
-		e.Home = filepath.Clean(h)
-		e.Isolated = true
-	} else {
-		h, err := os.UserHomeDir()
-		if err != nil {
-			return nil, fmt.Errorf("cannot find your home directory (%v); set CLAUDE_EXCHANGE_HOME", err)
-		}
-		e.Home = h
+	if err := e.findHome(); err != nil {
+		return nil, err
 	}
 	d := defaultDirs(e.Home, e.Isolated)
 
@@ -162,6 +156,48 @@ func LoadWithin(wait time.Duration) (*Env, error) {
 	e.ResolveRemote()
 	e.findShare(wait)
 	return e, nil
+}
+
+// findHome fills Home and Isolated.
+func (e *Env) findHome() error {
+	if h := os.Getenv("CLAUDE_EXCHANGE_HOME"); h != "" {
+		e.Home, e.Isolated = filepath.Clean(h), true
+		return nil
+	}
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("cannot find your home directory (%v); set CLAUDE_EXCHANGE_HOME", err)
+	}
+	e.Home = h
+	return nil
+}
+
+// Successor is the installed program that took the place of exe, when exe is
+// one of the former programs of this host, else "". It reads no config and
+// does not look at the exchange.
+func Successor(exe string) string {
+	var e Env
+	if e.findHome() != nil {
+		return ""
+	}
+	d := defaultDirs(e.Home, e.Isolated)
+	e.LocalBin, e.LocalBinW, e.FormerBins = d.bin, d.binW, d.former
+	return e.Successor(exe)
+}
+
+// Successor is the present path of the former program exe of this host, "" when
+// exe is none.
+func (e *Env) Successor(exe string) string {
+	at, err := os.Stat(exe)
+	if err != nil {
+		return ""
+	}
+	for i, former := range e.FormerBins {
+		if st, err := os.Stat(former); err == nil && os.SameFile(at, st) {
+			return []string{e.LocalBin, e.LocalBinW}[i]
+		}
+	}
+	return ""
 }
 
 // FindShareAgain looks for the share as Load does. The installer calls it after

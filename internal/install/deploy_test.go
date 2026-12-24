@@ -67,6 +67,38 @@ func TestDeploy(t *testing.T) {
 	}
 }
 
+// Hosts from before 1.4.0 look for the programs under the former names. An
+// exchange that never had such a host does not get them.
+func TestDeployForEarlierHosts(t *testing.T) {
+	te := newTestEnv(t)
+	env := te.load(t)
+	bin := func(name string) string { return filepath.Join(te.share, "bin", name) }
+	must(t, Deploy(env, newRelease(t, "3.0.0"), &bytes.Buffer{}))
+	if fileExists(bin("cx-linux-amd64")) {
+		t.Error("a new exchange has the former names")
+	}
+	formerSkillHere := filepath.Join(te.share, "skill", "exchange", "SKILL.md")
+	writeFile(t, formerSkillHere, "---\nname: exchange\n---\n`~/.local/share/claude-exchange/cx`\n")
+	writeHostJSON(t, te, "debian", core.HostInfo{Host: "debian", OS: "linux", CxVersion: "1.2.2"})
+	must(t, Deploy(env, newRelease(t, "3.0.1"), &bytes.Buffer{}))
+	must(t, os.RemoveAll(filepath.Join(te.share, "hosts", "debian")))
+	for _, version := range []string{"3.0.1", "3.0.2"} {
+		for former, name := range map[string]string{
+			"cx-linux-amd64":        "claude-exchange-linux-amd64",
+			"cx-windows-amd64.exe":  "claude-exchange-windows-amd64.exe",
+			"cxw-windows-amd64.exe": "claude-exchangew-windows-amd64.exe",
+		} {
+			if got := readFile(t, bin(former)); got != version+" "+name {
+				t.Errorf("%s holds %q", former, got)
+			}
+		}
+		must(t, Deploy(env, newRelease(t, "3.0.2"), &bytes.Buffer{}))
+	}
+	if fileExists(formerSkillHere) || fileExists(bin("cx-linux-arm64")) {
+		t.Error("the former skill, or a program that no earlier version had, is on the exchange")
+	}
+}
+
 // Two builds of one commit have files of the same time and size.
 func TestDeployComparesContent(t *testing.T) {
 	te := newTestEnv(t)

@@ -415,7 +415,17 @@ func (in *installer) copySkill() {
 	default:
 		in.step("skill", "%s %s (%s)", in.verb("installed to", "would install to"), dir, plural(n, "file changed", "files changed"))
 	}
-	in.removeSkillDir(formerSkillDir(in.env))
+	former := formerSkillDir(in.env)
+	if skillState(former) != mine {
+		return
+	}
+	if in.opts.DryRun {
+		in.step("skill", "would move the skill with the former name, %s, to %s", former, in.env.StateDir)
+	} else if to, err := setAside(former, in.env.StateDir); err != nil {
+		in.fail("skill", err)
+	} else {
+		in.step("skill", "moved the skill with the former name to %s", to)
+	}
 }
 
 func plural(n int, one, many string) string {

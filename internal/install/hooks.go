@@ -74,6 +74,9 @@ func sessionStart(env *core.Env, stdin io.Reader, stdout io.Writer, digest Diges
 			fmt.Fprintln(stdout, strings.TrimRight(text, "\n"))
 		}
 	}
+	if line := namesLine(env, in.Source); line != "" {
+		fmt.Fprintln(stdout, line)
+	}
 	if env.ShareRoot == "" && !env.LocalCopyMissing() {
 		return
 	}

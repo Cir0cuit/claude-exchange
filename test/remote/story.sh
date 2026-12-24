@@ -204,12 +204,20 @@ two_computers() {
 		<(nas "cd story/$CASE && find memory tools handoffs inbox .conflicts -type f ! -name .cx-area -exec cksum {} +" 2>/dev/null | sort -k3))
 	check "the server holds the same" "$out" test -z "$out"
 
-	# An update.
+	# An update. A folder that hosts from before 1.4.0 use as well has their
+	# program and skill too.
+	echo earlier >"$A/bin/cx-linux-amd64"
+	mkdir -p "$B/skill/exchange"
+	printf -- '---\nname: exchange\n---\n`~/.local/share/claude-exchange/cx`\n' >"$B/skill/exchange/SKILL.md"
+	nas mkdir -p "story/$CASE/skill/exchange" '&&' touch "story/$CASE/skill/exchange/SKILL.md"
 	out=$(as alex "$RELEASES/new/$NATIVE" deploy); rc=$?
 	check "a deploy goes to the server" "$out" eval 'test $rc -eq 0 && has "$out" "sent claude-exchange 9.2.0" && nas grep -q 9.2.0 "story/$CASE/bin/VERSION"'
 	check "the second computer still has the old program" "$(prog sam version)" has "$(prog sam version)" 9.1.0
 	out=$(prog sam sync)
 	check "its next sync updates it" "$out" eval 'has "$(prog sam version)" 9.2.0 && has "$out" "Updated the local claude-exchange binary"'
+	check "programs under the former names go along, the former skill goes" "$out" \
+		eval 'cmp -s "$B/bin/cx-linux-amd64" "$B/bin/claude-exchange-linux-amd64" && cmp -s "$B/bin/cxw-windows-amd64.exe" "$B/bin/claude-exchangew-windows-amd64.exe" &&
+		nas "cd story/$CASE && cmp bin/cx-linux-amd64 bin/claude-exchange-linux-amd64 && test ! -e skill/exchange/SKILL.md" && test ! -e "$B/skill/exchange/SKILL.md"'
 	out=$(as sam "$RELEASES/old/$NATIVE" deploy); rc=$?
 	check "an older release does not replace it" "$out" eval 'test $rc -ne 0 && has "$out" "has claude-exchange 9.2.0" && grep -q 9.2.0 "$B/bin/VERSION" && nas grep -q 9.2.0 "story/$CASE/bin/VERSION"'
 	out=$(prog sam doctor)

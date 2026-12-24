@@ -8,15 +8,38 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/Cir0cuit/claude-exchange/internal/core"
+	"github.com/Cir0cuit/claude-exchange/internal/ours"
 	"github.com/Cir0cuit/claude-exchange/skill"
 )
 
 // releasePrograms are the programs of a release, one for each platform claude-exchange is
 // built for, plus the windowless twin that the Windows scheduled task runs.
 var releasePrograms = []string{"claude-exchange-linux-amd64", "claude-exchange-linux-arm64", "claude-exchange-windows-amd64.exe", "claude-exchangew-windows-amd64.exe"}
+
+// formerPrograms are the names of releasePrograms before 1.4.0. Hosts that
+// still run such a version update themselves from there.
+var formerPrograms = map[string]string{
+	"claude-exchange-linux-amd64":        "cx-linux-amd64",
+	"claude-exchange-windows-amd64.exe":  "cx-windows-amd64.exe",
+	"claude-exchangew-windows-amd64.exe": "cxw-windows-amd64.exe",
+}
+
+// hasFormerHosts reports whether a host that uses the exchange may still run a
+// version from before 1.4.0: such a version put its programs there, and says
+// in the mirror which one it is.
+func hasFormerHosts(env *core.Env) bool {
+	for _, name := range formerPrograms {
+		if core.Exists(env.SharePath("bin", name)) {
+			return true
+		}
+	}
+	hosts, _ := env.Hosts()
+	return slices.ContainsFunc(hosts, func(h core.HostInfo) bool { return hasFormerNames(h.CxVersion) })
+}
 
 // releaseDocs go to the top of the exchange when the release has them.
 var releaseDocs = []string{"INSTALL.md", "README.md", "LICENSE"}
@@ -157,14 +180,21 @@ func deploy(env *core.Env, rel release, w io.Writer) error {
 			return err
 		}
 	}
+	formerHosts := hasFormerHosts(env)
 	for _, name := range releasePrograms {
-		dst := filepath.Join(bin, name)
-		// The Windows program can be the one that runs from the exchange
-		// right now; replaceBinary moves it aside.
-		if _, err := replaceBinary(filepath.Join(rel.dir, name), dst, runtime.GOOS); err != nil {
-			return err
+		names := []string{name}
+		if former, ok := formerPrograms[name]; ok && formerHosts {
+			names = append(names, former)
 		}
-		core.SharePerm(dst)
+		for _, to := range names {
+			dst := filepath.Join(bin, to)
+			// The Windows program can be the one that runs from the exchange
+			// right now; replaceBinary moves it aside.
+			if _, err := replaceBinary(filepath.Join(rel.dir, name), dst, runtime.GOOS); err != nil {
+				return err
+			}
+			core.SharePerm(dst)
+		}
 	}
 	step("programs", "%s", bin)
 
@@ -197,6 +227,13 @@ func deploy(env *core.Env, rel release, w io.Writer) error {
 		}
 		return nil
 	})
+	// A version from before 1.4.0 that still runs somewhere would go on
+	// installing the skill under its former name.
+	if former := env.SharePath("skill", ours.FormerName); skillState(former) == mine {
+		if err := os.RemoveAll(former); err != nil {
+			return fmt.Errorf("cannot remove the skill under its former name: %w", err)
+		}
+	}
 	step("skill", "%s", skillTo)
 
 	versionFile := filepath.Join(bin, "VERSION")

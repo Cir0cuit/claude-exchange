@@ -423,12 +423,20 @@ func TestPlanProgram(t *testing.T) {
 		}
 	}
 	files := Listing{"bin/VERSION": f(1, 1), "bin/claude-exchange-linux-amd64": f(1, 1), "skill/VERSION": f(1, 1), "skill/claude-exchange/SKILL.md": f(1, 1)}
-	put, del := programSteps(files, Listing{"skill/claude-exchange/old.md": f(1, 1), "bin/other": f(1, 1),
+	put, del := programSteps(files, Listing{"skill/claude-exchange/old.md": f(1, 1), "skill/exchange/SKILL.md": f(1, 1), "bin/other": f(1, 1),
 		// The same size and time, but it may be another build.
 		"bin/claude-exchange-linux-amd64": f(1, 1)})
 	if !reflect.DeepEqual(put, []string{"bin/claude-exchange-linux-amd64", "skill/VERSION", "skill/claude-exchange/SKILL.md", "bin/VERSION"}) ||
-		!reflect.DeepEqual(del, []string{"skill/claude-exchange/old.md"}) {
+		!reflect.DeepEqual(del, []string{"skill/claude-exchange/old.md", "skill/exchange/SKILL.md"}) {
 		t.Errorf("steps = %v, %v", put, del)
+	}
+}
+
+func TestBefore(t *testing.T) {
+	for v, want := range map[string]bool{"1.3.0": true, "1.2.2": true, "1.1.202612190000": true, "1.4": false, "1.4.0": false, "1.10.0": false, "1.4.0-dev.1": false, "dev": false, "": false} {
+		if got := Before(v, "1.4"); got != want {
+			t.Errorf("Before(%q) = %v", v, got)
+		}
 	}
 }
 

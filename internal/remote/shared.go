@@ -672,6 +672,8 @@ func (r *session) localProgram() (Program, Listing, error) {
 const (
 	binVersion   = "bin/VERSION"
 	skillVersion = "skill/VERSION"
+	// formerSkill is where the skill was before 1.4.0.
+	formerSkill = "skill/exchange/"
 )
 
 // programSteps is what brings a program and skill to the other side, in the
@@ -694,7 +696,7 @@ func programSteps(from, to Listing) (put, del []string) {
 		put = append(put, skillVersion)
 		put = append(put, skill...)
 		for _, p := range sortedKeys(to) {
-			if _, ok := from[p]; !ok && strings.HasPrefix(p, "skill/claude-exchange/") {
+			if _, ok := from[p]; !ok && (strings.HasPrefix(p, "skill/claude-exchange/") || strings.HasPrefix(p, formerSkill)) {
 				del = append(del, p)
 			}
 		}

@@ -24,6 +24,8 @@ type syncMode struct {
 	// it: what this host just mirrored may have come too late for that one.
 	again    time.Duration
 	progress func(string)
+	// migrate moves a host from the names before 1.4.0 (install.Migrate).
+	migrate bool
 }
 
 // toolSync is the mode of the MCP tool, whose caller waits for the answer.
@@ -42,7 +44,7 @@ const (
 // Sync runs "claude-exchange sync" with the options of the command line. progress gets a
 // line now and then during a long transfer; nil prints nothing.
 func Sync(env *core.Env, c CLIArgs, progress func(string)) (string, error) {
-	mode := syncMode{again: 30 * time.Second, progress: progress}
+	mode := syncMode{again: 30 * time.Second, progress: progress, migrate: !c.Wait}
 	switch {
 	case c.Wait:
 		mode.deadline = time.Now().Add(lastSyncTime)
@@ -111,6 +113,11 @@ func syncNow(env *core.Env, a args, mode syncMode) (string, error) {
 	}
 	if err != nil {
 		fmt.Fprintf(&b, "Self-update from the exchange failed: %v\n", err)
+	}
+	if mode.migrate {
+		for _, l := range install.Migrate(env) {
+			b.WriteString(l + "\n")
+		}
 	}
 	// Fill the skill hash cache now, in the background sync, so the next
 	// session start finds it warm.

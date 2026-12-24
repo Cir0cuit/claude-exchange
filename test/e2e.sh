@@ -507,6 +507,25 @@ check "uninstall restores settings.json and removes binary, skill and units" "$o
 	grep -q "claude mcp remove --scope user claude-exchange" "$STUBLOG"'
 check "uninstall leaves the exchange alone" "$out" test -f "$SHARE/hosts/alpha/host.json"
 
+# A host from before 1.4.0 after its self-update: this program under the former
+# name, in the hooks and in the MCP entry too.
+C=$ROOT/omega/home
+FORMER=$C/.local/share/claude-exchange/cx
+mkdir -p "$C/.claude/skills/exchange" "$ROOT/omega/state" "$(dirname "$FORMER")"
+cp "$PROG" "$FORMER"
+printf -- '---\nname: exchange\n---\nRun `~/.local/share/claude-exchange/cx status`.\n' >"$C/.claude/skills/exchange/SKILL.md"
+printf '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"%s hook session-start","timeout":15}]}]}}' "$FORMER" >"$C/.claude/settings.json"
+printf '{"mcpServers":{"exchange":{"type":"stdio","command":"%s","args":["mcp"]}}}' "$FORMER" >"$C/.claude.json"
+omega() { as omega env CLAUDE_EXCHANGE_CLAUDE_DIR="$C/.claude" CLAUDE_EXCHANGE_CLAUDE_JSON="$C/.claude.json" "$@" 2>&1; }
+: >"$STUBLOG"
+out=$(omega "$FORMER" sync); rc=$?
+check "a sync moves a host to the present names" "$out" \
+	eval 'test $rc -eq 0 && test -x "${FORMER%/cx}/claude-exchange" && grep -q "/claude-exchange hook session-start" "$C/.claude/settings.json" &&
+	test -f "$C/.claude/skills/claude-exchange/SKILL.md" && test ! -e "$C/.claude/skills/exchange" && grep -q "claude mcp add-json --scope user claude-exchange" "$STUBLOG"'
+printf '#!/bin/sh\necho "handed over: $*"\n' >"${FORMER%/cx}/claude-exchange"
+out=$(omega "$FORMER" hook session-start)
+check "the former program hands over to the present one" "$out" test "$out" = "handed over: hook session-start"
+
 # A new exchange from a release, and a second computer that joins it.
 RELEASE=$ROOT/download/claude-exchange
 NEW=$ROOT/network/claude-exchange

@@ -63,7 +63,9 @@ func runStatus(env *core.Env, _ args) (string, error) {
 		shareVer = strings.TrimSpace(string(data))
 	}
 	fmt.Fprintf(&b, "Versions: running claude-exchange %s; the exchange holds %s", core.Version, shareVer)
-	if shareVer != "none" && shareVer != core.Version && !install.HasProgram(env) {
+	if install.ShareHasFormerNames(env) {
+		b.WriteString(" (an earlier version with other names, which this host does not take by itself; claude-exchange doctor says how)")
+	} else if shareVer != "none" && shareVer != core.Version && !install.HasProgram(env) {
 		fmt.Fprintf(&b, " (without a program for %s/%s, so this host does not update)", runtime.GOOS, runtime.GOARCH)
 	} else if shareVer != "none" && shareVer != core.Version && !env.Config.UpdatesItself() {
 		b.WriteString(" (self_update is off, so this host stays as it is)")

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Cir0cuit/claude-exchange/internal/core"
@@ -66,6 +67,9 @@ func serverState(servers *ojson.Object, name string, env *core.Env) (o owner, cu
 func skillState(dir string) owner {
 	data, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
 	entries, _ := os.ReadDir(dir)
+	entries = slices.DeleteFunc(entries, func(e os.DirEntry) bool { // of AtomicWrite
+		return strings.HasPrefix(e.Name(), ".") && strings.HasSuffix(e.Name(), ".tmp")
+	})
 	switch {
 	case err == nil && (len(data) > 0 || len(entries) > 1):
 		return ownerOf(ours.Skill(string(data)))
@@ -116,13 +120,35 @@ func taskState(run Runner, env *core.Env) owner {
 	if err != nil {
 		return absent
 	}
-	commands := taskCommandRE.FindAllStringSubmatch(strings.ReplaceAll(out, "\x00", ""), -1)
+	return taskOwner(out, env)
+}
+
+// taskOwner is taskState for the XML task.
+func taskOwner(task string, env *core.Env) owner {
+	commands := taskCommands(task)
 	for _, c := range commands {
-		if !ours.Program(strings.Trim(xmlText(c[1]), `" `), env.Programs()...) {
+		if !ours.Program(c, env.Programs()...) {
 			return foreign
 		}
 	}
 	return ownerOf(len(commands) > 0)
+}
+
+// taskCommands are the programs that the XML task runs.
+func taskCommands(task string) []string {
+	var out []string
+	for _, c := range taskCommandRE.FindAllStringSubmatch(strings.ReplaceAll(task, "\x00", ""), -1) {
+		out = append(out, strings.Trim(xmlText(c[1]), `" `))
+	}
+	return out
+}
+
+var taskSettingsRE = regexp.MustCompile(`(?s)<Settings>.*?</Settings>`)
+
+// taskIsOff reports whether the user switched off the task that the XML is
+// about. Its triggers have an Enabled of their own.
+func taskIsOff(task string) bool {
+	return strings.Contains(taskSettingsRE.FindString(strings.ReplaceAll(task, "\x00", "")), "<Enabled>false</Enabled>")
 }
 
 var xmlUnescaper = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&quot;", `"`, "&#34;", `"`, "&apos;", "'", "&#39;", "'", "&amp;", "&")

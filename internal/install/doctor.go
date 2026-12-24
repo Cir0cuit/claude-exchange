@@ -95,6 +95,20 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 	doctorServer(env, c)
 
 	// Binary and version.
+	rec, moving := readNames(env)
+	if !core.Exists(env.LocalBin) && len(env.FormerBins) > 0 && core.Exists(env.FormerBins[0]) {
+		what := "this host still has the names from before version 1.4.0 (program, skill, MCP server)"
+		if len(rec.Left) > 0 {
+			what += "; the last sync could not change them: " + oneLine(strings.Join(rec.Left, "; "))
+		}
+		c.bad(what, "run "+core.ShellWord(env.FormerBins[0])+" sync; the periodic sync does the same")
+		return fmt.Errorf("%d problem(s) found", c.problems)
+	}
+	if moving {
+		for _, l := range rec.Left {
+			c.warn("still under the former name, tried again at every sync: %s", l)
+		}
+	}
 	if core.Exists(env.LocalBin) {
 		c.ok("program %s (running version %s)", env.LocalBin, core.Version)
 	} else {
@@ -105,7 +119,14 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 	}
 	if shareOK {
 		if data, err := os.ReadFile(env.SharePath("bin", "VERSION")); err == nil {
-			if v := strings.TrimSpace(string(data)); v != "" && v != core.Version && !HasProgram(env) {
+			if v := strings.TrimSpace(string(data)); hasFormerNames(v) {
+				former := shareBinary(env.ShareRoot, "cx", goos, runtime.GOARCH)
+				back := ""
+				if core.Exists(former) {
+					back = "; to go back too, run claude-exchange uninstall and then " + core.ShellWord(former) + " install"
+				}
+				c.warn("the exchange went back to version %s, which has other names, so this host stays at %s%s", v, core.Version, back)
+			} else if v != "" && v != core.Version && !HasProgram(env) {
 				c.warn("the exchange has version %s, but no program for %s/%s, so this host stays at %s; deploy a complete release", v, goos, runtime.GOARCH, core.Version)
 			} else if v != "" && v != core.Version && !env.Config.UpdatesItself() {
 				c.warn("the exchange has version %s, this program is %s and does not update itself (self_update in %s); to update it, run claude-exchange install from %s", v, core.Version, env.ConfigPath(), env.SharePath("bin"))
@@ -125,7 +146,7 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 		c.bad("the skill is not installed in "+skillDir(env), "run claude-exchange install again")
 	}
 	if skillState(formerSkillDir(env)) == mine {
-		c.warn("the skill is also installed under its former name in %s; run claude-exchange install again", formerSkillDir(env))
+		c.warn("the skill is also installed under its former name in %s; run claude-exchange sync", formerSkillDir(env))
 	}
 
 	// Hooks.
@@ -158,7 +179,7 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 		c.bad(what, "run claude-exchange install again, or: "+manualMCPCommand(env, goos))
 	}
 	if state, _ := serverState(servers, formerMCPName, env); state == mine {
-		c.warn("the MCP server is also registered under its former name %q; run claude-exchange install again", formerMCPName)
+		c.warn("the MCP server is also registered under its former name %q; run claude-exchange install again, or: %s", formerMCPName, manualMCPRemove(env, goos, formerMCPName))
 	}
 	if note := claudeJSONMismatch(env); note != "" {
 		c.warn("%s", note)

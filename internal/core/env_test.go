@@ -349,3 +349,34 @@ func TestSaveConfigRecordsClaudeConfigDir(t *testing.T) {
 		t.Errorf("without the variable: ClaudeDir=%q ClaudeJSON=%q FromVar=%v", e2.ClaudeDir, e2.ClaudeJSON, e2.ClaudeFromVar)
 	}
 }
+
+func TestSuccessor(t *testing.T) {
+	_, home := isolate(t)
+	e := mustLoad(t)
+	write := func(path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := filepath.Join(home, "cx")
+	for _, p := range append([]string{other, e.LocalBin}, e.FormerBins...) {
+		write(p)
+	}
+	if got := Successor(e.FormerBins[0]); got != e.LocalBin {
+		t.Errorf("the former program is followed by %q", got)
+	}
+	if len(e.FormerBins) > 1 {
+		if got := Successor(e.FormerBins[1]); got != e.LocalBinW {
+			t.Errorf("the former windowless program is followed by %q", got)
+		}
+	}
+	for _, p := range []string{other, e.LocalBin, filepath.Join(home, "missing")} {
+		if got := Successor(p); got != "" {
+			t.Errorf("%s is followed by %q", p, got)
+		}
+	}
+}

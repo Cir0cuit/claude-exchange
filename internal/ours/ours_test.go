@@ -100,3 +100,25 @@ func TestUnit(t *testing.T) {
 		}
 	}
 }
+
+func TestRenamed(t *testing.T) {
+	for line, want := range map[string]string{
+		"/home/alex/.local/share/claude-exchange/cx hook session-start":                     "/home/alex/.local/share/claude-exchange/claude-exchange hook session-start",
+		`"/home/a b/.local/share/claude-exchange/cx" hook session-start --more`:             `"/home/a b/.local/share/claude-exchange/claude-exchange" hook session-start --more`,
+		"C:/Users/alex/AppData/Local/claude-exchange/cx.exe hook session-start":             "C:/Users/alex/AppData/Local/claude-exchange/claude-exchange.exe hook session-start",
+		`C:\Users\alex\AppData\Local\claude-exchange\CXW.EXE hook session-start`:            `C:\Users\alex\AppData\Local\claude-exchange\claude-exchangew.EXE hook session-start`,
+		`"D:\data\cx.exe" hook session-start`:                                               `"D:\data\claude-exchange.exe" hook session-start`, // known
+		"/home/alex/.local/share/claude-exchange/claude-exchange hook session-start":        "",
+		"/usr/bin/cx hook session-start":                                                    "",
+		"/home/alex/.local/share/claude-exchange/cx status":                                 "",
+		"echo /home/alex/.local/share/claude-exchange/cx hook session-start && do-the-rest": "",
+	} {
+		got, ok := Renamed(line, "hook session-start", `D:\data\cx.exe`)
+		if want == "" {
+			want = line
+		}
+		if got != want || ok != (want != line) {
+			t.Errorf("Renamed(%q) = %q, %v", line, got, ok)
+		}
+	}
+}
