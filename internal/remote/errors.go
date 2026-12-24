@@ -16,7 +16,7 @@ const (
 	KindKeyRefused  Kind = "key_refused"  // the server wants another key
 	KindHostKey     Kind = "host_key"     // the server's own key is unknown or changed
 	KindNoExchange  Kind = "no_exchange"  // the folder is missing or has no marker
-	KindNewerLayout Kind = "newer_layout" // made by a newer cx
+	KindNewerLayout Kind = "newer_layout" // made by a newer claude-exchange
 	KindNoClient    Kind = "no_client"    // ssh, scp or rsync is missing here
 	KindMethod      Kind = "method"       // the chosen method does not work
 	KindFull        Kind = "full"         // no space, on either side
@@ -52,7 +52,7 @@ func (e *Error) Error() string {
 	case KindNoExchange:
 		return fmt.Sprintf("there is no exchange in %s%s", e.Target, detail)
 	case KindNewerLayout:
-		return fmt.Sprintf("the exchange in %s was made by a newer cx", e.Target)
+		return fmt.Sprintf("the exchange in %s was made by a newer claude-exchange", e.Target)
 	}
 	return e.Detail
 }
@@ -62,18 +62,18 @@ func (e *Error) Fix() string {
 	login := e.Target.Login()
 	switch e.Kind {
 	case KindKeyRefused:
-		return "cx cannot type a password or a passphrase: set up a key that works without a question, or load it into ssh-agent; test it with: ssh -o BatchMode=yes " + login + " true"
+		return "claude-exchange cannot type a password or a passphrase: set up a key that works without a question, or load it into ssh-agent; test it with: ssh -o BatchMode=yes " + login + " true"
 	case KindHostKey:
 		if strings.Contains(e.Detail, "CHANGED") {
 			return "find out why; after a new installation of the server, remove the old key and connect once by hand: ssh " + login
 		}
 		return "connect once by hand and check the key it shows: ssh " + login
 	case KindNoExchange:
-		return fmt.Sprintf("if its disk is not mounted, mount it; to create an exchange there: cx init --remote %q", e.Target.String())
+		return fmt.Sprintf("if its disk is not mounted, mount it; to create an exchange there: claude-exchange init --remote %q", e.Target.String())
 	case KindNewerLayout:
-		return "update cx on this host"
+		return "update claude-exchange on this host"
 	case KindMethod:
-		return "run cx install --method auto, which takes scp where rsync does not work"
+		return "run claude-exchange install --method auto, which takes scp where rsync does not work"
 	case KindNoClient:
 		return "install the OpenSSH client"
 	}

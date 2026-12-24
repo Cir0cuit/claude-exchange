@@ -268,7 +268,7 @@ func resolveTranscript(claudeDir, session string) (string, error) {
 	if len(session) < minPrefixLen {
 		return "", fmt.Errorf("%w %q under %s; give the full session id, or at least %d characters of it", ErrNoTranscript, session, projects, minPrefixLen)
 	}
-	return "", fmt.Errorf("%w %q under %s; the session may belong to another host (pass host=<name>, the host column of exchange_search / exchange_sessions)", ErrNoTranscript, session, projects)
+	return "", fmt.Errorf("%w %q under %s; the session may belong to another host (pass host=<name>, the host column of the search and sessions lists)", ErrNoTranscript, session, projects)
 }
 
 func checkTranscriptPath(projects, p string) (string, error) {

@@ -21,8 +21,8 @@ type fixture struct {
 	state  string
 }
 
-// newFixture isolates every path cx uses inside a temp dir. withShare
-// false points CX_SHARE at a folder without the marker.
+// newFixture isolates every path claude-exchange uses inside a temp dir. withShare
+// false points CLAUDE_EXCHANGE_SHARE at a folder without the marker.
 func newFixture(t *testing.T, withShare bool) *fixture {
 	t.Helper()
 	root := t.TempDir()
@@ -34,15 +34,15 @@ func newFixture(t *testing.T, withShare bool) *fixture {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(f.claude, "CLAUDE.md"), "# Instructions\n\n## Local rule\n\nkeep it local\n")
-	t.Setenv("CX_HOME", filepath.Join(root, "home"))
-	t.Setenv("CX_CONFIG_DIR", filepath.Join(root, "config"))
-	t.Setenv("CX_STATE_DIR", f.state)
-	t.Setenv("CX_SHARE", f.share)
-	t.Setenv("CX_HOST", "fedora")
-	t.Setenv("CX_CLAUDE_DIR", f.claude)
-	t.Setenv("CX_CLAUDE_JSON", filepath.Join(root, "home", ".claude.json"))
-	t.Setenv("CX_SCRATCH", filepath.Join(root, "scratch"))
-	t.Setenv("CX_NOW", "2026-12-19T10:00:00Z")
+	t.Setenv("CLAUDE_EXCHANGE_HOME", filepath.Join(root, "home"))
+	t.Setenv("CLAUDE_EXCHANGE_CONFIG_DIR", filepath.Join(root, "config"))
+	t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", f.state)
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", f.share)
+	t.Setenv("CLAUDE_EXCHANGE_HOST", "fedora")
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_DIR", f.claude)
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_JSON", filepath.Join(root, "home", ".claude.json"))
+	t.Setenv("CLAUDE_EXCHANGE_SCRATCH", filepath.Join(root, "scratch"))
+	t.Setenv("CLAUDE_EXCHANGE_NOW", "2026-12-19T10:00:00Z")
 	return f
 }
 
@@ -105,7 +105,7 @@ func TestToolDefs(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, d := range defs {
-		if seen[d.Name] || !strings.HasPrefix(d.Name, "exchange_") {
+		if seen[d.Name] || strings.HasPrefix(d.Name, formerPrefix) {
 			t.Errorf("bad or duplicate name %q", d.Name)
 		}
 		seen[d.Name] = true
@@ -144,21 +144,21 @@ func TestArgumentValidation(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{"unknown tool", "exchange_nope", nil, "unknown tool"},
-		{"unknown argument", "exchange_search", map[string]any{"query": "x", "qeury": "y"}, `unknown argument "qeury" for exchange_search; accepted: query, regex, in`},
-		{"missing required", "exchange_search", map[string]any{}, `needs the argument "query"`},
-		{"wrong type", "exchange_search", map[string]any{"query": 5.0}, `"query" must be a string`},
-		{"bad enum", "exchange_diff", map[string]any{"kind": "x"}, `unknown kind "x"; use one of: all, claude_md`},
-		{"enum in array", "exchange_search", map[string]any{"query": "x", "in": []any{"mail"}}, `unknown in "mail"; use one of: transcripts`},
-		{"out of range", "exchange_search", map[string]any{"query": "x", "limit": 500.0}, `between 1 and 100`},
-		{"fraction", "exchange_search", map[string]any{"query": "x", "limit": 2.5}, `whole number`},
-		{"bool as text", "exchange_sync", map[string]any{"verify": "yes"}, `true or false`},
-		{"nested unknown", "exchange_tool_save", map[string]any{"name": "t", "files": []any{map[string]any{"src": "/x", "to": "y"}}}, `unknown argument "to"`},
-		{"bad since", "exchange_search", map[string]any{"query": "x", "since": "yesterday"}, `YYYY-MM-DD`},
-		{"action arg mismatch", "exchange_handoff", map[string]any{"action": "list", "body": "b"}, `"body" is not used with action=list`},
-		{"not kebab", "exchange_remember", map[string]any{"name": "My Note", "description": "d", "body": "b"}, `kebab-case`},
-		{"forget plus fields", "exchange_remember", map[string]any{"forget": "a", "body": "b"}, `not used with forget`},
-		{"bad item id", "exchange_decide", map[string]any{"item": "nonsense", "decision": "merged"}, `is not an item id`},
+		{"unknown tool", "nope", nil, "unknown tool"},
+		{"unknown argument", "search", map[string]any{"query": "x", "qeury": "y"}, `unknown argument "qeury" for search; accepted: query, regex, in`},
+		{"missing required", "search", map[string]any{}, `needs the argument "query"`},
+		{"wrong type", "search", map[string]any{"query": 5.0}, `"query" must be a string`},
+		{"bad enum", "diff", map[string]any{"kind": "x"}, `unknown kind "x"; use one of: all, claude_md`},
+		{"enum in array", "search", map[string]any{"query": "x", "in": []any{"mail"}}, `unknown in "mail"; use one of: transcripts`},
+		{"out of range", "search", map[string]any{"query": "x", "limit": 500.0}, `between 1 and 100`},
+		{"fraction", "search", map[string]any{"query": "x", "limit": 2.5}, `whole number`},
+		{"bool as text", "sync", map[string]any{"verify": "yes"}, `true or false`},
+		{"nested unknown", "tool_save", map[string]any{"name": "t", "files": []any{map[string]any{"src": "/x", "to": "y"}}}, `unknown argument "to"`},
+		{"bad since", "search", map[string]any{"query": "x", "since": "yesterday"}, `YYYY-MM-DD`},
+		{"action arg mismatch", "handoff", map[string]any{"action": "list", "body": "b"}, `"body" is not used with action=list`},
+		{"not kebab", "remember", map[string]any{"name": "My Note", "description": "d", "body": "b"}, `kebab-case`},
+		{"forget plus fields", "remember", map[string]any{"forget": "a", "body": "b"}, `not used with forget`},
+		{"bad item id", "decide", map[string]any{"item": "nonsense", "decision": "merged"}, `is not an item id`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -171,29 +171,29 @@ func TestArgumentValidation(t *testing.T) {
 			}
 		})
 	}
-	if _, err := f.call("exchange_nope", nil); !errors.Is(err, ErrUnknownTool) {
+	if _, err := f.call("nope", nil); !errors.Is(err, ErrUnknownTool) {
 		t.Errorf("unknown tool error does not wrap ErrUnknownTool: %v", err)
 	}
 	// null counts as absent; json.Number and a single string for a list are accepted
-	if _, err := f.call("exchange_search", map[string]any{"query": "zz", "limit": json.Number("3"), "in": "memory", "since": nil}); err != nil {
+	if _, err := f.call("search", map[string]any{"query": "zz", "limit": json.Number("3"), "in": "memory", "since": nil}); err != nil {
 		t.Errorf("lenient forms refused: %v", err)
 	}
 }
 
 func TestShareUnavailable(t *testing.T) {
 	f := newFixture(t, false)
-	out := f.mustCall("exchange_status", nil)
+	out := f.mustCall("status", nil)
 	wantContains(t, out, "This host: fedora", "Exchange not available")
 	for _, tc := range []struct {
 		tool string
 		args map[string]any
 	}{
-		{"exchange_sync", nil},
-		{"exchange_diff", nil},
-		{"exchange_tools", nil},
-		{"exchange_remember", map[string]any{"name": "a", "description": "d", "body": "b"}},
-		{"exchange_handoff", map[string]any{"action": "list"}},
-		{"exchange_inbox", map[string]any{"action": "list"}},
+		{"sync", nil},
+		{"diff", nil},
+		{"tools", nil},
+		{"remember", map[string]any{"name": "a", "description": "d", "body": "b"}},
+		{"handoff", map[string]any{"action": "list"}},
+		{"inbox", map[string]any{"action": "list"}},
 	} {
 		_, err := f.call(tc.tool, tc.args)
 		if err == nil || !strings.Contains(err.Error(), "exchange is not available") || strings.Contains(err.Error(), "\n") {
@@ -205,9 +205,9 @@ func TestShareUnavailable(t *testing.T) {
 func TestStatusAndSync(t *testing.T) {
 	f := newFixture(t, true)
 	f.otherHost("windows")
-	out := f.mustCall("exchange_sync", nil)
+	out := f.mustCall("sync", nil)
 	wantContains(t, out, "Synced fedora to the exchange", "copied")
-	out = f.mustCall("exchange_status", nil)
+	out = f.mustCall("status", nil)
 	wantContains(t, out, "Exchange: "+f.share, "Hosts:", "- fedora (this host)", "- windows [Windows 11, user u]: last sync 2026-12-18",
 		"Open handoffs for this host: none.", "Inbox: empty.", "Shared bank: 0 memories, 0 tools.", "Not mirrored:")
 	if strings.Contains(out, "not mirrored yet") {
@@ -217,82 +217,82 @@ func TestStatusAndSync(t *testing.T) {
 
 func TestMemoryAndTools(t *testing.T) {
 	f := newFixture(t, true)
-	out := f.mustCall("exchange_remember", map[string]any{"name": "ntfs-perms", "description": "share files need 0666", "type": "reference", "body": "Use 0666.\n"})
+	out := f.mustCall("remember", map[string]any{"name": "ntfs-perms", "description": "share files need 0666", "type": "reference", "body": "Use 0666.\n"})
 	wantContains(t, out, `Saved shared memory "ntfs-perms"`)
-	out = f.mustCall("exchange_search", map[string]any{"query": "0666", "in": []any{"memory"}})
+	out = f.mustCall("search", map[string]any{"query": "0666", "in": []any{"memory"}})
 	wantContains(t, out, "(shared) | memory", "Read a file with your normal file tools")
-	out = f.mustCall("exchange_remember", map[string]any{"forget": "ntfs-perms"})
+	out = f.mustCall("remember", map[string]any{"forget": "ntfs-perms"})
 	wantContains(t, out, "Forgot shared memory")
 
 	src := filepath.Join(f.root, "work", "title.py")
 	write(t, src, "print('title')\n")
-	out = f.mustCall("exchange_tool_save", map[string]any{
+	out = f.mustCall("tool_save", map[string]any{
 		"name": "title-card", "description": "makes title cards", "language": "python", "run": "python3 title.py",
 		"os": []any{"linux"}, "deps": map[string]any{"python": []any{"pillow"}},
 		"files": []any{map[string]any{"src": src}}, "tested": true,
 	})
 	wantContains(t, out, `Saved tool "title-card"`, "1 file written")
-	out = f.mustCall("exchange_tools", map[string]any{"query": "title"})
+	out = f.mustCall("tools", map[string]any{"query": "title"})
 	wantContains(t, out, "- title-card (python; linux) — makes title cards", "run: python3 title.py", "needs: python: pillow", "tested on fedora 2026-12-19")
-	out = f.mustCall("exchange_tools", map[string]any{"query": "nothing-like-this"})
+	out = f.mustCall("tools", map[string]any{"query": "nothing-like-this"})
 	wantContains(t, out, "No shared tool matches")
 }
 
 func TestHandoffAndInbox(t *testing.T) {
 	f := newFixture(t, true)
 	f.otherHost("windows")
-	out := f.mustCall("exchange_handoff", map[string]any{"action": "create", "title": "Fix the mount", "to": "windows", "body": "## Goal\nmount it"})
+	out := f.mustCall("handoff", map[string]any{"action": "create", "title": "Fix the mount", "to": "windows", "body": "## Goal\nmount it"})
 	wantContains(t, out, "Created handoff ", "for windows")
 	id := strings.Fields(strings.TrimPrefix(out, "Created handoff "))[0]
-	out = f.mustCall("exchange_handoff", map[string]any{"action": "list"})
+	out = f.mustCall("handoff", map[string]any{"action": "list"})
 	wantContains(t, out, "- "+id+" [open] fedora → windows", "Fix the mount")
-	out = f.mustCall("exchange_handoff", map[string]any{"action": "show", "id": id})
+	out = f.mustCall("handoff", map[string]any{"action": "show", "id": id})
 	wantContains(t, out, "## Goal", "action=close id="+id)
-	out = f.mustCall("exchange_handoff", map[string]any{"action": "close", "id": id, "note": "done it"})
+	out = f.mustCall("handoff", map[string]any{"action": "close", "id": id, "note": "done it"})
 	wantContains(t, out, "Closed handoff "+id)
-	out = f.mustCall("exchange_handoff", map[string]any{"action": "list"})
+	out = f.mustCall("handoff", map[string]any{"action": "list"})
 	wantContains(t, out, "No open handoffs.")
 
 	src := filepath.Join(f.root, "work", "notes.txt")
 	write(t, src, "hello\n")
-	out = f.mustCall("exchange_inbox", map[string]any{"action": "put", "to": "fedora", "paths": []any{src}, "note": "for later"})
+	out = f.mustCall("inbox", map[string]any{"action": "put", "to": "fedora", "paths": []any{src}, "note": "for later"})
 	wantContains(t, out, "Put 1 entry into the inbox of fedora")
-	out = f.mustCall("exchange_inbox", map[string]any{"action": "list"})
+	out = f.mustCall("inbox", map[string]any{"action": "list"})
 	wantContains(t, out, "- notes.txt (", "from fedora", "for later", "action=remove name=<name>")
-	out = f.mustCall("exchange_inbox", map[string]any{"action": "remove", "name": "notes.txt"})
+	out = f.mustCall("inbox", map[string]any{"action": "remove", "name": "notes.txt"})
 	wantContains(t, out, `Removed "notes.txt"`)
-	if _, err := f.call("exchange_inbox", map[string]any{"action": "put", "to": "windows"}); err == nil {
+	if _, err := f.call("inbox", map[string]any{"action": "put", "to": "windows"}); err == nil {
 		t.Error("put without paths was accepted")
 	}
 }
 
 func TestDiffAndDecide(t *testing.T) {
 	f := newFixture(t, true)
-	out := f.mustCall("exchange_diff", nil)
+	out := f.mustCall("diff", nil)
 	wantContains(t, out, "No other host has mirrored")
 
 	f.otherHost("windows")
 	write(t, filepath.Join(f.share, "hosts", "windows", "claude", "CLAUDE.md"),
 		"# Instructions\n\n## Local rule\n\nkeep it local\n\n## Paint rules\n\nnever paint the back\n")
-	out = f.mustCall("exchange_diff", map[string]any{"kind": "claude_md"})
+	out = f.mustCall("diff", map[string]any{"kind": "claude_md"})
 	wantContains(t, out, "1 to review on fedora (from windows; kind claude_md). Nothing is applied until the user agrees. Each line: id — what it is [source; notes].\n\n"+
 		"CLAUDE.md rules (1)\n- claude_md:paint-rules — new section \"Paint rules\" [windows]\n\n"+
-		"One item in full: exchange_diff item=<id>. Ask the user once, in groups (skill /exchange), then record every choice in one exchange_decide call.")
+		"One item in full: diff item=<id>. Ask the user once, in groups (skill /claude-exchange), then record every choice in one decide call.")
 
-	out = f.mustCall("exchange_diff", map[string]any{"item": "claude_md:paint-rules"})
+	out = f.mustCall("diff", map[string]any{"item": "claude_md:paint-rules"})
 	wantContains(t, out, "claude_md:paint-rules — new section \"Paint rules\"\nTo review: new, not on this host. From windows.\n", "--- theirs (windows) ---",
-		"never paint the back", "Apply to: ", "Apply only what the user approved in the review prompt, then record the whole review in one exchange_decide call.")
+		"never paint the back", "Apply to: ", "Apply only what the user approved in the review prompt, then record the whole review in one decide call.")
 
-	out = f.mustCall("exchange_decide", map[string]any{"item": "claude_md:paint-rules", "decision": "declined", "note": "not here"})
+	out = f.mustCall("decide", map[string]any{"item": "claude_md:paint-rules", "decision": "declined", "note": "not here"})
 	wantContains(t, out, "Recorded: claude_md:paint-rules from windows → declined.")
-	out = f.mustCall("exchange_diff", map[string]any{"kind": "claude_md", "host": "windows"})
+	out = f.mustCall("diff", map[string]any{"kind": "claude_md", "host": "windows"})
 	wantContains(t, out, "Nothing to review on fedora (from windows; kind claude_md).")
-	out = f.mustCall("exchange_diff", map[string]any{"kind": "claude_md", "include_decided": true})
+	out = f.mustCall("diff", map[string]any{"kind": "claude_md", "include_decided": true})
 	wantContains(t, out, "- claude_md:paint-rules — new section \"Paint rules\" [windows; decided declined 2026-12-19]\n", "Items decided before are included.")
-	out = f.mustCall("exchange_diff", map[string]any{"item": "claude_md:paint-rules"})
+	out = f.mustCall("diff", map[string]any{"item": "claude_md:paint-rules"})
 	wantContains(t, out, "Last decision: declined on 2026-12-19 (not here).\n")
 
-	if _, err := f.call("exchange_diff", map[string]any{"host": "debian"}); err == nil || !strings.Contains(err.Error(), "no mirror of host") {
+	if _, err := f.call("diff", map[string]any{"host": "debian"}); err == nil || !strings.Contains(err.Error(), "no mirror of host") {
 		t.Errorf("unknown host: %v", err)
 	}
 }
@@ -302,9 +302,9 @@ func TestMemoryDecisionMarksSeen(t *testing.T) {
 	f.otherHost("windows")
 	mem := filepath.Join(f.share, "hosts", "windows", "claude", "projects", "C--Users-u", "memory", "desk-facts.md")
 	write(t, mem, "---\nname: desk-facts\ndescription: the desk is 160 cm wide\n---\n160 cm\n")
-	out := f.mustCall("exchange_diff", map[string]any{"kind": "memory"})
+	out := f.mustCall("diff", map[string]any{"kind": "memory"})
 	wantContains(t, out, "memory:C--Users-u/desk-facts")
-	out = f.mustCall("exchange_decide", map[string]any{"item": "memory:C--Users-u/desk-facts", "decision": "declined"})
+	out = f.mustCall("decide", map[string]any{"item": "memory:C--Users-u/desk-facts", "decision": "declined"})
 	wantContains(t, out, "no longer show as news")
 	list, err := items.Diff(f.env(), items.Filter{Kinds: []string{"memory"}, IncludeDecided: true})
 	if err != nil || len(list) != 0 {
@@ -320,18 +320,18 @@ func TestSearchSessionsTranscript(t *testing.T) {
 	}
 	write(t, filepath.Join(f.claude, "projects", "-home-u-proj", "abcdef12-0000.jsonl"), strings.Join(lines, "\n")+"\n")
 
-	out := f.mustCall("exchange_search", map[string]any{"query": "zebra"})
-	wantContains(t, out, "hits for \"zebra\"", "fedora | transcript", "session=abcdef12-0000", "exchange_transcript host=<host> session=<session>")
-	out = f.mustCall("exchange_search", map[string]any{"query": "nothing-matches-this"})
+	out := f.mustCall("search", map[string]any{"query": "zebra"})
+	wantContains(t, out, "hits for \"zebra\"", "fedora | transcript", "session=abcdef12-0000", "transcript host=<host> session=<session>")
+	out = f.mustCall("search", map[string]any{"query": "nothing-matches-this"})
 	wantContains(t, out, "No matches")
 
-	out = f.mustCall("exchange_sessions", map[string]any{"host": "fedora"})
+	out = f.mustCall("sessions", map[string]any{"host": "fedora"})
 	wantContains(t, out, "1 session, newest first", "| abcdef12-0000 |", `"how do I fix the zebra mount"`)
 
-	out = f.mustCall("exchange_transcript", map[string]any{"session": "abcdef12-0000"})
+	out = f.mustCall("transcript", map[string]any{"session": "abcdef12-0000"})
 	wantContains(t, out, "USER: how do I fix the zebra mount", "ASSISTANT: Use ntfs3", "[end of transcript]")
-	out = f.mustCall("exchange_transcript", map[string]any{"session": "abcdef12-0000", "max_chars": 40.0})
-	wantContains(t, out, "[continues: exchange_transcript host=fedora session=abcdef12-0000 from_line=")
+	out = f.mustCall("transcript", map[string]any{"session": "abcdef12-0000", "max_chars": 40.0})
+	wantContains(t, out, "[continues: transcript host=fedora session=abcdef12-0000 from_line=")
 }
 
 func TestCapOutput(t *testing.T) {
@@ -360,20 +360,20 @@ func TestParseCLI(t *testing.T) {
 		quiet bool
 		err   string
 	}{
-		{"positional and options", "exchange_search", []string{"zebra", "--in", "transcripts,memory", "--in=tools", "--limit", "5", "--regex"},
+		{"positional and options", "search", []string{"zebra", "--in", "transcripts,memory", "--in=tools", "--limit", "5", "--regex"},
 			map[string]any{"query": "zebra", "in": []any{"transcripts", "memory", "tools"}, "limit": 5, "regex": true}, false, ""},
-		{"dash keys", "exchange_transcript", []string{"--session", "abc", "--from-line=3", "--results", "false"},
+		{"dash keys", "transcript", []string{"--session", "abc", "--from-line=3", "--results", "false"},
 			map[string]any{"session": "abc", "from_line": 3, "results": false}, false, ""},
-		{"quiet", "exchange_sync", []string{"--quiet", "--verify"}, map[string]any{"verify": true}, true, ""},
-		{"quiet elsewhere", "exchange_status", []string{"--quiet"}, nil, false, "only for cx sync"},
-		{"json", "exchange_handoff", []string{"--json", `{"action":"list","status":"all"}`}, map[string]any{"action": "list", "status": "all"}, false, ""},
-		{"files", "exchange_tool_save", []string{"--name", "t", "--files", "/a/b.py", "--files", "/a/dir=lib", "--deps", `{"npm":["x"]}`},
+		{"quiet", "sync", []string{"--quiet", "--verify"}, map[string]any{"verify": true}, true, ""},
+		{"quiet elsewhere", "status", []string{"--quiet"}, nil, false, "only for claude-exchange sync"},
+		{"json", "handoff", []string{"--json", `{"action":"list","status":"all"}`}, map[string]any{"action": "list", "status": "all"}, false, ""},
+		{"files", "tool_save", []string{"--name", "t", "--files", "/a/b.py", "--files", "/a/dir=lib", "--deps", `{"npm":["x"]}`},
 			map[string]any{"name": "t", "files": []any{map[string]any{"src": "/a/b.py"}, map[string]any{"src": "/a/dir", "dest": "lib"}}, "deps": map[string]any{"npm": []any{"x"}}}, false, ""},
-		{"handoff words", "exchange_handoff", []string{"show", "20261219-x"}, map[string]any{"action": "show", "id": "20261219-x"}, false, ""},
-		{"unknown option", "exchange_search", []string{"--qeury", "x"}, nil, false, "unknown option --qeury for cx search; options: --query"},
-		{"too many words", "exchange_status", []string{"extra"}, nil, false, `unexpected argument "extra"`},
-		{"bad int", "exchange_search", []string{"x", "--limit", "many"}, nil, false, "--limit takes a whole number"},
-		{"missing value", "exchange_search", []string{"--query"}, nil, false, "--query needs a value"},
+		{"handoff words", "handoff", []string{"show", "20261219-x"}, map[string]any{"action": "show", "id": "20261219-x"}, false, ""},
+		{"unknown option", "search", []string{"--qeury", "x"}, nil, false, "unknown option --qeury for claude-exchange search; options: --query"},
+		{"too many words", "status", []string{"extra"}, nil, false, `unexpected argument "extra"`},
+		{"bad int", "search", []string{"x", "--limit", "many"}, nil, false, "--limit takes a whole number"},
+		{"missing value", "search", []string{"--query"}, nil, false, "--query needs a value"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -394,10 +394,10 @@ func TestParseCLI(t *testing.T) {
 			}
 		})
 	}
-	if _, err := ParseCLI("exchange_search", []string{"--help"}); !errors.Is(err, ErrHelp) {
+	if _, err := ParseCLI("search", []string{"--help"}); !errors.Is(err, ErrHelp) {
 		t.Errorf("--help: %v", err)
 	}
-	if u := Usage("exchange_search"); !strings.Contains(u, "--query (string, required)") || !strings.Contains(u, "--in (list") {
+	if u := Usage("search"); !strings.Contains(u, "--query (string, required)") || !strings.Contains(u, "--in (list") {
 		t.Errorf("usage:\n%s", u)
 	}
 }
@@ -405,11 +405,11 @@ func TestParseCLI(t *testing.T) {
 // The CLI form must reach the same handler with values Call accepts.
 func TestCLIArgsPassValidation(t *testing.T) {
 	f := newFixture(t, true)
-	parsed, err := ParseCLI("exchange_search", []string{"zebra", "--limit", "3", "--in", "memory"})
+	parsed, err := ParseCLI("search", []string{"zebra", "--limit", "3", "--in", "memory"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.call("exchange_search", parsed.Args); err != nil {
+	if _, err := f.call("search", parsed.Args); err != nil {
 		t.Fatal(err)
 	}
 }

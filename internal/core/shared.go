@@ -11,7 +11,7 @@ import (
 )
 
 // SharedFile is the name of the settings file that all hosts share, in the
-// root of the exchange (DESIGN §2). cx only reads it.
+// root of the exchange (DESIGN §2). claude-exchange only reads it.
 const SharedFile = "exchange.json"
 
 // SharedSettings is the content of exchange.json. A missing file, a broken

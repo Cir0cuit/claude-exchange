@@ -63,7 +63,7 @@ func loadHostDecisions(env *core.Env, host string) map[string]Decision {
 	return m
 }
 
-// Waiting for the decisions lock: core.Lock does not wait, and another cx
+// Waiting for the decisions lock: core.Lock does not wait, and another claude-exchange
 // process (a second session, the review page) holds it only for one write.
 const decisionsLockWait = 25 * time.Millisecond
 
@@ -76,7 +76,7 @@ var writeDecisions = core.AtomicWrite
 
 // saveDecisions records every decision in updates ("<id>@<host>" → decision)
 // with one read and one atomic write of decisions.json, under the lock
-// "decisions", so two cx processes recording at once lose nothing. It waits
+// "decisions", so two claude-exchange processes recording at once lose nothing. It waits
 // up to 3 seconds for the lock.
 func saveDecisions(env *core.Env, updates map[string]Decision) error {
 	if len(updates) == 0 {
@@ -94,7 +94,7 @@ func saveDecisions(env *core.Env, updates map[string]Decision) error {
 			return fmt.Errorf("cannot save the decisions: %w", err)
 		}
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("cannot save the decisions: another cx process is still writing them (%s); try again", filepath.Join(env.StateDir, "decisions.lock"))
+			return fmt.Errorf("cannot save the decisions: another claude-exchange process is still writing them (%s); try again", filepath.Join(env.StateDir, "decisions.lock"))
 		}
 		time.Sleep(decisionsLockWait)
 	}

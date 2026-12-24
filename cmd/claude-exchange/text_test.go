@@ -35,7 +35,7 @@ func toolParams() map[string]map[string]bool {
 	return out
 }
 
-var toolRE = regexp.MustCompile(`\bexchange_[a-z_]+\b`)
+var toolRE = regexp.MustCompile(`\bthe ([a-z_]+) tools?\b|\b([a-z_]+) kind=|\bone ([a-z_]+) call\b`)
 
 func wantPhrases(t *testing.T, name, text string, phrases ...string) {
 	t.Helper()
@@ -68,23 +68,33 @@ var oldWords = []string{
 func TestInstructionsText(t *testing.T) {
 	text := mcp.Instructions(nil, errors.New("no config"))
 	tools := toolParams()
-	for _, tool := range toolRE.FindAllString(text, -1) {
-		if tools[tool] == nil {
+	named := toolRE.FindAllStringSubmatch(text, -1)
+	if len(named) < 5 {
+		t.Errorf("the MCP instructions name only %d tools", len(named))
+	}
+	for _, m := range named {
+		if tool := m[1] + m[2] + m[3]; tools[tool] == nil {
 			t.Errorf("the MCP instructions name the tool %s, which does not exist", tool)
 		}
 	}
+	refusePhrases(t, "the MCP instructions", text, "exchange_")
 	wantPhrases(t, "the MCP instructions", text,
 		"ask the user once in groups", "apply only what the user approved",
-		"one exchange_decide call", "Never ask about items one by one",
+		"one decide call", "Never ask about items one by one",
 		"stays undecided: record it as later, never as declined",
-		"exchange_diff kind=memory", "without questions to the user",
+		"diff kind=memory", "without questions to the user",
 		"the user's own install rules")
 	refusePhrases(t, "the MCP instructions", text, oldWords...)
 }
 
 func TestToolDescriptionsText(t *testing.T) {
 	for _, tool := range app.Tools() {
-		refusePhrases(t, tool.Name, tool.Description, oldWords...)
+		refusePhrases(t, tool.Name, tool.Description, append([]string{"exchange_"}, oldWords...)...)
+		// The names are short and a mail server or a crypto exchange may be
+		// connected too, so the first words say what the tool is about.
+		if first := tool.Description[:min(120, len(tool.Description))]; !strings.Contains(first, "Claude Code") || !strings.Contains(first, "host") {
+			t.Errorf("%s: the description does not start with the user's Claude Code hosts: %q", tool.Name, first)
+		}
 		for name, p := range tool.InputSchema.Properties {
 			refusePhrases(t, tool.Name+" "+name, p.Description, oldWords...)
 		}
@@ -93,8 +103,8 @@ func TestToolDescriptionsText(t *testing.T) {
 	for _, tool := range app.Tools() {
 		tools[tool.Name] = tool
 	}
-	wantPhrases(t, "exchange_decide", tools["exchange_decide"].Description,
+	wantPhrases(t, "decide", tools["decide"].Description,
 		"An item the user left unticked or did not answer is undecided: put it in later, never in declined")
-	wantPhrases(t, "exchange_diff", tools["exchange_diff"].Description,
+	wantPhrases(t, "diff", tools["diff"].Description,
 		"ask the user once in groups", "apply nothing without the user's approval")
 }

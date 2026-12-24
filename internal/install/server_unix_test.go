@@ -38,7 +38,7 @@ shift
 // serverRelease is a release with the program that "runs" the setup.
 func serverRelease(t *testing.T, version string) (exe string) {
 	t.Helper()
-	exe = filepath.Join(newRelease(t, version), "cx-linux-amd64")
+	exe = filepath.Join(newRelease(t, version), "claude-exchange-linux-amd64")
 	must(t, os.Chmod(exe, 0o755))
 	return exe
 }
@@ -60,13 +60,13 @@ func TestServerSetup(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "claude-exchange")
 	target := "nas:" + root
 	one := newTestEnv(t)
-	t.Setenv("CX_SHARE", "")
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", "")
 	t.Setenv("USER", "alex")
 	one.fakeClaude(t)
 	down := one.serverStub(t)
 	exe := serverRelease(t, "3.0.0")
 	setVersion(t, "3.0.0")
-	if _, err := setup(t, doInit, Options{Remote: "none", exe: exe}); err == nil || !strings.Contains(err.Error(), "cx install --remote none") {
+	if _, err := setup(t, doInit, Options{Remote: "none", exe: exe}); err == nil || !strings.Contains(err.Error(), "claude-exchange install --remote none") {
 		t.Errorf("init --remote none: %v", err)
 	}
 
@@ -75,7 +75,7 @@ func TestServerSetup(t *testing.T) {
 	if err != nil || fileExists(root) || fileExists(one.stateDir) {
 		t.Fatalf("dry run: %v\n%s", err, out)
 	}
-	if out, err = setup(t, doInstall, Options{Remote: target, exe: exe}); err == nil || !strings.Contains(err.Error(), "cx init --remote") {
+	if out, err = setup(t, doInstall, Options{Remote: target, exe: exe}); err == nil || !strings.Contains(err.Error(), "claude-exchange init --remote") {
 		t.Errorf("install without an exchange: %v\n%s", err, out)
 	}
 	if fileExists(filepath.Join(one.configDir, "config.json")) {
@@ -92,7 +92,7 @@ func TestServerSetup(t *testing.T) {
 		t.Errorf("config = %+v, exchange %s", env.Config, env.ShareRoot)
 	}
 	for path, want := range map[string]string{
-		"bin/VERSION": "3.0.0\n", "bin/cx-linux-arm64": "3.0.0 cx-linux-arm64", "skill/exchange/SKILL.md": "skill 3.0.0\n",
+		"bin/VERSION": "3.0.0\n", "bin/claude-exchange-linux-arm64": "3.0.0 claude-exchange-linux-arm64", "skill/claude-exchange/SKILL.md": skillText("3.0.0"),
 	} {
 		if got := readFile(t, filepath.Join(root, path)); got != want {
 			t.Errorf("on the server %s holds %q", path, got)
@@ -126,18 +126,18 @@ func TestServerSetup(t *testing.T) {
 	// Doctor asks the server.
 	var doc bytes.Buffer
 	_ = doctor(one.load(t), &doc, newFakeRunner().run, "linux")
-	if !strings.Contains(doc.String(), "ok       server "+target+" (scp, cx 3.0.0, 1 hosts)") {
+	if !strings.Contains(doc.String(), "ok       server "+target+" (scp, claude-exchange 3.0.0, 1 hosts)") {
 		t.Errorf("doctor:\n%s", doc.String())
 	}
 
 	// A deploy goes there at once; an older one does not win.
 	doc.Reset()
 	must(t, Deploy(one.load(t), filepath.Dir(serverRelease(t, "3.1.0")), &doc))
-	if got := readFile(t, filepath.Join(root, "bin", "cx-linux-amd64")); got != "3.1.0 cx-linux-amd64" {
+	if got := readFile(t, filepath.Join(root, "bin", "claude-exchange-linux-amd64")); got != "3.1.0 claude-exchange-linux-amd64" {
 		t.Errorf("after the deploy the server has %q:\n%s", got, doc.String())
 	}
 	doc.Reset()
-	if err := Deploy(one.load(t), filepath.Dir(exe), &doc); err == nil || !strings.Contains(err.Error(), "server nas has cx 3.1.0") || readFile(t, filepath.Join(one.load(t).ShareRoot, "bin", "VERSION")) != "3.1.0\n" {
+	if err := Deploy(one.load(t), filepath.Dir(exe), &doc); err == nil || !strings.Contains(err.Error(), "server nas has claude-exchange 3.1.0") || readFile(t, filepath.Join(one.load(t).ShareRoot, "bin", "VERSION")) != "3.1.0\n" {
 		t.Errorf("deploy of an older release: %v\n%s", err, doc.String())
 	}
 	writeFile(t, down, "")
@@ -150,7 +150,7 @@ func TestServerSetup(t *testing.T) {
 
 	// Another computer.
 	two := newTestEnv(t)
-	t.Setenv("CX_SHARE", "")
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", "")
 	t.Setenv("USER", "sam")
 	two.fakeClaude(t)
 	two.serverStub(t)
@@ -169,7 +169,7 @@ func TestServerSetup(t *testing.T) {
 	// Its local copy is lost: the hooks start the sync that brings it back.
 	must(t, os.RemoveAll(env.ShareRoot))
 	env = two.load(t)
-	if !env.LocalCopyMissing() || !strings.Contains(core.ShareReason(env.ShareErr), "cx sync fetches it") {
+	if !env.LocalCopyMissing() || !strings.Contains(core.ShareReason(env.ShareErr), "claude-exchange sync fetches it") {
 		t.Errorf("missing copy: %v", env.ShareErr)
 	}
 	started := 0
@@ -180,26 +180,26 @@ func TestServerSetup(t *testing.T) {
 		t.Errorf("%d syncs were started, want 2", started)
 	}
 	doc.Reset()
-	if err := doctor(env, &doc, newFakeRunner().run, "linux"); err == nil || !strings.Contains(doc.String(), "fix: run cx sync") {
+	if err := doctor(env, &doc, newFakeRunner().run, "linux"); err == nil || !strings.Contains(doc.String(), "fix: run claude-exchange sync") {
 		t.Errorf("doctor without the copy:\n%s", doc.String())
 	}
 }
 
-// A computer is cloned. The messages of cx lead both computers out of it.
+// A computer is cloned. The messages of claude-exchange lead both computers out of it.
 func TestServerCopiedComputer(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "claude-exchange")
 	one := newTestEnv(t)
-	t.Setenv("CX_SHARE", "")
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", "")
 	one.fakeClaude(t)
 	one.serverStub(t)
 	exe := serverRelease(t, "3.0.0")
 	setVersion(t, "3.0.0")
 	rules := func(te *testEnv, now, text string) {
 		t.Helper()
-		t.Setenv("CX_CONFIG_DIR", te.configDir)
-		t.Setenv("CX_STATE_DIR", te.stateDir)
-		t.Setenv("CX_CLAUDE_DIR", te.claudeDir)
-		t.Setenv("CX_NOW", "2026-12-19T"+now+":00Z")
+		t.Setenv("CLAUDE_EXCHANGE_CONFIG_DIR", te.configDir)
+		t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", te.stateDir)
+		t.Setenv("CLAUDE_EXCHANGE_CLAUDE_DIR", te.claudeDir)
+		t.Setenv("CLAUDE_EXCHANGE_NOW", "2026-12-19T"+now+":00Z")
 		writeFile(t, filepath.Join(te.claudeDir, "CLAUDE.md"), text)
 	}
 	install := func(o Options) string {
@@ -231,7 +231,7 @@ func TestServerCopiedComputer(t *testing.T) {
 	rules(two, "10:10", "rules of the clone")
 	install(Options{})
 	rules(one, "10:20", "rules of the first computer")
-	if out := install(Options{}); !strings.Contains(out, "cloned disk") || !strings.Contains(out, "cx install --host "+name) {
+	if out := install(Options{}); !strings.Contains(out, "cloned disk") || !strings.Contains(out, "claude-exchange install --host "+name) {
 		t.Errorf("the first computer is not told:\n%s", out)
 	}
 	server(name, "rules of the clone")
@@ -256,7 +256,7 @@ func TestServerCopiedComputer(t *testing.T) {
 func TestLeaveTheServer(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "claude-exchange")
 	te := newTestEnv(t)
-	t.Setenv("CX_SHARE", "")
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", "")
 	te.fakeClaude(t)
 	down := te.serverStub(t)
 	exe := serverRelease(t, "3.0.0")
@@ -304,13 +304,13 @@ func TestLeaveTheServer(t *testing.T) {
 // A folder exchange gets a server; the next host of that folder is told.
 func TestServerForFolderExchange(t *testing.T) {
 	te := newTestEnv(t)
-	t.Setenv("CX_SHARE", "")
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", "")
 	te.fakeClaude(t)
 	te.serverStub(t)
 	setVersion(t, "v2")
 	root := filepath.Join(t.TempDir(), "claude-exchange")
 	target := "nas:" + root
-	exe := filepath.Join(te.share, "bin", "cx-linux-amd64")
+	exe := filepath.Join(te.share, "bin", "claude-exchange-linux-amd64")
 	writeFile(t, filepath.Join(te.share, "memory", "note.md"), "older than the server\n")
 
 	// The program that runs is the one in the folder: no release is needed.
@@ -324,16 +324,16 @@ func TestServerForFolderExchange(t *testing.T) {
 	if got := remote.KnownTargets(te.share); len(got) != 1 || got[0] != target {
 		t.Errorf("KnownTargets = %q", got)
 	}
-	t.Setenv("CX_CONFIG_DIR", t.TempDir())
-	t.Setenv("CX_STATE_DIR", t.TempDir())
-	if out, err = setup(t, doInstall, Options{exe: exe, Host: "two"}); err != nil || !strings.Contains(out, "run cx install --remote "+target) {
+	t.Setenv("CLAUDE_EXCHANGE_CONFIG_DIR", t.TempDir())
+	t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", t.TempDir())
+	if out, err = setup(t, doInstall, Options{exe: exe, Host: "two"}); err != nil || !strings.Contains(out, "run claude-exchange install --remote "+target) {
 		t.Errorf("another host of the folder: %v\n%s", err, out)
 	}
 }
 
 func TestServerOptions(t *testing.T) {
 	newTestEnv(t)
-	t.Setenv("CX_SHARE", "")
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", "")
 	for _, tt := range []struct {
 		o    Options
 		want string
@@ -347,8 +347,8 @@ func TestServerOptions(t *testing.T) {
 			t.Errorf("%+v: %v, want %q", tt.o, err, tt.want)
 		}
 	}
-	t.Setenv("CX_REMOTE", "off")
-	if _, err := setup(t, doInstall, Options{Remote: "nas:x"}); err == nil || !strings.Contains(err.Error(), "CX_REMOTE") {
-		t.Errorf("with CX_REMOTE: %v", err)
+	t.Setenv("CLAUDE_EXCHANGE_REMOTE", "off")
+	if _, err := setup(t, doInstall, Options{Remote: "nas:x"}); err == nil || !strings.Contains(err.Error(), "CLAUDE_EXCHANGE_REMOTE") {
+		t.Errorf("with CLAUDE_EXCHANGE_REMOTE: %v", err)
 	}
 }

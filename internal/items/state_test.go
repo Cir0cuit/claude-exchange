@@ -74,7 +74,7 @@ func TestSaveDecisions(t *testing.T) {
 	}
 }
 
-// earlierDecision is the Decision struct of earlier versions of cx.
+// earlierDecision is the Decision struct of earlier versions of claude-exchange.
 type earlierDecision struct {
 	Decision string `json:"decision"`
 	Hash     string `json:"hash"`
@@ -159,7 +159,7 @@ func TestSaveDecisionsManyWritersInOneProcess(t *testing.T) {
 // TestSaveDecisionsChild is the second process of
 // TestSaveDecisionsTwoProcesses; alone it does nothing.
 func TestSaveDecisionsChild(t *testing.T) {
-	id := os.Getenv("CX_TEST_SAVE_CHILD")
+	id := os.Getenv("CLAUDE_EXCHANGE_TEST_SAVE_CHILD")
 	if id == "" {
 		t.Skip("helper process of TestSaveDecisionsTwoProcesses")
 	}
@@ -189,7 +189,7 @@ func TestSaveDecisionsTwoProcesses(t *testing.T) {
 		go func(p int) {
 			defer wg.Done()
 			cmd := exec.Command(exe, "-test.run=^TestSaveDecisionsChild$", "-test.count=1")
-			cmd.Env = append(os.Environ(), fmt.Sprintf("CX_TEST_SAVE_CHILD=%d", p))
+			cmd.Env = append(os.Environ(), fmt.Sprintf("CLAUDE_EXCHANGE_TEST_SAVE_CHILD=%d", p))
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				outs[p] = fmt.Sprintf("%v\n%s", err, out)
@@ -251,7 +251,7 @@ func TestSaveDecisionsWaitsForTheLock(t *testing.T) {
 	}
 	defer unlock()
 	err = saveDecisions(f.env, map[string]Decision{"skill:x@windows": {Decision: DecisionMerged, Hash: "h"}})
-	if err == nil || !strings.Contains(err.Error(), "another cx process") {
+	if err == nil || !strings.Contains(err.Error(), "another claude-exchange process") {
 		t.Errorf("error = %v", err)
 	}
 	if got := mustLoadDecisions(t, f.env); len(got) != 1 {

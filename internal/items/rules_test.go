@@ -102,26 +102,26 @@ func TestBannedAndToolWrittenSettingsAreNeverParts(t *testing.T) {
 	w.skill("fedora", "suspect-x", "Helps.", nil)
 	w.settings("fedora", obj{
 		"hooks": obj{
-			"SessionStart": arr{hook("", `"/home/u/.local/share/claude-exchange/cx" hook session-start --from skills/gauge/`, 15)},
+			"SessionStart": arr{hook("", `"/home/u/.local/share/claude-exchange/claude-exchange" hook session-start --from skills/gauge/`, 15)},
 			"PreToolUse":   arr{hook("*", "python3 ~/.claude/skills/gauge/run.py", 5)},
 		},
 		"skillOverrides": obj{"suspect-x": "off"},
 	})
 	it := w.want("skill:gauge", "ask new")
 	if got := partIDs(it); len(got) != 1 || !strings.HasPrefix(got[0], "setting:hooks.PreToolUse.") {
-		t.Errorf("parts = %v, want only the hook that is not cx's own", got)
+		t.Errorf("parts = %v, want only the hook that is not claude-exchange's own", got)
 	}
 	own := 0
 	for id, other := range w.top() {
 		if strings.HasPrefix(id, "setting:hooks.SessionStart.") {
 			own++
 			if disp(other) != "hidden made_by_tool" {
-				t.Errorf("cx's own hook: %s", disp(other))
+				t.Errorf("claude-exchange's own hook: %s", disp(other))
 			}
 		}
 	}
 	if own != 1 {
-		t.Errorf("cx's own hook is listed %d times on its own, want once", own)
+		t.Errorf("claude-exchange's own hook is listed %d times on its own, want once", own)
 	}
 	// The banned skill and its banned setting are two lines of
 	// information; neither comes with the other.

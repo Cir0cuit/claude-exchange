@@ -21,7 +21,7 @@ func newRelease(t *testing.T, version string) string {
 		writeFile(t, filepath.Join(dir, name), version+" "+name)
 	}
 	writeFile(t, filepath.Join(dir, "VERSION"), version+"\n")
-	writeFile(t, filepath.Join(dir, "skill", "exchange", "SKILL.md"), "skill "+version+"\n")
+	writeFile(t, filepath.Join(dir, "skill", "claude-exchange", "SKILL.md"), skillText(version))
 	writeFile(t, filepath.Join(dir, "INSTALL.md"), "install "+version+"\n")
 	writeFile(t, filepath.Join(dir, "LICENSE"), "licence\n")
 	return dir
@@ -30,27 +30,27 @@ func newRelease(t *testing.T, version string) string {
 func TestDeploy(t *testing.T) {
 	te := newTestEnv(t)
 	env := te.load(t)
-	writeFile(t, filepath.Join(te.share, "skill", "exchange", "gone.md"), "removed upstream\n")
+	writeFile(t, filepath.Join(te.share, "skill", "claude-exchange", "gone.md"), "removed upstream\n")
 	writeFile(t, filepath.Join(te.share, "README.md"), "older readme\n")
 	var out bytes.Buffer
 	must(t, Deploy(env, newRelease(t, "3.0.0"), &out))
 	for path, want := range map[string]string{
-		"bin/VERSION":               "3.0.0\n",
-		"bin/cx-linux-amd64":        "3.0.0 cx-linux-amd64",
-		"bin/cx-linux-arm64":        "3.0.0 cx-linux-arm64",
-		"bin/cx-windows-amd64.exe":  "3.0.0 cx-windows-amd64.exe",
-		"bin/cxw-windows-amd64.exe": "3.0.0 cxw-windows-amd64.exe",
-		"skill/VERSION":             "3.0.0\n",
-		"skill/exchange/SKILL.md":   "skill 3.0.0\n",
-		"INSTALL.md":                "install 3.0.0\n",
-		"LICENSE":                   "licence\n",
-		"README.md":                 "older readme\n", // this release has none
+		"bin/VERSION":                            "3.0.0\n",
+		"bin/claude-exchange-linux-amd64":        "3.0.0 claude-exchange-linux-amd64",
+		"bin/claude-exchange-linux-arm64":        "3.0.0 claude-exchange-linux-arm64",
+		"bin/claude-exchange-windows-amd64.exe":  "3.0.0 claude-exchange-windows-amd64.exe",
+		"bin/claude-exchangew-windows-amd64.exe": "3.0.0 claude-exchangew-windows-amd64.exe",
+		"skill/VERSION":                          "3.0.0\n",
+		"skill/claude-exchange/SKILL.md":         skillText("3.0.0"),
+		"INSTALL.md":                             "install 3.0.0\n",
+		"LICENSE":                                "licence\n",
+		"README.md":                              "older readme\n", // this release has none
 	} {
 		if got := readFile(t, filepath.Join(te.share, filepath.FromSlash(path))); got != want {
 			t.Errorf("%s holds %q, want %q", path, got, want)
 		}
 	}
-	if fileExists(filepath.Join(te.share, "skill", "exchange", "gone.md")) {
+	if fileExists(filepath.Join(te.share, "skill", "claude-exchange", "gone.md")) {
 		t.Error("a file the new skill no longer has was left on the exchange")
 	}
 	if !strings.Contains(out.String(), "3.0.0, before that v2") {
@@ -62,7 +62,7 @@ func TestDeploy(t *testing.T) {
 	installed(t, te, env)
 	got, err := selfUpdate(env, env.LocalBin, "linux", "arm64")
 	must(t, err)
-	if !got.Binary || !got.Skill || readFile(t, env.LocalBin) != "3.0.0 cx-linux-arm64" {
+	if !got.Binary || !got.Skill || readFile(t, env.LocalBin) != "3.0.0 claude-exchange-linux-arm64" {
 		t.Errorf("updated = %+v, program %q", got, readFile(t, env.LocalBin))
 	}
 }
@@ -78,7 +78,7 @@ func TestDeployComparesContent(t *testing.T) {
 			must(t, os.Chtimes(filepath.Join(rel, name), commit, commit))
 		}
 		must(t, Deploy(env, rel, &bytes.Buffer{}))
-		if got := readFile(t, env.SharePath("bin", "cx-linux-amd64")); got != version+" cx-linux-amd64" {
+		if got := readFile(t, env.SharePath("bin", "claude-exchange-linux-amd64")); got != version+" claude-exchange-linux-amd64" {
 			t.Errorf("after the deploy of %s the exchange has %q", version, got)
 		}
 	}
@@ -87,7 +87,7 @@ func TestDeployComparesContent(t *testing.T) {
 // A deploy that fails anywhere leaves the old bin/VERSION, so no host updates
 // itself to an exchange that holds only part of the new version.
 func TestFailedDeployKeepsOldVersion(t *testing.T) {
-	for _, target := range []string{"bin/cxw-windows-amd64.exe", "INSTALL.md", "skill/VERSION", "skill/exchange/SKILL.md"} {
+	for _, target := range []string{"bin/claude-exchangew-windows-amd64.exe", "INSTALL.md", "skill/VERSION", "skill/claude-exchange/SKILL.md"} {
 		t.Run(target, func(t *testing.T) {
 			if runtime.GOOS == "windows" && strings.HasPrefix(target, "bin/") {
 				t.Skip("on Windows a program is moved aside, whatever it is")
@@ -114,7 +114,7 @@ func TestFailedDeployKeepsOldVersion(t *testing.T) {
 func TestDeployRefuses(t *testing.T) {
 	te := newTestEnv(t)
 	env := te.load(t)
-	for _, name := range append([]string{"VERSION", "skill/exchange/SKILL.md"}, releasePrograms...) {
+	for _, name := range append([]string{"VERSION", "skill/claude-exchange/SKILL.md"}, releasePrograms...) {
 		rel := newRelease(t, "3.0.0")
 		must(t, os.Remove(filepath.Join(rel, filepath.FromSlash(name))))
 		if err := Deploy(env, rel, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "it has no "+name) {
@@ -124,7 +124,7 @@ func TestDeployRefuses(t *testing.T) {
 	if err := Deploy(env, filepath.Join(te.share, "bin"), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "on the exchange already") {
 		t.Errorf("from the exchange itself: err = %v", err)
 	}
-	if got := readFile(t, filepath.Join(te.share, "bin", "cx-linux-amd64")); got != "binary v2" {
+	if got := readFile(t, filepath.Join(te.share, "bin", "claude-exchange-linux-amd64")); got != "binary v2" {
 		t.Errorf("a refused deploy changed the program to %q", got)
 	}
 }
@@ -132,9 +132,9 @@ func TestDeployRefuses(t *testing.T) {
 func TestInitCreatesAnExchange(t *testing.T) {
 	te := newTestEnv(t)
 	te.fakeClaude(t)
-	t.Setenv("CX_SHARE", "")
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", "")
 	rel := newRelease(t, "3.0.0")
-	exe := filepath.Join(rel, "cx-linux-amd64")
+	exe := filepath.Join(rel, "claude-exchange-linux-amd64")
 	root := filepath.Join(t.TempDir(), "new exchange")
 	run := func(opts Options) (string, error) {
 		t.Helper()
@@ -162,8 +162,8 @@ func TestInitCreatesAnExchange(t *testing.T) {
 	}
 	if readFile(t, filepath.Join(root, core.MarkerFile)) != "1" ||
 		readFile(t, filepath.Join(root, "bin", "VERSION")) != "3.0.0\n" ||
-		readFile(t, env.LocalBin) != "3.0.0 cx-linux-amd64" ||
-		readFile(t, filepath.Join(te.claudeDir, "skills", "exchange", "SKILL.md")) != "skill 3.0.0\n" ||
+		readFile(t, env.LocalBin) != "3.0.0 claude-exchange-linux-amd64" ||
+		readFile(t, filepath.Join(te.claudeDir, "skills", "claude-exchange", "SKILL.md")) != skillText("3.0.0") ||
 		!fileExists(filepath.Join(root, "hosts", env.Host, "host.json")) {
 		t.Errorf("incomplete setup:\n%s", out)
 	}
@@ -191,8 +191,8 @@ func TestInitCreatesAnExchange(t *testing.T) {
 
 func TestInitRefuses(t *testing.T) {
 	te := newTestEnv(t)
-	t.Setenv("CX_SHARE", "")
-	exe := filepath.Join(newRelease(t, "3.0.0"), "cx-linux-amd64")
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", "")
+	exe := filepath.Join(newRelease(t, "3.0.0"), "claude-exchange-linux-amd64")
 	full := t.TempDir()
 	writeFile(t, filepath.Join(full, "photo.jpg"), "x")
 	missing := filepath.Join(t.TempDir(), "not-mounted", "claude-exchange")
@@ -201,7 +201,7 @@ func TestInitRefuses(t *testing.T) {
 		{"no folder named", "", exe, "--share PATH"},
 		{"folder with files", full, exe, "is not empty"},
 		{"folder above is missing", missing, exe, "mount the drive"},
-		{"program without its release", empty, filepath.Join(te.pathDir, "cx"), "there is no exchange in " + empty + " yet"},
+		{"program without its release", empty, filepath.Join(te.pathDir, "claude-exchange"), "there is no exchange in " + empty + " yet"},
 		{"a server's address as a folder", "nas:claude-exchange", exe, "use --remote nas:claude-exchange"},
 		{"a file", filepath.Join(full, "photo.jpg"), exe, "is a file, not a folder"},
 	}
@@ -236,12 +236,12 @@ func TestInstallUsesEmbeddedSkill(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	want, err := os.ReadFile(filepath.Join("..", "..", "skill", "exchange", "SKILL.md"))
+	want, err := os.ReadFile(filepath.Join("..", "..", "skill", "claude-exchange", "SKILL.md"))
 	must(t, err)
-	if got := readFile(t, filepath.Join(te.claudeDir, "skills", "exchange", "SKILL.md")); got != string(want) {
+	if got := readFile(t, filepath.Join(te.claudeDir, "skills", "claude-exchange", "SKILL.md")); got != string(want) {
 		t.Errorf("the installed skill is not the one of the source tree (%d bytes, want %d)", len(got), len(want))
 	}
-	if n, err := syncFS(skill.Exchange(), "", filepath.Join(te.claudeDir, "skills", "exchange"), true); n != 0 || err != nil {
+	if n, err := syncFS(skill.Exchange(), "", filepath.Join(te.claudeDir, "skills", "claude-exchange"), true); n != 0 || err != nil {
 		t.Errorf("a second look finds %d changes (%v)", n, err)
 	}
 }

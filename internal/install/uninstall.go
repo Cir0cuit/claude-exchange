@@ -5,12 +5,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Cir0cuit/claude-exchange/internal/core"
+	"github.com/Cir0cuit/claude-exchange/internal/ours"
 )
 
-// Uninstall runs `cx uninstall`: it removes the hooks, the MCP
+// Uninstall runs `claude-exchange uninstall`: it removes the hooks, the MCP
 // registration, the scheduler, the local binary and the skill, and leaves
 // the share and the local config and state alone. Only DryRun of opts is
 // used.
@@ -45,7 +47,7 @@ func (in *installer) uninstall() error {
 
 func (in *installer) removeHooks() {
 	path := filepath.Join(in.env.ClaudeDir, "settings.json")
-	res, err := updateSettings(path, "", in.goos, in.env.Now(), in.opts.DryRun)
+	res, err := updateSettings(path, "", in.goos, in.env.Now(), in.opts.DryRun, in.env.Programs()...)
 	switch {
 	case err != nil:
 		in.fail("hooks", err)
@@ -57,25 +59,18 @@ func (in *installer) removeHooks() {
 }
 
 func (in *installer) unregisterMCP() {
-	if present, err := mcpPresent(in.env.ClaudeJSON); err == nil && !present {
+	servers, err := readServers(claudeCLIJSON(in.env))
+	if err != nil {
+		in.fail("mcp", fmt.Errorf("%v; nothing was removed. When that is repaired, run claude-exchange uninstall again", err))
+		return
+	}
+	found := false
+	for _, name := range ours.Names {
+		found = in.removeServer(servers, name) || found
+	}
+	if !found {
 		in.step("mcp", "server %q is not registered", mcpName)
-		return
 	}
-	claude := findClaude(in.env.Home)
-	if claude == "" {
-		in.step("mcp", "the claude command was not found; remove the server by running:\n           %s", manualCommand(mcpRemoveArgs()))
-		in.problems = append(in.problems, "mcp")
-		return
-	}
-	if in.opts.DryRun {
-		in.step("mcp", "would run: %s", manualCommand(mcpRemoveArgs()))
-		return
-	}
-	if _, err := in.run(claude, mcpRemoveArgs()...); err != nil {
-		in.fail("mcp", err)
-		return
-	}
-	in.step("mcp", "removed server %q", mcpName)
 }
 
 func (in *installer) removeScheduler() {
@@ -84,8 +79,12 @@ func (in *installer) removeScheduler() {
 			in.step("scheduler", "would run: schtasks %s", strings.Join(schtasksDeleteArgs(), " "))
 			return
 		}
-		if _, err := in.run("schtasks", schtasksQueryArgs()...); err != nil {
+		switch taskState(in.run, in.env) {
+		case absent:
 			in.step("scheduler", "no scheduled task %s", taskName)
+			return
+		case foreign:
+			in.step("scheduler", "the scheduled task %s does not run claude-exchange, so it is left alone", taskName)
 			return
 		}
 		if _, err := in.run("schtasks", schtasksDeleteArgs()...); err != nil {
@@ -98,12 +97,15 @@ func (in *installer) removeScheduler() {
 	dir := systemdUnitDir(in.env)
 	var present []string
 	for _, name := range unitOrder {
-		if core.Exists(filepath.Join(dir, name)) {
+		if unitState(filepath.Join(dir, name), in.env) == mine {
 			present = append(present, name)
 		}
 	}
+	if other := foreignUnits(dir, in.env); len(other) > 0 {
+		in.step("scheduler", "%s; left alone", notOurUnits(other, dir))
+	}
 	if len(present) == 0 {
-		in.step("scheduler", "no unit files in %s", dir)
+		in.step("scheduler", "no unit files of claude-exchange in %s", dir)
 		return
 	}
 	if in.opts.DryRun {
@@ -116,7 +118,15 @@ func (in *installer) removeScheduler() {
 		systemd = false
 	} else {
 		// Stopping the final service runs one last sync; that is fine.
-		_, disableErr = in.run("systemctl", "--user", "disable", "--now", unitTimer, unitFinal)
+		var enabled []string
+		for _, name := range []string{unitTimer, unitFinal} {
+			if slices.Contains(present, name) {
+				enabled = append(enabled, name)
+			}
+		}
+		if len(enabled) > 0 {
+			_, disableErr = in.run("systemctl", append([]string{"--user", "disable", "--now"}, enabled...)...)
+		}
 	}
 	for _, name := range present {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil {
@@ -127,6 +137,9 @@ func (in *installer) removeScheduler() {
 	// What "enable" created, in case disable could not run or failed:
 	// dangling links make systemd complain at every login.
 	for _, l := range []string{filepath.Join(dir, "timers.target.wants", unitTimer), filepath.Join(dir, "default.target.wants", unitFinal)} {
+		if !slices.Contains(present, filepath.Base(l)) {
+			continue
+		}
 		if st, err := os.Lstat(l); err == nil && st.Mode()&os.ModeSymlink != 0 {
 			_ = os.Remove(l)
 		}
@@ -142,22 +155,37 @@ func (in *installer) removeScheduler() {
 }
 
 func (in *installer) removeSkill() {
-	dir := skillDir(in.env)
-	if !core.Exists(dir) {
+	found := false
+	for _, dir := range []string{skillDir(in.env), formerSkillDir(in.env)} {
+		found = in.removeSkillDir(dir) || found
+	}
+	if !found {
 		in.step("skill", "not installed")
-		return
+	}
+}
+
+// removeSkillDir removes a skill folder when the skill in it is ours. It
+// reports whether there was one.
+func (in *installer) removeSkillDir(dir string) bool {
+	switch skillState(dir) {
+	case absent:
+		return false
+	case foreign:
+		in.step("skill", "%s is not the skill of claude-exchange, so it is left alone", dir)
+		return true
 	}
 	if !in.opts.DryRun {
 		if err := os.RemoveAll(dir); err != nil {
 			in.fail("skill", fmt.Errorf("cannot remove %s: %w", dir, err))
-			return
+			return true
 		}
 	}
 	in.step("skill", "%s %s", in.verb("removed", "would remove"), dir)
+	return true
 }
 
 func (in *installer) removeBinary() {
-	for _, bin := range []string{in.env.LocalBin, in.env.LocalBinW} {
+	for _, bin := range in.env.Programs() {
 		if bin != "" && in.goos == "windows" && !in.opts.DryRun {
 			if left := removeOldCopies(bin); len(left) > 0 {
 				in.step("binary", "still in use, delete later: %s", strings.Join(left, ", "))

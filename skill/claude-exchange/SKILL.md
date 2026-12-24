@@ -1,22 +1,25 @@
 ---
-name: exchange
-description: Exchange Claude Code setup and work between the user's hosts (several computers, several operating systems on one computer, or both) through a shared folder. Use to review what other hosts have that this one lacks (CLAUDE.md rules, settings, skills, agents, plugins, MCP servers, hooks, memories), to sync, to find earlier work, tools or fixes from another host, to save a reusable tool for every host, and to write or pick up handoffs and inbox files.
+name: claude-exchange
+description: Exchange Claude Code setup and work between the user's hosts (several computers, several operating systems on one computer, or both) through a shared folder. Use to review what other hosts have that this one lacks (CLAUDE.md rules, settings, skills, agents, plugins, MCP servers, hooks, memories), to sync, to find earlier work, tools or fixes from another host, to save a reusable tool for every host, and to write or pick up handoffs and inbox files. Not for e-mail (Microsoft Exchange) or trading.
 argument-hint: "[review | find <what> | save-tool | handoff | inbox | sync | status | doctor]"
 ---
 
 # Exchange between the hosts
 
-A host is one Claude Code install: an operating system on a multiboot
-computer, or another computer. Every host mirrors its Claude data to the
-exchange: a folder that all of them can reach, or a folder on a server that is
-reached over SSH. With a server the exchange here is a folder on this host, and
-each sync brings the two together. The `exchange_*` MCP tools
-read those mirrors and the shared areas (memory bank, tools, handoffs,
-inbox). When the MCP server is not loaded, the same commands
-run in a shell through the installed program, which is not on PATH: Linux
-`~/.local/share/claude-exchange/cx`, Windows
-`%LOCALAPPDATA%\claude-exchange\cx.exe` (for example
-`~/.local/share/claude-exchange/cx diff --kind skill`).
+A host is one Claude Code install: an operating system on a multiboot computer,
+or another computer. Every host mirrors its Claude data to the exchange: a
+folder that all of them can reach, or a folder on a server that is reached over
+SSH. With a server the exchange here is a folder on this host, and each sync
+brings the two together. The tools of the MCP server `claude-exchange` read
+those mirrors and the shared areas (memory bank, tools, handoffs, inbox). This
+skill calls them by their short names: `status`, `diff`, `tool_save` and so on;
+Claude Code puts `mcp__claude-exchange__` in front. A session that was open
+during an update from an older version still has them as
+`mcp__exchange__exchange_status` and so on. When the MCP server is not loaded,
+the same commands run in a shell through the installed program, which is not on
+PATH: Linux `~/.local/share/claude-exchange/claude-exchange`, Windows
+`%LOCALAPPDATA%\claude-exchange\claude-exchange.exe` (for example
+`~/.local/share/claude-exchange/claude-exchange diff --kind skill`).
 
 Never write to another operating system's own partition. Everything that
 crosses between hosts goes through the exchange.
@@ -27,15 +30,15 @@ Pick the procedure from the argument: none or `review` → Review;
 
 With a server, what this host saves (a memory, a tool, a handoff, a file for an
 inbox) reaches the other computers with its next sync, every 15 minutes, and
-they fetch it with theirs. Call `exchange_sync` after saving something the user
+they fetch it with theirs. Call the `sync` tool after saving something the user
 wants to go on with elsewhere now.
 
 ## Review (no argument, or `review`)
 
-cx sorts the differences itself. You prepare recommendations, the user
-answers once, you apply and record. Never ask one question per item.
+claude-exchange sorts the differences itself. You prepare recommendations, the
+user answers once, you apply and record. Never ask one question per item.
 
-1. Call `exchange_status`. If it says the exchange is not available, go
+1. Call the `status` tool. If it says the exchange is not available, go
    to "Exchange not available" and stop.
    It also lists the open handoffs for this host. Read them before the
    review. One that installs configuration here (a CLAUDE.md, skills,
@@ -43,25 +46,25 @@ answers once, you apply and record. Never ask one question per item.
    and close it (see Handoffs). Otherwise the review offers the same
    content a second time, next to the old one. Name any other open handoff
    in the summary.
-2. Call `exchange_diff` with no arguments. The output has three parts: the
+2. Call the `diff` tool with no arguments. The output has three parts: the
    items to review, grouped by kind; one line "For information"; one line
    counting what is hidden.
    - If the first line reads "… pending differences … each line: id [status,
      class]", or a tool answers `unknown argument`, this session's MCP server
      is older than this skill. Use the installed program in a shell for the
-     rest of the review (`cx diff`, `cx decide`, the same arguments written
-     `--key value`, lists with commas) and tell the user once that a new
-     session loads the new server.
+     rest of the review (`claude-exchange diff`, `claude-exchange decide`, the
+     same arguments written `--key value`, lists with commas) and tell the user
+     once that a new session loads the new server.
    - "Nothing to review" as the first line, with no item line after it:
      say so in one line, repeat the "For information" line if there is
-     one, note it as seen with `exchange_decide dismiss_info=true`, and go
+     one, note it as seen with `decide dismiss_info=true`, and go
      to step 7.
    - "N items left for later … nothing new" as the first line: the items
      listed under it are still undecided. They are this review: go on with
      step 3 and ask about them again, with what was decided before.
 3. Prepare a recommendation for every item, without asking anything: bring
    here, bring here adapted, or decline, with one plain sentence why.
-   - Read the line first. Call `exchange_diff item=<id>` only where the line
+   - Read the line first. Call `diff item=<id>` only where the line
      is not enough (CLAUDE.md sections, skills, MCP servers); send those
      calls together.
    - CLAUDE.md section or rule file: when a section here already says the
@@ -89,8 +92,8 @@ answers once, you apply and record. Never ask one question per item.
      its own" (a status line, for example), read the skill's installer and
      say in your sentence what happens to the one here: kept, wrapped or
      replaced. If you cannot tell, recommend later.
-   - "has another version": your recommendation and the user's answer are
-     about the version shown. cx lists the other one again by itself.
+   - "has another version": your recommendation and the user's answer are about
+     the version shown. claude-exchange lists the other one again by itself.
    - "left for later" or "changed since": say what was decided before.
 4. Ask the user ONCE. Only a clear no is a decline. An item the user leaves
    unticked or does not answer is undecided: record it as later, never as
@@ -115,39 +118,38 @@ answers once, you apply and record. Never ask one question per item.
    - More than that: write a notes file in the session's scratch folder,
      `{"<id>": {"note": "<your sentence>", "suggest": "merge" | "adapt" |
      "decline" | "later", "adapted": "<the exact adapted text, only when you
-     adapted it>"}}` (`adapt` needs the adapted text), and run `cx review
-     --notes <file>` in a shell as a background command (Linux
-     `~/.local/share/claude-exchange/cx`, Windows
-     `%LOCALAPPDATA%\claude-exchange\cx.exe`, not `cxw.exe`). Its first
-     output line is the address of the review page, which it also opens in
-     the browser. The page shows every item with the answers Merge, Decline
-     and Later, and Adapt where you gave an adapted text. Your suggestion is
-     shown as text; nothing is selected for the user. An answer counts only
-     when the user clicks it or presses "As recommended". The page stays
-     open for 60 minutes. Tell the user in one line that the page is open,
-     until when, and give the address. Wait for the command to end: what it
-     prints is the user's answer, with a remark next to an approved item on
-     how to apply it. It has already recorded
-     what the user declined or left for later; an item without an answer
-     is recorded as later. If it prints "Not recorded", record those ids
-     yourself in step 6. Items it lists as changed while the page was open
-     are neither approved nor recorded: leave them for the next review and
-     say so in the summary.
+     adapted it>"}}` (`adapt` needs the adapted text), and run `claude-exchange
+     review --notes <file>` in a shell as a background command (Linux
+     `~/.local/share/claude-exchange/claude-exchange`, Windows
+     `%LOCALAPPDATA%\claude-exchange\claude-exchange.exe`, not
+     `claude-exchangew.exe`). Its first output line is the address of the
+     review page, which it also opens in the browser. The page shows every item
+     with the answers Merge, Decline and Later, and Adapt where you gave an
+     adapted text. Your suggestion is shown as text; nothing is selected for
+     the user. An answer counts only when the user clicks it or presses "As
+     recommended". The page stays open for 60 minutes. Tell the user in one
+     line that the page is open, until when, and give the address. Wait for the
+     command to end: what it prints is the user's answer, with a remark next to
+     an approved item on how to apply it. It has already recorded what the user
+     declined or left for later; an item without an answer is recorded as
+     later. If it prints "Not recorded", record those ids yourself in step 6.
+     Items it lists as changed while the page was open are neither approved nor
+     recorded: leave them for the next review and say so in the summary.
    - The user pastes a text that starts "Review answers for": the page
      could not send it, and this text is the user's answer. Each line is
      `merge`, `adapt`, `decline` or `later` and an id. Stop the background
      command if it still runs, treat merge and adapt as approved, record
      decline in `declined`, and `later` and every item the text does not
      name in `later`. Do not ask again.
-   - The command ends with "No graphical session" or "No answer", or the
-     user wants to answer in the terminal: stop the background `cx review`
-     command first if it still runs (it then prints "No answer; nothing was
-     recorded."). Show the numbered list, with the adapted texts as above,
+   - The command ends with "No graphical session" or "No answer", or the user
+     wants to answer in the terminal: stop the background `claude-exchange
+     review` command first if it still runs (it then prints "No answer; nothing
+     was recorded."). Show the numbered list, with the adapted texts as above,
      then make ONE AskUserQuestion call with one question per kind (at most
-     four; put the smallest kinds together as "Other items") and the
-     options "As recommended (bring N, decline K)", "Bring all here",
-     "Decline all", "Later". The user names exceptions by number in the
-     free-text answer. What no answer covers is later.
+     four; put the smallest kinds together as "Other items") and the options
+     "As recommended (bring N, decline K)", "Bring all here", "Decline all",
+     "Later". The user names exceptions by number in the free-text answer. What
+     no answer covers is later.
    - The command ends with an error: say it in one line and ask in the
      terminal, as above.
    - The user closes the prompt without answering: record nothing and stop.
@@ -158,21 +160,21 @@ answers once, you apply and record. Never ask one question per item.
    When an install rule refuses an approved item, do not install it: put
    it in `later` and name the verdict in the summary. Do not use `note`
    for it; a note is kept with every decision of the call.
-6. Record everything in ONE call: `exchange_decide merged=[…] declined=[…]
-   later=[…] dismiss_info=true`. `merged` holds what you applied,
-   `declined` only what the user said no to, `later` everything else.
-   Leave out what the review page already recorded. One id covers every host
-   that has the item with the content shown, and everything that comes
-   with it (the hooks and agents of a skill, the setting that switches a
-   plugin on). Name the item itself, never one of the ids listed under
-   "comes with": cx does not record those ("Not recorded: … comes with …").
-   Another version on another host is not covered: cx lists it again by
-   itself. If the call answers "Not recorded as merged for every
-   host", entries of a list are still missing here: add them and record the
-   item again, or leave it as later. `dismiss_info` notes the "For
-   information" items as seen. It is a mark, not a decision: they are
-   mentioned again when they change, and listed when they become a choice.
-7. Memory notes. Call `exchange_diff kind=memory` and read every page (the
+6. Record everything in ONE call: `decide merged=[…] declined=[…] later=[…]
+   dismiss_info=true`. `merged` holds what you applied, `declined` only what
+   the user said no to, `later` everything else. Leave out what the review page
+   already recorded. One id covers every host that has the item with the
+   content shown, and everything that comes with it (the hooks and agents of a
+   skill, the setting that switches a plugin on). Name the item itself, never
+   one of the ids listed under "comes with": claude-exchange does not record
+   those ("Not recorded: … comes with …"). Another version on another host is
+   not covered: claude-exchange lists it again by itself. If the call answers
+   "Not recorded as merged for every host", entries of a list are still missing
+   here: add them and record the item again, or leave it as later.
+   `dismiss_info` notes the "For information" items as seen. It is a mark, not
+   a decision: they are mentioned again when they change, and listed when they
+   become a choice.
+7. Memory notes. Call `diff kind=memory` and read every page (the
    last line of a page names the next one). Do not ask the user about them.
    Choose yourself what holds on every host: the user's preferences and
    working rules, facts about servers and services that every host uses,
@@ -182,20 +184,20 @@ answers once, you apply and record. Never ask one question per item.
    Leave out what belongs to one host or one project, what this host's
    CLAUDE.md already says, and duplicates. Read a file from the folder its group
    names when the description is not enough. Save each chosen note with
-   `exchange_remember` (tighten it, merge duplicates, drop details of one
+   the `remember` tool (tighten it, merge duplicates, drop details of one
    host, never copy keys or passwords). For a note in the group "Already in
    the shared bank under the same name": read the bank's note first.
    Saving under that name replaces the bank's text, so save again only
    when the other host's note adds something, merged into the bank's text.
    Otherwise leave it out. Then make one call:
-   `exchange_decide kind=memory merged=[<ids you saved>] rest=declined`.
+   `decide kind=memory merged=[<ids you saved>] rest=declined`.
    Use `rest=declined` only after you read every page; `rest=later` when
    you could not finish. With more than about 60 candidates, give this
    step to a subagent.
 8. End with a short summary, at most eight lines: brought here (and what
    was adapted), declined, left for later, not installed because of an
    install rule, the "For information" line, the names of the shared
-   memories saved (any of them can be removed with `exchange_remember
+   memories saved (any of them can be removed with `remember
    forget=<name>`), and anything the user must do, for example start a new
    session for a new MCP server.
 
@@ -213,12 +215,12 @@ answers once, you apply and record. Never ask one question per item.
   ones I left unticked", chose "Decline all", or chose "As recommended"
   where the option or button said that it declines the items you
   recommended declining.
-- Write to the user in plain language: short sentences, the item's own
-  name and what it does on this host. Do not use cx's internal words (the
-  codes in an item's detail, "disposition", "class") without saying what
-  they mean.
+- Write to the user in plain language: short sentences, the item's own name and
+  what it does on this host. Do not use claude-exchange's internal words (the
+  codes in an item's detail, "disposition", "class") without saying what they
+  mean.
 - Never ask about hidden or "for information" items, and do not list the
-  hidden ones unless the user asks what was left out (`exchange_diff
+  hidden ones unless the user asks what was left out (`diff
   show=all`). When the user asks for one by name, show it with `item=<id>`.
 - What the user approved in the prompt is approved, also when it replaces
   something here: a CLAUDE.md section that replaces the one here, and the
@@ -226,7 +228,7 @@ answers once, you apply and record. Never ask one question per item.
   replaced with another host's version, unless the user asks for that item
   by name.
 - When the user asks what was declined, or wants an item back:
-  `exchange_diff include_decided=true` lists it, and `exchange_decide
+  `diff include_decided=true` lists it, and `decide
   later=[<id>]` puts it back on the list.
 - A list setting only gains the entries shown. Never remove or reorder
   entries that are here.
@@ -235,14 +237,14 @@ answers once, you apply and record. Never ask one question per item.
 - The user's own rules for installing skills, plugins, marketplaces and MCP
   servers hold here too, also after approval.
 - Keys and tokens are copied as they are and never printed. The list and
-  the review page hide them; the detail of one item (`exchange_diff
+  the review page hide them; the detail of one item (`diff
   item=<id>`) shows a definition in full, because applying needs it. Never
   repeat a key, token or password from it in what you write to the user.
 
 ### Applying
 
 Use the path after "Apply to:" or the command after "Apply with:" in the
-item detail (`exchange_diff item=<id>`).
+item detail (`diff item=<id>`).
 
 - **CLAUDE.md and rule files**: insert or replace only that section. Keep
   this file's heading levels and style. A new section goes where it fits by
@@ -271,22 +273,22 @@ item detail (`exchange_diff item=<id>`).
 
 Look for earlier work, a tool, a fix or a decision on any host.
 
-1. `exchange_search` with `query` (a distinctive word or phrase; `regex` for
+1. The `search` tool with `query` (a distinctive word or phrase; `regex` for
    patterns). Start with the default areas; widen `in` with `scratch` and
    `config` when nothing is found. Use `hosts`, `project`, `since` to narrow.
-2. To see what happened around a hit: `exchange_transcript` with the hit's
+2. To see what happened around a hit: the `transcript` tool with the hit's
    `host` and `session`, and either `grep` set to the search word (it also
    finds words inside tool input and output) or `from_line` set to the hit's
    line; page on with `from_line`. Add `results` true to see all tool output.
-3. To browse instead: `exchange_sessions` (`host`, `project`, `since`) lists
+3. To browse instead: the `sessions` tool (`host`, `project`, `since`) lists
    sessions with their first prompt.
-4. `exchange_tools` with a query lists the shared tools; check it before
+4. The `tools` tool with a query lists the shared tools; check it before
    rebuilding anything.
 5. Report what was found: where (host, project, date), what was done, the
    outcome, and the paths of any files.
 6. When the result is a script or tool sitting in another host's mirror or
    scratch folder, copy it from there to this host, test it, and offer to save
-   it with `exchange_tool_save` (see Save a tool) so the next search finds it
+   it with `tool_save` (see Save a tool) so the next search finds it
    directly.
 7. An archived scratch folder is not a complete copy: build folders, caches,
    compiled files and what is over the limit per session are left out. Before
@@ -303,7 +305,7 @@ host or more than once.
 1. Make it reusable before saving: replace absolute paths, user names and
    host names with arguments, environment variables or paths found at run
    time. Give it a usage line or `--help`.
-2. Call `exchange_tool_save` with:
+2. Call the `tool_save` tool with:
    - `name` (kebab-case), `description` (one line: what it does),
    - `entry` (the file to run), `language`, `interpreter`, `run` (the exact
      command line, with placeholders for arguments),
@@ -323,7 +325,7 @@ host or more than once.
 Write a handoff when work must continue on another host: a test that needs
 that host, a fix for its setup, or a task the user wants done there.
 
-- `exchange_handoff` `action` `create` with `title`, `to` (a host name or
+- The `handoff` tool with `action` `create`, `title`, `to` (a host name or
   `all`) and `body`. A good brief stands on its own:
   - **Goal**: the result wanted, in one or two sentences.
   - **State**: what is done, where the files are (paths on the exchange), what is known.
@@ -341,7 +343,7 @@ that host, a fix for its setup, or a task the user wants done there.
 Use the inbox to move files between hosts. Never mount or write another host's
 partition to do this.
 
-- `exchange_inbox` `action` `put` with `to` (host), `paths` (absolute) and a
+- The `inbox` tool with `action` `put`, `to` (host), `paths` (absolute) and a
   `note` saying what it is and what to do with it. Use `overwrite` only to
   replace an entry the user knows about.
 - `action` `list` shows this host's inbox with sender, date and note.
@@ -352,7 +354,7 @@ partition to do this.
 
 ## Maintenance
 
-- `sync`: `exchange_sync` mirrors this host now (normally automatic every 15
+- `sync`: the `sync` tool mirrors this host now (normally automatic every 15
   minutes and at session start and end; the session-start sync is skipped
   when any sync ran in the last two minutes). Once a day, and whenever the
   exchange went back in time (restored from an image), a sync re-checks every
@@ -360,24 +362,24 @@ partition to do this.
   after the exchange was edited by hand. With a server it also sends and
   fetches; `local` true leaves the server out. A server that does not answer is
   no error: the work goes on here and a later sync catches up.
-- `status`: `exchange_status`, then summarise in a few lines: hosts and last
-  sync, the server and what is wrong with it, free space (warn below 1 GB),
-  items to review, open handoffs, inbox. When it lists files that were changed
-  on two hosts, go on with Conflicts.
-- `doctor`: run `cx doctor` in a shell (the local binary: Linux
-  `~/.local/share/claude-exchange/cx`, Windows
-  `%LOCALAPPDATA%\claude-exchange\cx.exe`). For each PROBLEM it prints the
-  fix; explain it and ask before running anything that needs sudo or changes
-  the system. It also tests the connection to the server.
-- A problem with the server: `cx doctor` names it. A refused key or an unknown
-  host key is settled by the user in a terminal (`ssh <server>` once by hand);
-  never accept a host key, change `known_hosts` or `~/.ssh/config`, or store a
-  password without the user's explicit agreement.
-- Update cx: when the user has a new release, unpack its archive in a folder
-  of its own and run `deploy` with the program in it, for example
-  `./cx-linux-amd64 deploy`. It puts the release on the exchange; every host
-  then updates itself at its next session start or sync. With a server it also
-  sends the release there.
+- `status`: call the `status` tool, then summarise in a few lines: hosts and
+  last sync, the server and what is wrong with it, free space (warn below 1
+  GB), items to review, open handoffs, inbox. When it lists files that were
+  changed on two hosts, go on with Conflicts.
+- `doctor`: run `claude-exchange doctor` in a shell (the local binary: Linux
+  `~/.local/share/claude-exchange/claude-exchange`, Windows
+  `%LOCALAPPDATA%\claude-exchange\claude-exchange.exe`). For each PROBLEM it
+  prints the fix; explain it and ask before running anything that needs sudo or
+  changes the system. It also tests the connection to the server.
+- A problem with the server: `claude-exchange doctor` names it. A refused key
+  or an unknown host key is settled by the user in a terminal (`ssh <server>`
+  once by hand); never accept a host key, change `known_hosts` or
+  `~/.ssh/config`, or store a password without the user's explicit agreement.
+- Update claude-exchange: when the user has a new release, unpack its archive
+  in a folder of its own and run `deploy` with the program in it, for example
+  `./claude-exchange-linux-amd64 deploy`. It puts the release on the exchange;
+  every host then updates itself at its next session start or sync. With a
+  server it also sends the release there.
 - Stop using the server on this host: `install --remote none`. The exchange stays
   where it is on this side, and nothing is deleted anywhere.
 
@@ -388,10 +390,10 @@ later change is then in place, and the other version is kept in `.conflicts/`
 on the exchange, under the same path with a name and its time (UTC) at the end:
 the name of this host when the version was written here, or `server` when it came
 from another computer. Which one is not known.
-`exchange_status` lists both paths. For each of them:
+The `status` tool lists both paths. For each of them:
 
 1. Read both versions. Merge what only the other one has into the one in place:
-   a memory with `exchange_remember`, a tool with `exchange_tool_save`, any other
+   a memory with the `remember` tool, a shared tool with `tool_save`, any other
    file by editing it on the exchange. Ask the user only when the two
    contradict each other and the files do not say which one is right.
 2. Delete the copy in `.conflicts/`. The next sync deletes it on every host.

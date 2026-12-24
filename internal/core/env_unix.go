@@ -10,7 +10,10 @@ import (
 	"strings"
 )
 
-type dirs struct{ config, state, bin, binW, scratch string }
+type dirs struct {
+	config, state, bin, binW, scratch string
+	former                            []string
+}
 
 func defaultDirs(home string, isolated bool) dirs {
 	xdg := func(name, fallback string) string {
@@ -26,7 +29,8 @@ func defaultDirs(home string, isolated bool) dirs {
 	return dirs{
 		config:  filepath.Join(xdg("XDG_CONFIG_HOME", ".config"), "claude-exchange"),
 		state:   filepath.Join(xdg("XDG_STATE_HOME", filepath.Join(".local", "state")), "claude-exchange"),
-		bin:     filepath.Join(home, ".local", "share", "claude-exchange", "cx"),
+		bin:     filepath.Join(home, ".local", "share", "claude-exchange", "claude-exchange"),
+		former:  []string{filepath.Join(home, ".local", "share", "claude-exchange", "cx")},
 		scratch: scratch,
 	}
 }

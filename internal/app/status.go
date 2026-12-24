@@ -27,12 +27,12 @@ const mirrorExclusions = "Not mirrored: credentials, caches, session/telemetry/d
 
 func runStatus(env *core.Env, _ args) (string, error) {
 	var b strings.Builder
-	fmt.Fprintf(&b, "This host: %s (cx %s).\n", env.Host, core.Version)
+	fmt.Fprintf(&b, "This host: %s (claude-exchange %s).\n", env.Host, core.Version)
 	if err := env.RequireShare(); err != nil {
 		if s := remote.Summary(env); s != "" {
 			b.WriteString(s + "\n")
 		}
-		fmt.Fprintf(&b, "Exchange not available (%s); exchange tools will not work until it is reachable. Run cx doctor for details.\n", core.ShareReason(err))
+		fmt.Fprintf(&b, "Exchange not available (%s); the claude-exchange tools will not work until it is reachable. Run claude-exchange doctor for details.\n", core.ShareReason(err))
 		return b.String(), nil
 	}
 
@@ -62,7 +62,7 @@ func runStatus(env *core.Env, _ args) (string, error) {
 	if data, err := os.ReadFile(env.SharePath("bin", "VERSION")); err == nil && strings.TrimSpace(string(data)) != "" {
 		shareVer = strings.TrimSpace(string(data))
 	}
-	fmt.Fprintf(&b, "Versions: running cx %s; the exchange holds %s", core.Version, shareVer)
+	fmt.Fprintf(&b, "Versions: running claude-exchange %s; the exchange holds %s", core.Version, shareVer)
 	if shareVer != "none" && shareVer != core.Version && !install.HasProgram(env) {
 		fmt.Fprintf(&b, " (without a program for %s/%s, so this host does not update)", runtime.GOOS, runtime.GOARCH)
 	} else if shareVer != "none" && shareVer != core.Version && !env.Config.UpdatesItself() {
@@ -140,15 +140,15 @@ func writeHosts(b *strings.Builder, env *core.Env) {
 			fmt.Fprintf(b, ", last change %s", core.FormatTime(h.LastChange))
 		}
 		if h.CxVersion != "" {
-			fmt.Fprintf(b, ", cx %s", h.CxVersion)
+			fmt.Fprintf(b, ", claude-exchange %s", h.CxVersion)
 		}
 		if h.Host == env.Host && (h.LastSync.IsZero() || now.Sub(h.LastSync) > staleSync) {
-			b.WriteString(" — mirror is old; run exchange_sync")
+			b.WriteString(" — mirror is old; run the sync tool")
 		}
 		b.WriteString("\n")
 	}
 	if !self {
-		fmt.Fprintf(b, "- %s (this host): not mirrored yet; run exchange_sync\n", env.Host)
+		fmt.Fprintf(b, "- %s (this host): not mirrored yet; run the sync tool\n", env.Host)
 	}
 }
 
@@ -170,7 +170,7 @@ func writePending(b *strings.Builder, env *core.Env) {
 
 // reviewLine is the status line about the differences from other hosts:
 // "To review: 3 (2 CLAUDE.md rules, 1 setting; from fedora, windows). For
-// information: 7. Hidden: 38. Review with /exchange."
+// information: 7. Hidden: 38. Review with /claude-exchange."
 func reviewLine(sum items.Summary) string {
 	line := "To review: nothing."
 	if sum.Total > 0 {
@@ -186,7 +186,7 @@ func reviewLine(sum items.Summary) string {
 		line += fmt.Sprintf(" Hidden: %d.", sum.Hidden)
 	}
 	if sum.Total > 0 || sum.Later > 0 {
-		line += " Review with /exchange."
+		line += " Review with /claude-exchange."
 	}
 	return line
 }
@@ -207,10 +207,10 @@ func writeHandoffs(b *strings.Builder, env *core.Env) {
 		b.WriteString("Open handoffs for this host: none.\n")
 		return
 	}
-	fmt.Fprintf(b, "Open handoffs for this host (%d; read with exchange_handoff action=show id=<id>):\n", len(mine))
+	fmt.Fprintf(b, "Open handoffs for this host (%d; read with handoff action=show id=<id>):\n", len(mine))
 	for i, h := range mine {
 		if i == 5 {
-			fmt.Fprintf(b, "- … %d more (exchange_handoff action=list)\n", len(mine)-5)
+			fmt.Fprintf(b, "- … %d more (handoff action=list)\n", len(mine)-5)
 			break
 		}
 		fmt.Fprintf(b, "- %s: %s (from %s)\n", h.ID, h.Title, h.From)
@@ -227,7 +227,7 @@ func writeInbox(b *strings.Builder, env *core.Env) {
 		b.WriteString("Inbox: empty.\n")
 		return
 	}
-	fmt.Fprintf(b, "Inbox: %s waiting (exchange_inbox action=list).\n", plural(len(entries), "entry", "entries"))
+	fmt.Fprintf(b, "Inbox: %s waiting (inbox action=list).\n", plural(len(entries), "entry", "entries"))
 }
 
 func plural(n int, one, many string) string {

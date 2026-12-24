@@ -130,7 +130,7 @@ func NoAnswer(dir string) error {
 	return &ShareError{Reason: fmt.Sprintf("%s does not answer; the network drive or its server may be gone", dir), NoAnswer: true}
 }
 
-// FindShare locates the share root (DESIGN §1). override (CX_SHARE) is used
+// FindShare locates the share root (DESIGN §1). override (CLAUDE_EXCHANGE_SHARE) is used
 // alone when set, so tests never fall through to a real share. Otherwise the
 // configured root is tried, then, unless accept is nil, <mount>/claude-exchange
 // on every mounted partition (Linux) or drive D..Z (Windows), of which the
@@ -146,7 +146,7 @@ func FindShare(override, configured string, accept func(root string) bool, wait 
 		case !answered:
 			return "", NoAnswer(override)
 		}
-		return "", &ShareError{Reason: fmt.Sprintf("CX_SHARE=%s has no %s marker", override, MarkerFile)}
+		return "", &ShareError{Reason: fmt.Sprintf("CLAUDE_EXCHANGE_SHARE=%s has no %s marker", override, MarkerFile)}
 	}
 	is, answered := LookAtShare(configured, wait)
 	switch {
@@ -168,7 +168,7 @@ func FindShare(override, configured string, accept func(root string) bool, wait 
 		}
 	}
 	if other != "" {
-		return "", &ShareError{Reason: fmt.Sprintf("%s is not mounted; the exchange in %s is not used, because this host never synced with it; if it is the right one, run cx install --share %s",
+		return "", &ShareError{Reason: fmt.Sprintf("%s is not mounted; the exchange in %s is not used, because this host never synced with it; if it is the right one, run claude-exchange install --share %s",
 			firstNonEmpty(configured, "the exchange of this host"), other, ShellWord(other))}
 	}
 	if configured != "" {
@@ -178,8 +178,8 @@ func FindShare(override, configured string, accept func(root string) bool, wait 
 }
 
 // notSetUp is the reason on a host that has no exchange at all.
-const notSetUp = "cx is not set up on this host yet: create an exchange with cx init --share FOLDER or cx init --remote SERVER:FOLDER, " +
-	"or join one with cx install --share FOLDER or cx install --remote SERVER:FOLDER"
+const notSetUp = "claude-exchange is not set up on this host yet: create an exchange with claude-exchange init --share FOLDER or claude-exchange init --remote SERVER:FOLDER, " +
+	"or join one with claude-exchange install --share FOLDER or claude-exchange install --remote SERVER:FOLDER"
 
 // FindShareUp walks up from start (a file or directory) to the first
 // directory holding .cx-root; install uses it to find the share it runs from.

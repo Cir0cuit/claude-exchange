@@ -359,7 +359,7 @@ type HostInput struct {
 	// BeforeMirror asks only whether the own mirror must come back from the
 	// server before the mirror run writes into it.
 	BeforeMirror bool
-	// TakeOver pushes the own mirror over another install's (cx install
+	// TakeOver pushes the own mirror over another install's (claude-exchange install
 	// --host given by the user).
 	TakeOver bool
 }
@@ -460,7 +460,7 @@ func PlanHost(in HostInput) HostPlan {
 			return push(false)
 		}
 		return refuse(fmt.Sprintf("the server's folder hosts/%s belongs to another install, %s (%s), so this host must not mirror into it; "+
-			"give this host its own name with cx install --host NAME, or take the name over with cx install --host %s",
+			"give this host its own name with claude-exchange install --host NAME, or take the name over with claude-exchange install --host %s",
 			in.Host, t.Info.Describe(), reason, in.Host))
 	}
 
@@ -528,7 +528,7 @@ func PlanHost(in HostInput) HostPlan {
 	if h.HasInfo && t.HasInfo {
 		if ok, _ := core.SameInstall(t.Info, h.Info); !ok || h.ID == in.Known.ID {
 			return refuse(fmt.Sprintf("two installs use the host name %s: here %s, on the server %s; neither copy is changed; "+
-				"give one of them another name with cx install --host NAME", in.Host, h.Info.Describe(), t.Info.Describe()))
+				"give one of them another name with claude-exchange install --host NAME", in.Host, h.Info.Describe(), t.Info.Describe()))
 		}
 	}
 	// They look the same. Only the host itself knows whether both are its own.

@@ -20,7 +20,7 @@ func TestHandoffCreateListClose(t *testing.T) {
 	}
 	a := create("Fix the printer: tray two", "windows")
 	env = envAs(t, "debian", "2026-12-19T11:00:00Z")
-	b := create("All hosts: update cx", "")
+	b := create("All hosts: update claude-exchange", "")
 	c := create("Debian only", "debian")
 	d := create("Debian only", "DEBIAN") // same second and title: unique id
 

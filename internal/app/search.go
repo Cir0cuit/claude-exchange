@@ -74,7 +74,7 @@ func runSearch(env *core.Env, a args) (string, error) {
 		fmt.Fprintf(&b, "Showing the first %d; there may be more: raise limit (max 100) or narrow with hosts, in, project or since.\n", len(hits))
 	}
 	if transcripts {
-		b.WriteString("Read a session with exchange_transcript host=<host> session=<session>; grep=<word> keeps the matching entries, from_line=<line> starts at a hit.\n")
+		b.WriteString("Read a session with transcript host=<host> session=<session>; grep=<word> keeps the matching entries, from_line=<line> starts at a hit.\n")
 	} else {
 		b.WriteString("Read a file with your normal file tools at the path shown.\n")
 	}
@@ -131,7 +131,7 @@ func runSessions(env *core.Env, a args) (string, error) {
 		shareNotice(&b, env, "listed")
 	}
 	if len(list) == 0 {
-		b.WriteString("No sessions match. Drop project/since, or check the host name with exchange_status.\n")
+		b.WriteString("No sessions match. Drop project/since, or check the host name with the status tool.\n")
 		return b.String(), nil
 	}
 	fmt.Fprintf(&b, "%s, newest first (host | session | start → end | size | project):\n", plural(len(list), "session", "sessions"))
@@ -148,12 +148,12 @@ func runSessions(env *core.Env, a args) (string, error) {
 			fmt.Fprintf(&b, "  %q\n", oneLine(s.FirstPrompt, 160))
 		}
 	}
-	b.WriteString("Read one with exchange_transcript host=<host> session=<session>.\n")
+	b.WriteString("Read one with transcript host=<host> session=<session>.\n")
 	return b.String(), nil
 }
 
 // renderOnOtherHost looks for a session id that is not on this host in the
-// other hosts' mirrors: ids from exchange_search and exchange_sessions often
+// other hosts' mirrors: ids from search and sessions often
 // belong to another host. It renders it when exactly one host has it.
 func renderOnOtherHost(env *core.Env, session string, opts search.RenderOpts, notHere error) (string, string, int, error) {
 	others, err := env.OtherHosts()
@@ -172,7 +172,7 @@ func renderOnOtherHost(env *core.Env, session string, opts search.RenderOpts, no
 	}
 	switch len(found) {
 	case 0:
-		return "", "", 0, fmt.Errorf("no transcript %q on this host or in the mirrors of the other hosts; check the id with exchange_sessions", short(session))
+		return "", "", 0, fmt.Errorf("no transcript %q on this host or in the mirrors of the other hosts; check the id with the sessions tool", short(session))
 	case 1:
 		return found[0], text, next, nil
 	}
@@ -218,7 +218,7 @@ func runTranscript(env *core.Env, a args) (string, error) {
 		b.WriteString(strings.TrimRight(text, "\n") + "\n")
 	}
 	if next > 0 {
-		cont := fmt.Sprintf("exchange_transcript host=%s session=%s from_line=%d", host, session, next)
+		cont := fmt.Sprintf("transcript host=%s session=%s from_line=%d", host, session, next)
 		if opts.Grep != "" {
 			cont += fmt.Sprintf(" grep=%q", opts.Grep)
 		}

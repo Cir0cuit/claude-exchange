@@ -1,4 +1,4 @@
-// Package core holds what every part of cx shares: configuration and paths,
+// Package core holds what every part of claude-exchange shares: configuration and paths,
 // share discovery, locking, file helpers, text helpers and detached spawning.
 package core
 
@@ -38,20 +38,23 @@ type Config struct {
 // UpdatesItself reports whether this host takes the program on the exchange.
 func (c Config) UpdatesItself() bool { return c.SelfUpdate == nil || *c.SelfUpdate }
 
-// Env is the resolved environment of one cx invocation.
+// Env is the resolved environment of one claude-exchange invocation.
 type Env struct {
 	Host string // this host's name, [a-z0-9-]+
-	// HostIsDefault is true when neither the config nor CX_HOST names the
+	// HostIsDefault is true when neither the config nor CLAUDE_EXCHANGE_HOST names the
 	// host, so Host is only the name of the operating system.
 	HostIsDefault bool
 	OS            string // "linux" or "windows"
-	Home          string // the user's home (CX_HOME when set)
+	Home          string // the user's home (CLAUDE_EXCHANGE_HOME when set)
 	ConfigDir     string
 	StateDir      string
-	LocalBin      string // full path of the local cx binary
-	LocalBinW     string // Windows only: the -H=windowsgui twin cxw.exe; "" elsewhere
-	ClaudeDir     string
-	ClaudeJSON    string
+	LocalBin      string // full path of the local claude-exchange binary
+	LocalBinW     string // Windows only: the -H=windowsgui twin claude-exchangew.exe; "" elsewhere
+	// FormerBins are the paths of the program and its windowless twin before
+	// they were called claude-exchange. Sessions that are open still use them.
+	FormerBins []string
+	ClaudeDir  string
+	ClaudeJSON string
 	// ScratchDirs are the session scratch folders that are mirrored.
 	ScratchDirs []string
 	// ShareRoot is the directory holding .cx-root, "" when unavailable.
@@ -68,7 +71,7 @@ type Env struct {
 	// from CLAUDE_CONFIG_DIR. Only processes started from a shell that sets
 	// it see it, so install records the paths in the config.
 	ClaudeFromVar bool
-	// Isolated is true when CX_HOME is set: no default path then points at
+	// Isolated is true when CLAUDE_EXCHANGE_HOME is set: no default path then points at
 	// the real home, and mounted partitions are not scanned for a share.
 	Isolated bool
 
@@ -85,7 +88,7 @@ func ValidHost(name string) bool {
 }
 
 // Load resolves the environment: defaults, then the config file, then the
-// CX_* overrides, then share discovery. A missing share is not an error; it
+// CLAUDE_EXCHANGE_* overrides, then share discovery. A missing share is not an error; it
 // is recorded in ShareErr.
 func Load() (*Env, error) { return LoadWithin(ShareWait) }
 
@@ -93,21 +96,21 @@ func Load() (*Env, error) { return LoadWithin(ShareWait) }
 func LoadWithin(wait time.Duration) (*Env, error) {
 	e := &Env{OS: runtime.GOOS, shared: &sharedCache{}}
 
-	if h := os.Getenv("CX_HOME"); h != "" {
+	if h := os.Getenv("CLAUDE_EXCHANGE_HOME"); h != "" {
 		e.Home = filepath.Clean(h)
 		e.Isolated = true
 	} else {
 		h, err := os.UserHomeDir()
 		if err != nil {
-			return nil, fmt.Errorf("cannot find your home directory (%v); set CX_HOME", err)
+			return nil, fmt.Errorf("cannot find your home directory (%v); set CLAUDE_EXCHANGE_HOME", err)
 		}
 		e.Home = h
 	}
 	d := defaultDirs(e.Home, e.Isolated)
 
-	e.ConfigDir = firstNonEmpty(os.Getenv("CX_CONFIG_DIR"), d.config)
-	e.StateDir = firstNonEmpty(os.Getenv("CX_STATE_DIR"), d.state)
-	e.LocalBin, e.LocalBinW = d.bin, d.binW
+	e.ConfigDir = firstNonEmpty(os.Getenv("CLAUDE_EXCHANGE_CONFIG_DIR"), d.config)
+	e.StateDir = firstNonEmpty(os.Getenv("CLAUDE_EXCHANGE_STATE_DIR"), d.state)
+	e.LocalBin, e.LocalBinW, e.FormerBins = d.bin, d.binW, d.former
 
 	cfg, err := readConfig(e.ConfigPath())
 	if err != nil {
@@ -115,29 +118,29 @@ func LoadWithin(wait time.Duration) (*Env, error) {
 	}
 	e.Config = cfg
 
-	e.Host = firstNonEmpty(os.Getenv("CX_HOST"), cfg.Host)
+	e.Host = firstNonEmpty(os.Getenv("CLAUDE_EXCHANGE_HOST"), cfg.Host)
 	if e.Host == "" {
 		e.Host, e.HostIsDefault = defaultHostName(), true
 	}
 	if !ValidHost(e.Host) {
-		return nil, fmt.Errorf("host name %q is not valid: use lower-case letters, digits and '-' only (set it in %s or with CX_HOST)", e.Host, e.ConfigPath())
+		return nil, fmt.Errorf("host name %q is not valid: use lower-case letters, digits and '-' only (set it in %s or with CLAUDE_EXCHANGE_HOST)", e.Host, e.ConfigPath())
 	}
 
 	claudeConfigDir := ""
 	if !e.Isolated {
 		claudeConfigDir = os.Getenv("CLAUDE_CONFIG_DIR")
 	}
-	e.ClaudeDir = firstNonEmpty(os.Getenv("CX_CLAUDE_DIR"), cfg.ClaudeDir, claudeConfigDir, filepath.Join(e.Home, ".claude"))
-	e.ClaudeFromVar = claudeConfigDir != "" && os.Getenv("CX_CLAUDE_DIR") == "" && cfg.ClaudeDir == ""
+	e.ClaudeDir = firstNonEmpty(os.Getenv("CLAUDE_EXCHANGE_CLAUDE_DIR"), cfg.ClaudeDir, claudeConfigDir, filepath.Join(e.Home, ".claude"))
+	e.ClaudeFromVar = claudeConfigDir != "" && os.Getenv("CLAUDE_EXCHANGE_CLAUDE_DIR") == "" && cfg.ClaudeDir == ""
 	defaultJSON := filepath.Join(e.Home, ".claude.json")
 	if claudeConfigDir != "" {
 		defaultJSON = filepath.Join(claudeConfigDir, ".claude.json")
 	}
-	e.ClaudeJSON = firstNonEmpty(os.Getenv("CX_CLAUDE_JSON"), cfg.ClaudeJSON, defaultJSON)
+	e.ClaudeJSON = firstNonEmpty(os.Getenv("CLAUDE_EXCHANGE_CLAUDE_JSON"), cfg.ClaudeJSON, defaultJSON)
 
 	switch {
-	case os.Getenv("CX_SCRATCH") != "":
-		for _, p := range filepath.SplitList(os.Getenv("CX_SCRATCH")) {
+	case os.Getenv("CLAUDE_EXCHANGE_SCRATCH") != "":
+		for _, p := range filepath.SplitList(os.Getenv("CLAUDE_EXCHANGE_SCRATCH")) {
 			if p != "" {
 				e.ScratchDirs = append(e.ScratchDirs, p)
 			}
@@ -148,10 +151,10 @@ func LoadWithin(wait time.Duration) (*Env, error) {
 		e.ScratchDirs = []string{d.scratch}
 	}
 
-	if s := os.Getenv("CX_NOW"); s != "" {
+	if s := os.Getenv("CLAUDE_EXCHANGE_NOW"); s != "" {
 		t, err := time.Parse(time.RFC3339, s)
 		if err != nil {
-			return nil, fmt.Errorf("CX_NOW=%q is not an RFC3339 time such as 2026-12-19T10:00:00Z", s)
+			return nil, fmt.Errorf("CLAUDE_EXCHANGE_NOW=%q is not an RFC3339 time such as 2026-12-19T10:00:00Z", s)
 		}
 		e.fixedNow = t
 	}
@@ -174,12 +177,12 @@ func (e *Env) findShare(wait time.Duration) {
 	if e.usesLocalCopy() {
 		configured, accept = e.LocalCopy(), nil
 	}
-	override := os.Getenv("CX_SHARE")
+	override := os.Getenv("CLAUDE_EXCHANGE_SHARE")
 	e.ShareRoot, e.ShareErr = FindShare(override, configured, accept, wait)
 	if e.LocalCopyMissing() {
 		var se *ShareError
 		if !errors.As(e.ShareErr, &se) || !se.NoAnswer {
-			e.ShareErr = &ShareError{Reason: fmt.Sprintf("there is no local copy in %s yet; cx sync fetches it from the server", configured)}
+			e.ShareErr = &ShareError{Reason: fmt.Sprintf("there is no local copy in %s yet; claude-exchange sync fetches it from the server", configured)}
 		}
 		return
 	}
@@ -217,6 +220,11 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
+// Programs are all paths our program has or had on this host.
+func (e *Env) Programs() []string {
+	return append([]string{e.LocalBin, e.LocalBinW}, e.FormerBins...)
+}
+
 // ConfigPath is the path of config.json.
 func (e *Env) ConfigPath() string {
 	return filepath.Join(e.ConfigDir, "config.json")
@@ -232,7 +240,7 @@ func readConfig(path string) (Config, error) {
 		return cfg, fmt.Errorf("cannot read the config file %s: %w", path, err)
 	}
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return cfg, fmt.Errorf("the config file %s is not valid JSON (%v); fix or delete it and run cx install again", path, err)
+		return cfg, fmt.Errorf("the config file %s is not valid JSON (%v); fix or delete it and run claude-exchange install again", path, err)
 	}
 	return cfg, nil
 }
@@ -255,7 +263,7 @@ func (e *Env) SaveConfig() error {
 		if cfg.ClaudeDir == "" {
 			cfg.ClaudeDir = e.ClaudeDir
 		}
-		if cfg.ClaudeJSON == "" && os.Getenv("CX_CLAUDE_JSON") == "" {
+		if cfg.ClaudeJSON == "" && os.Getenv("CLAUDE_EXCHANGE_CLAUDE_JSON") == "" {
 			cfg.ClaudeJSON = e.ClaudeJSON
 		}
 	}
@@ -273,7 +281,7 @@ func (e *Env) SaveConfig() error {
 	return nil
 }
 
-// Now returns the current time, or the fixed CX_NOW time.
+// Now returns the current time, or the fixed CLAUDE_EXCHANGE_NOW time.
 func (e *Env) Now() time.Time {
 	if !e.fixedNow.IsZero() {
 		return e.fixedNow

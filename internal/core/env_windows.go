@@ -11,7 +11,10 @@ import (
 	"unsafe"
 )
 
-type dirs struct{ config, state, bin, binW, scratch string }
+type dirs struct {
+	config, state, bin, binW, scratch string
+	former                            []string
+}
 
 func defaultDirs(home string, isolated bool) dirs {
 	appData := filepath.Join(home, "AppData", "Roaming")
@@ -26,8 +29,9 @@ func defaultDirs(home string, isolated bool) dirs {
 	return dirs{
 		config:  filepath.Join(appData, "claude-exchange"),
 		state:   filepath.Join(localAppData, "claude-exchange", "state"),
-		bin:     filepath.Join(binDir, "cx.exe"),
-		binW:    filepath.Join(binDir, "cxw.exe"),
+		bin:     filepath.Join(binDir, "claude-exchange.exe"),
+		binW:    filepath.Join(binDir, "claude-exchangew.exe"),
+		former:  []string{filepath.Join(binDir, "cx.exe"), filepath.Join(binDir, "cxw.exe")},
 		scratch: scratch,
 	}
 }

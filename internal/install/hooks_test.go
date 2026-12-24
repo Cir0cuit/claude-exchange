@@ -116,12 +116,12 @@ func TestSessionStartHookRobust(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			te := newTestEnv(t)
 			if !tc.share {
-				t.Setenv("CX_SHARE", filepath.Join(t.TempDir(), "missing"))
+				t.Setenv("CLAUDE_EXCHANGE_SHARE", filepath.Join(t.TempDir(), "missing"))
 			}
 			env := te.load(t)
 			sp := &spawnRecorder{}
 			var out bytes.Buffer
-			sessionStart(env, tc.stdin, &out, tc.digest, testDeps(sp, "/x/cx"))
+			sessionStart(env, tc.stdin, &out, tc.digest, testDeps(sp, "/x/claude-exchange"))
 			if out.String() != tc.wantOut {
 				t.Errorf("output %q, want %q", out.String(), tc.wantOut)
 			}
@@ -138,7 +138,7 @@ func TestSessionStartStdinNeverCloses(t *testing.T) {
 	r, w := io.Pipe()
 	defer w.Close()
 	start := time.Now()
-	sessionStart(env, r, io.Discard, nil, testDeps(&spawnRecorder{}, "/x/cx"))
+	sessionStart(env, r, io.Discard, nil, testDeps(&spawnRecorder{}, "/x/claude-exchange"))
 	if d := time.Since(start); d > stdinWait+time.Second {
 		t.Fatalf("hook blocked for %v", d)
 	}
@@ -163,7 +163,7 @@ func TestSessionStartRefreshesSkill(t *testing.T) {
 	setVersion(t, "v2")
 	installed(t, te, env)
 	sessionStart(env, strings.NewReader(`{"source":"startup"}`), io.Discard, nil, testDeps(&spawnRecorder{}, env.LocalBin))
-	if got := readFile(t, filepath.Join(te.claudeDir, "skills", "exchange", "SKILL.md")); got != "---\nname: exchange\n---\nskill v2\n" {
+	if got := readFile(t, filepath.Join(te.claudeDir, "skills", "claude-exchange", "SKILL.md")); got != skillText("v2") {
 		t.Fatalf("skill not refreshed by the hook: %q", got)
 	}
 	if readFile(t, env.LocalBin) != "binary v1" {

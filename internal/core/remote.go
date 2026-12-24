@@ -30,13 +30,13 @@ const (
 	MethodScp   = "scp"
 )
 
-// Remote is the resolved server of one cx invocation.
+// Remote is the resolved server of one claude-exchange invocation.
 type Remote struct {
 	Target     Target
 	Method     string
 	SkipOnPull []string
 	// SSHConfig is an ssh config file to use instead of the user's own
-	// (CX_SSH_CONFIG, for tests).
+	// (CLAUDE_EXCHANGE_SSH_CONFIG, for tests).
 	SSHConfig string
 }
 
@@ -149,7 +149,7 @@ func (e *Env) IsLocalCopy() bool { return e.ShareRoot == e.LocalCopy() }
 // LocalCopyMissing reports whether this host works on LocalCopy and has none:
 // the next sync makes it, see EnsureLocalCopy.
 func (e *Env) LocalCopyMissing() bool {
-	return e.ShareRoot == "" && e.usesLocalCopy() && os.Getenv("CX_SHARE") == ""
+	return e.ShareRoot == "" && e.usesLocalCopy() && os.Getenv("CLAUDE_EXCHANGE_SHARE") == ""
 }
 
 // HasRemote reports whether this host syncs with a server.
@@ -166,10 +166,10 @@ func RemoteStatePath(root string, t Target) string {
 // never transferred.
 const RemoteStateDir = ".remote"
 
-// remoteTarget is the address in use: CX_REMOTE, then the config; "off" in
-// CX_REMOTE means none.
+// remoteTarget is the address in use: CLAUDE_EXCHANGE_REMOTE, then the config; "off" in
+// CLAUDE_EXCHANGE_REMOTE means none.
 func remoteTarget(cfg Config) string {
-	if v := strings.TrimSpace(os.Getenv("CX_REMOTE")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("CLAUDE_EXCHANGE_REMOTE")); v != "" {
 		if strings.EqualFold(v, "off") {
 			return ""
 		}
@@ -182,7 +182,7 @@ func remoteTarget(cfg Config) string {
 }
 
 // ResolveRemote fills e.Remote and e.RemoteErr from the config and the
-// CX_REMOTE and CX_SSH_CONFIG variables. Load calls it; install calls it
+// CLAUDE_EXCHANGE_REMOTE and CLAUDE_EXCHANGE_SSH_CONFIG variables. Load calls it; install calls it
 // again after it changed e.Config.
 func (e *Env) ResolveRemote() {
 	e.Remote, e.RemoteErr = Remote{}, nil
@@ -195,7 +195,7 @@ func (e *Env) ResolveRemote() {
 		e.RemoteErr = err
 		return
 	}
-	r := Remote{Target: t, Method: MethodAuto, SSHConfig: os.Getenv("CX_SSH_CONFIG")}
+	r := Remote{Target: t, Method: MethodAuto, SSHConfig: os.Getenv("CLAUDE_EXCHANGE_SSH_CONFIG")}
 	if c := e.Config.Remote; c != nil {
 		if r.Method, err = ParseMethod(c.Method); err != nil {
 			e.RemoteErr = err
@@ -224,7 +224,7 @@ func ParseMethod(m string) (string, error) {
 }
 
 // usesLocalCopy reports whether the exchange of this host is LocalCopy: a
-// server is configured, also when CX_REMOTE switches it off for this run, and
+// server is configured, also when CLAUDE_EXCHANGE_REMOTE switches it off for this run, and
 // no share_root.
 func (e *Env) usesLocalCopy() bool {
 	return e.Config.ShareRoot == "" && (remoteTarget(e.Config) != "" || (e.Config.Remote != nil && e.Config.Remote.Target != ""))

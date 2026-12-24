@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Cir0cuit/claude-exchange/internal/core/ojson"
+	"github.com/Cir0cuit/claude-exchange/internal/ours"
 )
 
 var testNow = time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
@@ -17,32 +18,32 @@ func TestHookCommand(t *testing.T) {
 		bin, goos, arg, want string
 	}{
 		// Bare when the path allows it: PowerShell would not run a quoted path.
-		{"/home/u/.local/share/claude-exchange/cx", "linux", "session-start",
-			`/home/u/.local/share/claude-exchange/cx hook session-start`},
-		{`C:\Users\u\AppData\Local\claude-exchange\cx.exe`, "windows", "session-start",
-			`C:/Users/u/AppData/Local/claude-exchange/cx.exe hook session-start`},
-		{"/home/a b/.local/share/claude-exchange/cx", "linux", "session-end",
-			`"/home/a b/.local/share/claude-exchange/cx" hook session-end`},
-		{`C:\Users\A B\AppData\Local\claude-exchange\cx.exe`, "windows", "session-end",
-			`"C:/Users/A B/AppData/Local/claude-exchange/cx.exe" hook session-end`},
+		{"/home/u/.local/share/claude-exchange/claude-exchange", "linux", "session-start",
+			`/home/u/.local/share/claude-exchange/claude-exchange hook session-start`},
+		{`C:\Users\u\AppData\Local\claude-exchange\claude-exchange.exe`, "windows", "session-start",
+			`C:/Users/u/AppData/Local/claude-exchange/claude-exchange.exe hook session-start`},
+		{"/home/a b/.local/share/claude-exchange/claude-exchange", "linux", "session-end",
+			`"/home/a b/.local/share/claude-exchange/claude-exchange" hook session-end`},
+		{`C:\Users\A B\AppData\Local\claude-exchange\claude-exchange.exe`, "windows", "session-end",
+			`"C:/Users/A B/AppData/Local/claude-exchange/claude-exchange.exe" hook session-end`},
 	}
 	for _, tc := range tests {
 		got := hookCommand(tc.bin, tc.goos, tc.arg)
 		if got != tc.want {
 			t.Errorf("hookCommand(%q, %s) = %s, want %s", tc.bin, tc.goos, got, tc.want)
 		}
-		if !isOurCommand(got) {
+		if !ours.HookCommand(got) {
 			t.Errorf("%s is not recognised as ours", got)
 		}
 	}
-	for _, other := range []string{"python restore.py env", "/opt/claude-exchange/other.sh", "cx hook session-start"} {
-		if isOurCommand(other) {
+	for _, other := range []string{"python restore.py env", "/opt/claude-exchange/other.sh", "claude-exchange hook session-start"} {
+		if ours.HookCommand(other) {
 			t.Errorf("%q recognised as ours", other)
 		}
 	}
 }
 
-// withoutOurs parses data and strips every cx hook the way a careful human
+// withoutOurs parses data and strips every claude-exchange hook the way a careful human
 // would, independently of editHooks.
 func withoutOurs(t *testing.T, data []byte) *ojson.Object {
 	t.Helper()
@@ -73,8 +74,8 @@ func TestSettingsRealistic(t *testing.T) {
 	cases := []struct {
 		name, content, goos, bin string
 	}{
-		{"linux", linuxSettings, "linux", "/home/user/.local/share/claude-exchange/cx"},
-		{"windows", windowsSettings, "windows", `C:\Users\user\AppData\Local\claude-exchange\cx.exe`},
+		{"linux", linuxSettings, "linux", "/home/user/.local/share/claude-exchange/claude-exchange"},
+		{"windows", windowsSettings, "windows", `C:\Users\user\AppData\Local\claude-exchange\claude-exchange.exe`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -155,7 +156,7 @@ func fileExists(p string) bool {
 }
 
 func TestSettingsEdgeCases(t *testing.T) {
-	bin := "/home/u/.local/share/claude-exchange/cx"
+	bin := "/home/u/.local/share/claude-exchange/claude-exchange"
 	t.Run("missing file is created", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "settings.json")
 		res, err := updateSettings(path, bin, "linux", testNow, false)
@@ -185,9 +186,9 @@ func TestSettingsEdgeCases(t *testing.T) {
 	t.Run("old entry replaced in place, duplicates removed", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "settings.json")
 		writeFile(t, path, `{"hooks":{"SessionStart":[`+
-			`{"hooks":[{"type":"command","command":"\"/old/claude-exchange/cx\" hook session-start","timeout":15}]},`+
+			`{"hooks":[{"type":"command","command":"\"/home/old/.local/share/claude-exchange/cx\" hook session-start","timeout":15}]},`+
 			`{"matcher":"x","hooks":[{"type":"command","command":"other"}]},`+
-			`{"hooks":[{"type":"command","command":"\"/old2/claude-exchange/cx\" hook session-start"}]}]}}`)
+			`{"hooks":[{"type":"command","command":"\"/home/old2/.local/share/claude-exchange/claude-exchange\" hook session-start"}]}]}}`)
 		_, err := updateSettings(path, bin, "linux", testNow, false)
 		must(t, err)
 		obj, _ := ojson.ParseObject([]byte(readFile(t, path)))
@@ -201,13 +202,42 @@ func TestSettingsEdgeCases(t *testing.T) {
 	})
 	t.Run("our hook shares a group with another hook", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "settings.json")
-		writeFile(t, path, `{"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"keep-me"},{"type":"command","command":"\"/x/claude-exchange/cx\" hook session-end"}]}]}}`)
+		writeFile(t, path, `{"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"keep-me"},{"type":"command","command":"\"/x/.local/share/claude-exchange/claude-exchange\" hook session-end"}]}]}}`)
 		_, err := updateSettings(path, "", "linux", testNow, false)
 		must(t, err)
 		obj, _ := ojson.ParseObject([]byte(readFile(t, path)))
 		list := obj.Object("hooks").Array("SessionEnd")
 		if len(list) != 1 || len(list[0].(*ojson.Object).Array("hooks")) != 1 {
 			t.Fatalf("got %s", string(mustMarshal(obj)))
+		}
+	})
+	t.Run("a hook of something else with our name stays", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "settings.json")
+		content := `{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/claude-exchange/claude-exchange hook session-start"
+          }
+        ]
+      }
+    ]
+  }
+}
+`
+		writeFile(t, path, content)
+		_, err := updateSettings(path, bin, "linux", testNow, false)
+		must(t, err)
+		if !strings.Contains(readFile(t, path), "/opt/claude-exchange/claude-exchange hook session-start") {
+			t.Error("install removed it")
+		}
+		_, err = updateSettings(path, "", "linux", testNow, false)
+		must(t, err)
+		if readFile(t, path) != content {
+			t.Errorf("after uninstall:\n%s", readFile(t, path))
 		}
 	})
 	t.Run("no final newline is kept", func(t *testing.T) {

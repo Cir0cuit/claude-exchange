@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # End-to-end test: two hosts, "alpha" and "beta", share one temp share.
 # Everything lives in a fresh temp directory; the real home, Claude dir,
-# config and system are never touched. External programs that cx may call
+# config and system are never touched. External programs that claude-exchange may call
 # (claude, systemctl, schtasks, sudo) are replaced by stubs first on PATH.
 #
-# Usage: test/e2e.sh [path/to/cx]   (default: builds ./cmd/cx into the temp dir)
+# Usage: test/e2e.sh [path/to/claude-exchange]   (default: builds ./cmd/claude-exchange into the temp dir)
 # Set KEEP=1 to keep the temp directory for inspection.
 # Conditions are passed to check() in single quotes and evaluated there.
 # shellcheck disable=SC2016
@@ -12,7 +12,7 @@ set -u
 export LC_ALL=C
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-ROOT=$(mktemp -d "${TMPDIR:-/tmp}/cx-e2e.XXXXXX")
+ROOT=$(mktemp -d "${TMPDIR:-/tmp}/claude-exchange-e2e.XXXXXX")
 FAILS=0
 STEP=0
 
@@ -43,19 +43,19 @@ lacks() { ! grep -qF -- "$2" <<<"$1"; }
 
 # --- binary ----------------------------------------------------------------
 if [ $# -ge 1 ]; then
-	CX=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+	PROG=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 else
 	GO=$(command -v "${GO:-go}") || { echo "FAIL no go found: put go (1.27 or newer) on PATH"; exit 1; }
-	CX=$ROOT/cx
-	(cd "$REPO" && GOTOOLCHAIN=${GOTOOLCHAIN:-local} CGO_ENABLED=0 "$GO" build -o "$CX" ./cmd/cx) || {
+	PROG=$ROOT/claude-exchange
+	(cd "$REPO" && GOTOOLCHAIN=${GOTOOLCHAIN:-local} CGO_ENABLED=0 "$GO" build -o "$PROG" ./cmd/claude-exchange) || {
 		echo "FAIL build"; exit 1; }
 fi
-[ -x "$CX" ] || { echo "FAIL no executable at $CX"; exit 1; }
+[ -x "$PROG" ] || { echo "FAIL no executable at $PROG"; exit 1; }
 
 case $(uname -m) in
-x86_64) NATIVE=cx-linux-amd64 ;;
-aarch64) NATIVE=cx-linux-arm64 ;;
-*) echo "FAIL cx is not built for $(uname -m)"; exit 1 ;;
+x86_64) NATIVE=claude-exchange-linux-amd64 ;;
+aarch64) NATIVE=claude-exchange-linux-arm64 ;;
+*) echo "FAIL claude-exchange is not built for $(uname -m)"; exit 1 ;;
 esac
 
 # --- stubs -------------------------------------------------------------------
@@ -70,6 +70,17 @@ exit 0
 EOF
 	chmod +x "$STUBS/$p"
 done
+# claude changes .claude.json as the real one does, so that uninstall finds what
+# install registered; the file holds only our server here.
+cat >"$STUBS/claude" <<EOF
+#!/bin/sh
+echo "claude \$*" >>"$STUBLOG"
+json=\${CLAUDE_CONFIG_DIR:-\$HOME}/.claude.json
+case "\$2" in
+add-json) printf '{"mcpServers":{"%s":%s}}\n' "\$5" "\$6" >"\$json" ;;
+remove) echo '{}' >"\$json" ;;
+esac
+EOF
 # sudo must never succeed in doing anything
 printf '#!/bin/sh\necho "sudo $*" >>"%s"\nexit 1\n' "$STUBLOG" >"$STUBS/sudo"
 export PATH="$STUBS:$PATH"
@@ -91,20 +102,20 @@ done
 # as HOST CMD...: run with HOST's environment (and nothing from the real home).
 as() {
 	local h=$1; shift
-	env -u CLAUDE_CONFIG_DIR -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u XDG_DATA_HOME -u CX_NOW \
+	env -u CLAUDE_CONFIG_DIR -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u XDG_DATA_HOME -u CLAUDE_EXCHANGE_NOW \
 		HOME="$ROOT/$h/home" \
-		CX_HOME="$ROOT/$h/home" CX_HOST="$h" CX_SHARE="${SHARE_OVERRIDE:-$SHARE}" \
-		CX_CONFIG_DIR="$ROOT/$h/config" CX_STATE_DIR="$ROOT/$h/state" \
-		CX_CLAUDE_DIR="$ROOT/$h/claude" CX_CLAUDE_JSON="$ROOT/$h/claude.json" \
-		CX_SCRATCH="$ROOT/$h/scratch" "$@"
+		CLAUDE_EXCHANGE_HOME="$ROOT/$h/home" CLAUDE_EXCHANGE_HOST="$h" CLAUDE_EXCHANGE_SHARE="${SHARE_OVERRIDE:-$SHARE}" \
+		CLAUDE_EXCHANGE_CONFIG_DIR="$ROOT/$h/config" CLAUDE_EXCHANGE_STATE_DIR="$ROOT/$h/state" \
+		CLAUDE_EXCHANGE_CLAUDE_DIR="$ROOT/$h/claude" CLAUDE_EXCHANGE_CLAUDE_JSON="$ROOT/$h/claude.json" \
+		CLAUDE_EXCHANGE_SCRATCH="$ROOT/$h/scratch" "$@"
 }
-cx() { local h=$1; shift; as "$h" "$CX" "$@" 2>&1; }
+prog() { local h=$1; shift; as "$h" "$PROG" "$@" 2>&1; }
 
-# wait_syncs: wait for detached "cx sync" children started by hooks.
+# wait_syncs: wait for detached "claude-exchange sync" children started by hooks.
 wait_syncs() {
 	local _
 	for _ in $(seq 1 100); do
-		pgrep -f -- "$ROOT/.* sync --quiet|$CX sync --quiet" >/dev/null 2>&1 || return 0
+		pgrep -f -- "$ROOT/.* sync --quiet|$PROG sync --quiet" >/dev/null 2>&1 || return 0
 		sleep 0.1
 	done
 }
@@ -167,7 +178,7 @@ EOF
 printf '{"claudeAiOauth":{"accessToken":"FAKE-SECRET-TOKEN-e2e"}}\n' >"$A/.credentials.json"
 # With CLAUDE_CONFIG_DIR, .claude.json and its backups sit in the Claude dir.
 printf '{"oauthAccount":{"emailAddress":"FAKE-SECRET-MAIL@example.invalid"}}\n' >"$A/.claude.json.backup.1734567890"
-# In the folder on the share before the first run of cx.
+# In the folder on the share before the first run of claude-exchange.
 mkdir -p "$SHARE/hosts/alpha/claude/backups"
 printf '{"userID":"FAKE-SECRET-OLD-BACKUP"}\n' >"$SHARE/hosts/alpha/claude/backups/.claude.json.backup.1"
 cat >"$ROOT/alpha/claude.json" <<EOF
@@ -203,9 +214,9 @@ cat >"$ROOT/beta/claude.json" <<EOF
 EOF
 
 # --- story -------------------------------------------------------------------
-out=$(cx alpha sync); rc=$?
+out=$(prog alpha sync); rc=$?
 check "alpha first sync" "$out" test $rc -eq 0
-out=$(cx beta sync); rc=$?
+out=$(prog beta sync); rc=$?
 check "beta first sync" "$out" test $rc -eq 0
 
 leak=$(grep -rl -e FAKE-SECRET "$SHARE" 2>/dev/null)
@@ -217,149 +228,149 @@ check "mirror has transcripts, scratch, project files, filtered claude.json" "$(
 	-f "$SHARE/hosts/alpha/scratch/helper.sh" -a -f "$SHARE/hosts/alpha/project-files/$ASLUG/CLAUDE.md" -a \
 	-f "$SHARE/hosts/beta/claude.json" -a -f "$SHARE/hosts/alpha/host.json"
 
-out=$(cx beta status); rc=$?
+out=$(prog beta status); rc=$?
 check "beta status lists alpha" "$out" eval 'test $rc -eq 0 && has "$out" alpha'
 
-out=$(cx beta diff); rc=$?
+out=$(prog beta diff); rc=$?
 check "beta diff shows alpha-only rule and skill" "$out" \
 	eval 'test $rc -eq 0 && has "$out" "claude_md:alpha-only-rule" && has "$out" "skill:alpha-skill"'
 check "beta diff does not list the shared rule" "$out" lacks "$out" "claude_md:shared-rule"
-out=$(cx alpha diff --kind mcp)
+out=$(prog alpha diff --kind mcp)
 check "alpha diff shows beta's MCP server" "$out" has "$out" "mcp:beta-server"
 
-out=$(cx beta diff claude_md:alpha-only-rule --host alpha); rc=$?
+out=$(prog beta diff claude_md:alpha-only-rule --host alpha); rc=$?
 check "beta diff item detail" "$out" eval 'test $rc -eq 0 && has "$out" "Indent with tabs on alpha"'
 
-out=$(cx beta decide claude_md:alpha-only-rule declined --host alpha --note "beta uses spaces"); rc=$?
+out=$(prog beta decide claude_md:alpha-only-rule declined --host alpha --note "beta uses spaces"); rc=$?
 check "beta decides declined" "$out" test $rc -eq 0
-out=$(cx beta diff)
+out=$(prog beta diff)
 check "declined item is gone from the diff" "$out" lacks "$out" "claude_md:alpha-only-rule"
 
 sed -i 's/Indent with tabs on alpha./Indent with tabs on alpha, width 8./' "$A/CLAUDE.md"
-cx alpha sync >/dev/null
-out=$(cx beta diff)
+prog alpha sync >/dev/null
+out=$(prog beta diff)
 check "changed rule returns with the earlier decision" "$out" \
 	eval 'has "$out" "claude_md:alpha-only-rule" && grep -F "claude_md:alpha-only-rule" <<<"$out" | grep -qF "changed since"'
 
-out=$(cx beta search "$MARK"); rc=$?
+out=$(prog beta search "$MARK"); rc=$?
 check "beta search finds alpha's transcript with host and session" "$out" \
 	eval 'test $rc -eq 0 && has "$out" alpha && has "$out" "$SESSION"'
-out=$(cx beta search "printers")
+out=$(prog beta search "printers")
 check "search covers this host's live transcripts" "$out" has "$out" "$BSESSION"
 
-out=$(cx beta sessions alpha); rc=$?
+out=$(prog beta sessions alpha); rc=$?
 check "beta lists alpha's sessions" "$out" eval 'test $rc -eq 0 && has "$out" "$SESSION" && has "$out" "$MARK"'
 
-out=$(cx beta transcript "$SESSION" --host alpha --results); rc=$?
+out=$(prog beta transcript "$SESSION" --host alpha --results); rc=$?
 check "beta renders alpha's transcript" "$out" \
 	eval 'test $rc -eq 0 && has "$out" "USER:" && has "$out" "$MARK" && has "$out" "ASSISTANT:" && has "$out" "Bash"'
-out=$(cx beta transcript "$SESSION"); rc=$?
+out=$(prog beta transcript "$SESSION"); rc=$?
 check "a session of another host is found without --host" "$out" eval 'test $rc -eq 0 && has "$out" "$MARK"'
-out=$(cx beta transcript "$SESSION" --host alpha --grep "app.log: marker"); rc=$?
+out=$(prog beta transcript "$SESSION" --host alpha --grep "app.log: marker"); rc=$?
 check "grep finds text inside a tool result without --results" "$out" \
 	eval 'test $rc -eq 0 && has "$out" "app.log: marker" && lacks "$out" "No entries"'
 
-out=$(cx beta remember --name printer-queue --description "The office printer queue is named lp-office" \
+out=$(prog beta remember --name printer-queue --description "The office printer queue is named lp-office" \
 	--type reference --body "Use lp -d lp-office to print from any host."); rc=$?
 check "beta remembers a shared memory" "$out" eval 'test $rc -eq 0 && test -f "$SHARE/memory/printer-queue.md"'
 
-out=$(echo '{"source":"startup"}' | cx alpha hook session-start); rc=$?
+out=$(echo '{"source":"startup"}' | prog alpha hook session-start); rc=$?
 wait_syncs
 check "alpha session-start shows the shared memory and news" "$out" \
 	eval 'test $rc -eq 0 && has "$out" "printer-queue" && has "$out" "New from other hosts"'
-out=$(echo '{"source":"startup"}' | cx alpha hook session-start); rc=$?
+out=$(echo '{"source":"startup"}' | prog alpha hook session-start); rc=$?
 wait_syncs
 check "news line is not repeated on the second start" "$out" \
 	eval 'test $rc -eq 0 && has "$out" "printer-queue" && lacks "$out" "New from other hosts"'
-out=$(echo '{"source":"resume"}' | cx alpha hook session-start)
+out=$(echo '{"source":"resume"}' | prog alpha hook session-start)
 wait_syncs
 check "resume prints header and memory index only" "$out" \
 	eval 'has "$out" "[claude-exchange]" && lacks "$out" "New from"'
-cx alpha decide claude_md:beta-rule declined --host beta >/dev/null
-out=$(echo '{"source":"startup"}' | cx alpha hook session-start)
+prog alpha decide claude_md:beta-rule declined --host beta >/dev/null
+out=$(echo '{"source":"startup"}' | prog alpha hook session-start)
 wait_syncs
 check "a decision does not bring the news line back" "$out" lacks "$out" "New from other hosts"
 
 TOOLSRC=$ROOT/beta/toolsrc
 mkdir -p "$TOOLSRC"
 printf '#!/bin/sh\necho hello from a shared tool\n' >"$TOOLSRC/hello.sh"
-out=$(cx beta tool-save --name hello-tool --description "Prints a greeting" --language sh \
+out=$(prog beta tool-save --name hello-tool --description "Prints a greeting" --language sh \
 	--entry hello.sh --os linux --files "$TOOLSRC/hello.sh" --tested); rc=$?
 check "beta saves a shared tool" "$out" eval 'test $rc -eq 0 && test -f "$SHARE/tools/hello-tool/hello.sh"'
-out=$(cx alpha tools)
+out=$(prog alpha tools)
 check "alpha lists the tool" "$out" eval 'has "$out" hello-tool && has "$out" "Prints a greeting"'
 
-out=$(cx alpha handoff create --title "Fix the printer driver" --to beta --body "Goal: get printing working."); rc=$?
+out=$(prog alpha handoff create --title "Fix the printer driver" --to beta --body "Goal: get printing working."); rc=$?
 check "alpha creates a handoff for beta" "$out" test $rc -eq 0
 HID=$(find "$SHARE/handoffs" -name '*.md' -printf '%f\n' | head -n 1); HID=${HID%.md}
-out=$(echo '{"source":"startup"}' | cx beta hook session-start)
+out=$(echo '{"source":"startup"}' | prog beta hook session-start)
 wait_syncs
 check "beta's session start mentions the handoff" "$out" has "$out" "Fix the printer driver"
-out=$(cx beta handoff list)
+out=$(prog beta handoff list)
 check "beta lists the open handoff" "$out" has "$out" "$HID"
-out=$(cx beta handoff close "$HID" --note "Driver reinstalled."); rc=$?
+out=$(prog beta handoff close "$HID" --note "Driver reinstalled."); rc=$?
 check "beta closes the handoff" "$out" eval 'test $rc -eq 0 && grep -q "status: done" "$SHARE/handoffs/$HID.md" && grep -q "Driver reinstalled" "$SHARE/handoffs/$HID.md"'
 
 DROP=$ROOT/alpha/report.txt
 echo "a report for beta" >"$DROP"
-out=$(cx alpha inbox put --to beta --paths "$DROP" --note "please read"); rc=$?
+out=$(prog alpha inbox put --to beta --paths "$DROP" --note "please read"); rc=$?
 check "alpha puts a file in beta's inbox" "$out" eval 'test $rc -eq 0 && test -f "$SHARE/inbox/beta/report.txt"'
-out=$(cx alpha inbox put --to beta --paths "$DROP")
+out=$(prog alpha inbox put --to beta --paths "$DROP")
 check "a second put refuses to overwrite" "$out" has "$out" "overwrite"
-out=$(cx beta inbox list)
+out=$(prog beta inbox list)
 check "beta lists the inbox entry with sender and note" "$out" \
 	eval 'has "$out" report.txt && has "$out" alpha && has "$out" "please read"'
 chmod 000 "$DROP"
-out=$(cx alpha inbox put --to beta --paths "$DROP" --overwrite); rc=$?
+out=$(prog alpha inbox put --to beta --paths "$DROP" --overwrite); rc=$?
 chmod 644 "$DROP"
 check "a failed overwrite keeps the existing inbox entry" "$out" \
 	eval 'test $rc -ne 0 && test "$(cat "$SHARE/inbox/beta/report.txt")" = "a report for beta"'
-out=$(cx beta inbox remove report.txt); rc=$?
+out=$(prog beta inbox remove report.txt); rc=$?
 check "beta removes the entry" "$out" eval 'test $rc -eq 0 && test ! -e "$SHARE/inbox/beta/report.txt"'
-out=$(echo '{"source":"startup"}' | cx beta hook session-start)
+out=$(echo '{"source":"startup"}' | prog beta hook session-start)
 wait_syncs
-out2=$(echo '{"source":"startup"}' | cx beta hook session-start)
+out2=$(echo '{"source":"startup"}' | prog beta hook session-start)
 wait_syncs
 check "beta: closed handoff and empty inbox no longer reported" "$out2" \
 	eval 'lacks "$out2" "Fix the printer driver" && lacks "$out2" "inbox" && lacks "$out2" "New from"'
 
 # Mirror behaviour.
 MIRT=$SHARE/hosts/alpha/claude/projects/$ASLUG/$SESSION.jsonl
-cx alpha sync >/dev/null
+prog alpha sync >/dev/null
 printf '%s\n' "{\"type\":\"user\",\"timestamp\":\"2026-12-18T11:00:00Z\",\"cwd\":\"$APROJ\",\"sessionId\":\"$SESSION\",\"message\":{\"role\":\"user\",\"content\":\"one more line\"}}" >>"$A/projects/$ASLUG/$SESSION.jsonl"
-out=$(cx alpha sync)
+out=$(prog alpha sync)
 check "appending to a transcript is synced as an append" "$out" \
 	eval 'grep -Eq "appended[ :]*1|1 appended" <<<"$out" && cmp -s "$MIRT" "$A/projects/$ASLUG/$SESSION.jsonl"'
 
 rm "$A/skills/alpha-skill/notes.txt"
 rm "$A/projects/$ASLUG/$SESSION.jsonl"
-out=$(cx alpha sync)
+out=$(prog alpha sync)
 check "deleted skill file is removed from the mirror" "$out" test ! -e "$SHARE/hosts/alpha/claude/skills/alpha-skill/notes.txt"
 check "deleted transcript stays in the mirror" "$out" test -f "$MIRT"
 
 # A share restored from an older image is noticed and repaired.
 cp -a "$SHARE/hosts/alpha" "$ROOT/alpha-image"
 printf '\n## Restore check\nnew text\n' >>"$A/CLAUDE.md"
-cx alpha sync >/dev/null
+prog alpha sync >/dev/null
 rm -rf "$SHARE/hosts/alpha" && cp -a "$ROOT/alpha-image" "$SHARE/hosts/alpha"
 rm -f "$SHARE/hosts/alpha/claude/settings.json"
-out=$(cx alpha sync)
+out=$(prog alpha sync)
 check "a share restored from an older image is repaired" "$out" \
 	eval 'cmp -s "$A/CLAUDE.md" "$SHARE/hosts/alpha/claude/CLAUDE.md" && test -f "$SHARE/hosts/alpha/claude/settings.json"'
 
 # A host name that belongs to another install is refused.
 sed -i 's/"os": "linux"/"os": "otheros"/' "$SHARE/hosts/beta/host.json"
 cp "$SHARE/hosts/beta/claude/CLAUDE.md" "$ROOT/beta-claude.md"
-out=$(as alpha env CX_HOST=beta "$CX" sync 2>&1); rc=$?
+out=$(as alpha env CLAUDE_EXCHANGE_HOST=beta "$PROG" sync 2>&1); rc=$?
 check "sync refuses another install's host folder" "$out" \
-	eval 'test $rc -ne 0 && has "$out" "cx install --host" && cmp -s "$SHARE/hosts/beta/claude/CLAUDE.md" "$ROOT/beta-claude.md"'
-out=$(cx beta sync); rc=$?
+	eval 'test $rc -ne 0 && has "$out" "claude-exchange install --host" && cmp -s "$SHARE/hosts/beta/claude/CLAUDE.md" "$ROOT/beta-claude.md"'
+out=$(prog beta sync); rc=$?
 check "the owner still syncs its own folder" "$out" \
 	eval 'test $rc -eq 0 && grep -q "\"os\": \"linux\"" "$SHARE/hosts/beta/host.json"'
 
 snap() { (cd "$SHARE" && find . -printf '%p %y %s %T@ %m\n' | sort); }
 before=$(snap)
-out=$(cx alpha sync)
+out=$(prog alpha sync)
 after=$(snap)
 check "no-change sync writes nothing on the exchange" "$(diff <(echo "$before") <(echo "$after"))" test "$before" = "$after"
 
@@ -368,20 +379,20 @@ mkdir -p "$A/addon/copies" "$B/skills/suspect-tool"
 echo one >"$A/addon/copies/a.txt"; echo two >"$A/addon/copies/last.txt"
 printf -- '---\nname: suspect-tool\ndescription: Helps.\n---\n' >"$B/skills/suspect-tool/SKILL.md"
 printf '\n# Map Maker\n\nWritten by a tool.\n' >>"$B/CLAUDE.md"
-cx alpha sync >/dev/null; cx beta sync >/dev/null
-out=$(cx alpha diff)
+prog alpha sync >/dev/null; prog beta sync >/dev/null
+out=$(prog alpha diff)
 check "without exchange.json nothing is blocked" "$out" eval 'has "$out" "skill:suspect-tool" && has "$out" "claude_md:map-maker"'
 rm "$A/addon/copies/last.txt"
 echo '{"blocked": ["Suspect"], "skip": ["addon/copies"], "tool_sections": ["Map Maker"]}' >"$SHARE/exchange.json"
-out=$(cx alpha diff)
+out=$(prog alpha diff)
 check "blocked words and tool sections of exchange.json" "$out" \
 	eval 'has "$out" "blocked in exchange.json, do not install: skill suspect-tool (remove it on beta)" && lacks "$out" "claude_md:map-maker"'
-out=$(cx alpha sync); rc=$?
+out=$(prog alpha sync); rc=$?
 check "a skipped path leaves the exchange, its last copy stays" "$out" \
 	eval 'test $rc -eq 0 && test ! -e "$SHARE/hosts/alpha/claude/addon/copies/a.txt" &&
 	test -f "$SHARE/hosts/alpha/claude/addon/copies/last.txt" && test -f "$A/addon/copies/a.txt" && has "$out" "last.txt"'
 echo '{"skip": [' >"$SHARE/exchange.json"
-out=$(cx alpha sync; cx alpha status; cx alpha doctor)
+out=$(prog alpha sync; prog alpha status; prog alpha doctor)
 check "a broken exchange.json is reported and stops nothing" "$out" \
 	eval 'has "$out" "Synced alpha" && test "$(grep -c "exchange.json is not a valid JSON object" <<<"$out")" -eq 3'
 rm "$SHARE/exchange.json"
@@ -389,20 +400,20 @@ rm "$SHARE/exchange.json"
 # Exchange unavailable.
 SHARE_OVERRIDE=$ROOT/no-such-share
 export SHARE_OVERRIDE
-out=$(echo '{"source":"startup"}' | cx alpha hook session-start); rc=$?
+out=$(echo '{"source":"startup"}' | prog alpha hook session-start); rc=$?
 check "hook without the exchange: one line, exit 0" "$out" \
 	eval 'test $rc -eq 0 && test "$(printf "%s\n" "$out" | wc -l)" -eq 1 && has "$out" "not available"'
-out=$(echo '{"source":"resume"}' | cx alpha hook session-start); rc=$?
+out=$(echo '{"source":"resume"}' | prog alpha hook session-start); rc=$?
 check "hook without the exchange on resume: silent, exit 0" "$out" eval 'test $rc -eq 0 && test -z "$out"'
-out=$(cx alpha diff); rc=$?
+out=$(prog alpha diff); rc=$?
 check "tool without the exchange: clear one-line message" "$out" \
 	eval 'test $rc -ne 0 && test "$(printf "%s\n" "$out" | wc -l)" -eq 1 && has "$out" "exchange is not available"'
-out=$(cx alpha search "width 8" --in config); rc=$?
+out=$(prog alpha search "width 8" --in config); rc=$?
 check "search without the exchange: searches local data and says so" "$out" \
 	eval 'test $rc -eq 0 && has "$out" "exchange is not available" && has "$out" "CLAUDE.md"'
-out=$(echo '{}' | cx alpha hook session-end); rc=$?
+out=$(echo '{}' | prog alpha hook session-end); rc=$?
 check "session-end hook without the exchange exits 0" "$out" test $rc -eq 0
-out=$(cx alpha sync --quiet --wait); rc=$?
+out=$(prog alpha sync --quiet --wait); rc=$?
 check "quiet sync without the exchange (timer, logout) exits 0" "$out" eval 'test $rc -eq 0 && has "$out" "not available"'
 
 unset SHARE_OVERRIDE
@@ -411,18 +422,21 @@ unset SHARE_OVERRIDE
 mcpin='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"1"}}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
-{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"exchange_search","arguments":{"query":"'$MARK'"}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"query":"'$MARK'"}}}
 {"jsonrpc":"2.0","id":4,"method":"no/such"}'
-out=$(printf '%s\n' "$mcpin" | as beta timeout 10 "$CX" mcp 2>/dev/null); rc=$?
+out=$(printf '%s\n' "$mcpin" | as beta timeout 10 "$PROG" mcp 2>/dev/null); rc=$?
 check "MCP server answers and exits at EOF" "$out" \
 	eval 'test $rc -eq 0 && test "$(printf "%s\n" "$out" | wc -l)" -eq 4 &&
 	has "$out" "\"protocolVersion\":\"2025-06-18\"" && has "$out" "claude-exchange" &&
-	has "$out" "exchange_handoff" && has "$out" "$SESSION" && has "$out" "-32601"'
+	has "$out" "\"name\":\"handoff\"" && lacks "$out" "exchange_" && has "$out" "$SESSION" && has "$out" "-32601"'
+
+out=$(echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"exchange_status","arguments":{}}}' | prog beta mcp)
+check "a former tool name still works" "$out" eval 'has "$out" "This host: beta" && has "$out" "\"isError\":false"'
 
 # Install and uninstall with stubs.
 mkdir -p "$SHARE/bin" "$SHARE/skill"
-cp "$CX" "$SHARE/bin/$NATIVE"
-cp -r "$REPO/skill/exchange" "$SHARE/skill/exchange"
+cp "$PROG" "$SHARE/bin/$NATIVE"
+cp -r "$REPO/skill/claude-exchange" "$SHARE/skill/claude-exchange"
 echo e2e >"$SHARE/bin/VERSION"
 cp "$A/settings.json" "$ROOT/settings.orig"
 : >"$STUBLOG"
@@ -431,18 +445,18 @@ for p in claude systemctl schtasks sudo; do
 done
 out=$(as alpha "$SHARE/bin/$NATIVE" install --host alpha --dry-run 2>&1); rc=$?
 check "install --dry-run changes nothing and runs nothing" "$out" \
-	eval 'test $rc -eq 0 && cmp -s "$A/settings.json" "$ROOT/settings.orig" && test ! -e "$ROOT/alpha/home/.local/share/claude-exchange/cx" &&
+	eval 'test $rc -eq 0 && cmp -s "$A/settings.json" "$ROOT/settings.orig" && test ! -e "$ROOT/alpha/home/.local/share/claude-exchange/claude-exchange" &&
 	test ! -e "$ROOT/alpha/home/.config/systemd" && test ! -s "$STUBLOG" && has "$out" "would write" && lacks "$out" "would wrote"'
 out=$(as alpha "$SHARE/bin/$NATIVE" install --host alpha 2>&1); rc=$?
-LOCALCX=$ROOT/alpha/home/.local/share/claude-exchange/cx
+LOCALPROG=$ROOT/alpha/home/.local/share/claude-exchange/claude-exchange
 check "install succeeds" "$out" test $rc -eq 0
-check "install copies binary and skill" "$out" test -x "$LOCALCX" -a -f "$A/skills/exchange/SKILL.md"
+check "install copies binary and skill" "$out" test -x "$LOCALPROG" -a -f "$A/skills/claude-exchange/SKILL.md"
 check "install adds both hooks and keeps the rest of settings.json" "$(cat "$A/settings.json")" \
 	eval 'grep -q "\"model\": \"opus\"" "$A/settings.json" && grep -q "ALPHA_FLAG" "$A/settings.json" &&
-	test "$(grep -c "claude-exchange/cx hook session-" "$A/settings.json")" -eq 2 &&
+	test "$(grep -c "claude-exchange/claude-exchange hook session-" "$A/settings.json")" -eq 2 &&
 	grep -q SessionStart "$A/settings.json" && grep -q SessionEnd "$A/settings.json"'
 check "install registers MCP through the claude CLI" "$(cat "$STUBLOG")" \
-	grep -q "claude mcp add-json --scope user exchange" "$STUBLOG"
+	grep -q "claude mcp add-json --scope user claude-exchange" "$STUBLOG"
 check "install writes systemd user units" "$(ls -la "$ROOT/alpha/home/.config/systemd/user" 2>&1)" \
 	eval 'test -f "$ROOT/alpha/home/.config/systemd/user/claude-exchange-sync.timer" &&
 	grep -q "^ExecStop=.* sync --quiet --wait$" "$ROOT/alpha/home/.config/systemd/user/claude-exchange-final.service"'
@@ -451,43 +465,55 @@ check "install never calls sudo" "$(cat "$STUBLOG")" eval '! grep -q "^sudo" "$S
 out=$(as alpha "$SHARE/bin/$NATIVE" install --host alpha 2>&1); rc=$?
 check "second install is idempotent" "$out" \
 	eval 'test $rc -eq 0 && test "$(grep -c "hook session-" "$A/settings.json")" -eq 2'
+# A mail server, a skill and a hook that only have our names.
+MAIL='{"mcpServers":{"exchange":{"type":"http","url":"https://mail.example.invalid/mcp"},"claude-exchange":{"command":"/usr/bin/claude-exchange","args":["mcp"]}}}'
+cp "$A/.claude.json" "$ROOT/claude.json.ours"
+printf '%s\n' "$MAIL" >"$A/.claude.json"
+mkdir -p "$A/skills/exchange"
+printf -- '---\nname: exchange\ndescription: Exchange mail\n---\nRead mail.\n' >"$A/skills/exchange/SKILL.md"
+: >"$STUBLOG"
+out=$(as alpha "$SHARE/bin/$NATIVE" install --host alpha 2>&1); rc=$?
+check "install leaves what is not ours alone and says so" "$out" \
+	eval 'test $rc -ne 0 && has "$out" "another MCP server is registered as \"claude-exchange\"" && test "$(cat "$A/.claude.json")" = "$MAIL" &&
+	test -f "$A/skills/exchange/SKILL.md" && ! grep -q "^claude mcp" "$STUBLOG"'
+cp "$ROOT/claude.json.ours" "$A/.claude.json"
 wait_syncs
 # Self-update: a new VERSION and binary on the share replace the local copy
 # at the next session start.
-cp "$CX" "$ROOT/cx-new" && printf '\n#e2e-update\n' >>"$ROOT/cx-new"
+cp "$PROG" "$ROOT/new-program" && printf '\n#e2e-update\n' >>"$ROOT/new-program"
 # Deployed the way build.sh does it: a new file renamed over the old one.
-cp "$ROOT/cx-new" "$SHARE/bin/.cx-new" && mv -f "$SHARE/bin/.cx-new" "$SHARE/bin/$NATIVE"
+cp "$ROOT/new-program" "$SHARE/bin/.new-program" && mv -f "$SHARE/bin/.new-program" "$SHARE/bin/$NATIVE"
 echo e2e-2 >"$SHARE/bin/VERSION"
 # An MCP server keeps running from the local copy meanwhile, as in a live session.
-(sleep 2) | as alpha "$LOCALCX" mcp >/dev/null 2>&1 &
+(sleep 2) | as alpha "$LOCALPROG" mcp >/dev/null 2>&1 &
 MCPPID=$!
 sleep 0.3
-out=$(echo '{"source":"resume"}' | as alpha "$LOCALCX" hook session-start 2>&1); rc=$?
+out=$(echo '{"source":"resume"}' | as alpha "$LOCALPROG" hook session-start 2>&1); rc=$?
 wait_syncs
 check "session-start hook updates the local binary from the exchange" "$out" \
-	eval 'test $rc -eq 0 && cmp -s "$LOCALCX" "$ROOT/cx-new"'
+	eval 'test $rc -eq 0 && cmp -s "$LOCALPROG" "$ROOT/new-program"'
 wait "$MCPPID"; rc=$?
 check "the running MCP server is not disturbed by the update" "" test $rc -eq 0
-out=$(as alpha "$LOCALCX" doctor 2>&1)
+out=$(as alpha "$LOCALPROG" doctor 2>&1)
 check "doctor runs after install" "$out" has "$out" "settings"
 cp "$A/settings.json" "$ROOT/settings.installed"
-out=$(as alpha "$LOCALCX" uninstall --dry-run 2>&1); rc=$?
+out=$(as alpha "$LOCALPROG" uninstall --dry-run 2>&1); rc=$?
 check "uninstall --dry-run changes nothing" "$out" \
-	eval 'test $rc -eq 0 && cmp -s "$A/settings.json" "$ROOT/settings.installed" && test -x "$LOCALCX" && has "$out" "would remove"'
-out=$(as alpha "$LOCALCX" uninstall 2>&1); rc=$?
+	eval 'test $rc -eq 0 && cmp -s "$A/settings.json" "$ROOT/settings.installed" && test -x "$LOCALPROG" && has "$out" "would remove"'
+out=$(as alpha "$LOCALPROG" uninstall 2>&1); rc=$?
 check "uninstall restores settings.json and removes binary, skill and units" "$out" \
-	eval 'test $rc -eq 0 && cmp -s "$A/settings.json" "$ROOT/settings.orig" && test ! -e "$LOCALCX" &&
-	test ! -e "$A/skills/exchange" && test ! -e "$ROOT/alpha/home/.config/systemd/user/claude-exchange-sync.timer" &&
-	grep -q "claude mcp remove --scope user exchange" "$STUBLOG"'
+	eval 'test $rc -eq 0 && cmp -s "$A/settings.json" "$ROOT/settings.orig" && test ! -e "$LOCALPROG" &&
+	test ! -e "$A/skills/claude-exchange" && test -f "$A/skills/exchange/SKILL.md" && test ! -e "$ROOT/alpha/home/.config/systemd/user/claude-exchange-sync.timer" &&
+	grep -q "claude mcp remove --scope user claude-exchange" "$STUBLOG"'
 check "uninstall leaves the exchange alone" "$out" test -f "$SHARE/hosts/alpha/host.json"
 
 # A new exchange from a release, and a second computer that joins it.
 RELEASE=$ROOT/download/claude-exchange
 NEW=$ROOT/network/claude-exchange
 mkdir -p "$RELEASE/skill" "$ROOT/network"
-for f in cx-linux-amd64 cx-linux-arm64 cx-windows-amd64.exe cxw-windows-amd64.exe; do echo "stand-in for $f" >"$RELEASE/$f"; done
-install -m 755 "$CX" "$RELEASE/$NATIVE"
-cp -r "$REPO/skill/exchange" "$RELEASE/skill/exchange"
+for f in claude-exchange-linux-amd64 claude-exchange-linux-arm64 claude-exchange-windows-amd64.exe claude-exchangew-windows-amd64.exe; do echo "stand-in for $f" >"$RELEASE/$f"; done
+install -m 755 "$PROG" "$RELEASE/$NATIVE"
+cp -r "$REPO/skill/claude-exchange" "$RELEASE/skill/claude-exchange"
 echo "how to install" >"$RELEASE/INSTALL.md"
 echo e2e-3 >"$RELEASE/VERSION"
 for h in gamma delta; do
@@ -495,7 +521,7 @@ for h in gamma delta; do
 	echo "# Rules of $h" >"$ROOT/$h/claude/CLAUDE.md"
 done
 # on HOST CMD...: like as, but the exchange and the host name come from the config.
-on() { local h=$1; shift; as "$h" env -u CX_SHARE -u CX_HOST "$@" 2>&1; }
+on() { local h=$1; shift; as "$h" env -u CLAUDE_EXCHANGE_SHARE -u CLAUDE_EXCHANGE_HOST "$@" 2>&1; }
 out=$(on gamma "$RELEASE/$NATIVE" init --share "$ROOT/network" --dry-run); rc=$?
 check "init --dry-run creates nothing" "$out" eval 'test $rc -eq 0 && test -z "$(ls -A "$ROOT/network")" && test ! -e "$ROOT/gamma/config"'
 out=$(on gamma "$RELEASE/$NATIVE" init --share "$ROOT/download"); rc=$?
@@ -503,7 +529,7 @@ check "init refuses a folder with other files" "$out" eval 'test $rc -ne 0 && ha
 out=$(on gamma "$RELEASE/$NATIVE" init --share "$NEW"); rc=$?
 check "init creates the exchange and installs the host" "$out" \
 	eval 'test $rc -eq 0 && test -f "$NEW/.cx-root" && test "$(cat "$NEW/bin/VERSION")" = e2e-3 && test -f "$NEW/INSTALL.md" &&
-	cmp -s "$NEW/bin/$NATIVE" "$CX" && test -x "$ROOT/gamma/home/.local/share/claude-exchange/cx" && test -f "$ROOT/gamma/claude/skills/exchange/SKILL.md"'
+	cmp -s "$NEW/bin/$NATIVE" "$PROG" && test -x "$ROOT/gamma/home/.local/share/claude-exchange/claude-exchange" && test -f "$ROOT/gamma/claude/skills/claude-exchange/SKILL.md"'
 FIRST=$(ls "$NEW/hosts")
 # A second computer that looks exactly the same (user, system, computer name)
 # does not get the entry of the first one.
@@ -511,27 +537,27 @@ out=$(on delta "$NEW/bin/$NATIVE" install); rc=$?
 # shellcheck disable=SC2034 # used by check
 SECOND=$(find "$NEW/hosts" -mindepth 1 -maxdepth 1 ! -name "$FIRST" -printf '%f\n')
 check "a second computer joins under a free name and is told why" "$out" \
-	eval 'test $rc -eq 0 && test -n "$SECOND" && has "$out" "$SECOND (the name $FIRST is taken on the exchange by" && has "$out" "take it back with: cx install --host $FIRST)" &&
+	eval 'test $rc -eq 0 && test -n "$SECOND" && has "$out" "$SECOND (the name $FIRST is taken on the exchange by" && has "$out" "take it back with: claude-exchange install --host $FIRST)" &&
 	grep -q "Rules of delta" "$NEW/hosts/$SECOND/claude/CLAUDE.md" && grep -q "Rules of gamma" "$NEW/hosts/$FIRST/claude/CLAUDE.md"'
 printf '\n#next release\n' >>"$RELEASE/$NATIVE"
 echo e2e-4 >"$RELEASE/VERSION"
-DELTACX=$ROOT/delta/home/.local/share/claude-exchange/cx
-out=$(on delta "$DELTACX" deploy); rc=$?
+DELTAPROG=$ROOT/delta/home/.local/share/claude-exchange/claude-exchange
+out=$(on delta "$DELTAPROG" deploy); rc=$?
 check "deploy without a release says what is missing" "$out" eval 'test $rc -ne 0 && has "$out" "unpack a release archive" && test "$(cat "$NEW/bin/VERSION")" = e2e-3'
-out=$(on delta "$DELTACX" deploy --from "$RELEASE"); rc=$?
+out=$(on delta "$DELTAPROG" deploy --from "$RELEASE"); rc=$?
 check "deploy puts a release on the exchange" "$out" \
 	eval 'test $rc -eq 0 && test "$(cat "$NEW/bin/VERSION")" = e2e-4 && test "$(cat "$NEW/skill/VERSION")" = e2e-4 && cmp -s "$NEW/bin/$NATIVE" "$RELEASE/$NATIVE"'
-out=$(on delta "$DELTACX" sync); rc=$?
-check "the next sync updates the host from there" "$out" eval 'test $rc -eq 0 && cmp -s "$DELTACX" "$RELEASE/$NATIVE"'
+out=$(on delta "$DELTAPROG" sync); rc=$?
+check "the next sync updates the host from there" "$out" eval 'test $rc -eq 0 && cmp -s "$DELTAPROG" "$RELEASE/$NATIVE"'
 check "no lock is left on the exchange" "$(ls -A "$NEW/.locks" "$SHARE/.locks" 2>&1)" \
 	eval 'test -d "$SHARE/.locks" && test -z "$(ls -A "$SHARE/.locks")$(ls -A "$NEW/.locks")"'
 mkdir -p "$SHARE/.locks"
 printf 'windows\n4711\n2026-12-19T10:00:00Z\n' >"$SHARE/.locks/bank"
-out=$(cx beta remember --name locked --description d --body b); rc=$?
+out=$(prog beta remember --name locked --description d --body b); rc=$?
 check "a writer names the host that holds the lock" "$out" \
 	eval 'test $rc -ne 0 && has "$out" "the host windows is writing to the exchange" && test ! -e "$SHARE/memory/locked.md"'
 touch -d '3 minutes ago' "$SHARE/.locks/bank"
-out=$(cx beta remember --name locked --description d --body b); rc=$?
+out=$(prog beta remember --name locked --description d --body b); rc=$?
 check "a lock left behind is taken over" "$out" eval 'test $rc -eq 0 && test -f "$SHARE/memory/locked.md" && test ! -e "$SHARE/.locks/bank"'
 
 echo

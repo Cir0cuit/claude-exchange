@@ -17,7 +17,7 @@ import (
 func TestClaudeJSONInsideClaudeDirIsNotCopiedRaw(t *testing.T) {
 	f := newFixture(t)
 	inside := filepath.Join(f.claude, ".claude.json")
-	t.Setenv("CX_CLAUDE_JSON", inside)
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_JSON", inside)
 	secret := `{"oauthAccount":{"emailAddress":"FAKE-SECRET@example.invalid"},"userID":"FAKE-SECRET-ID","mcpServers":{"m":{"command":"x"}}}`
 	write(t, inside, secret)
 	write(t, inside+".backup", secret)
@@ -93,7 +93,7 @@ func TestFirstRunCleansLeftovers(t *testing.T) {
 			write(t, f.mirrored("claude/skills/later/SKILL.md"), "x")
 			f.run(t, Options{Verify: true})
 			if !f.has("claude/skills/later/SKILL.md") {
-				t.Error("a later run removed a file cx did not mirror")
+				t.Error("a later run removed a file claude-exchange did not mirror")
 			}
 		})
 	}
@@ -109,8 +109,8 @@ func TestRefusesAnotherInstallsFolder(t *testing.T) {
 	writeHostJSON(t, f, core.HostInfo{OS: "otheros", User: "someone"})
 
 	_, err := Run(f.env(t), Options{})
-	if err == nil || !strings.Contains(err.Error(), "cx install --host") {
-		t.Fatalf("Run = %v, want a refusal naming cx install --host", err)
+	if err == nil || !strings.Contains(err.Error(), "claude-exchange install --host") {
+		t.Fatalf("Run = %v, want a refusal naming claude-exchange install --host", err)
 	}
 	if read(t, f.mirrored("claude/CLAUDE.md")) != "windows rules" {
 		t.Fatal("the other install's mirror was overwritten")

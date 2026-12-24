@@ -18,16 +18,16 @@ import (
 	"github.com/Cir0cuit/claude-exchange/internal/mirror"
 )
 
-// TestRealServer runs against the server of the ssh config in CX_SSH_CONFIG.
+// TestRealServer runs against the server of the ssh config in CLAUDE_EXCHANGE_SSH_CONFIG.
 // test/remote/run.sh starts containers and sets the variables; without them
 // the test does nothing.
 func TestRealServer(t *testing.T) {
-	config, folder := os.Getenv("CX_SSH_CONFIG"), os.Getenv("CX_REMOTE_TEST")
+	config, folder := os.Getenv("CLAUDE_EXCHANGE_SSH_CONFIG"), os.Getenv("CLAUDE_EXCHANGE_REMOTE_TEST")
 	if config == "" || folder == "" {
 		t.Skip("needs a test server: run test/remote/run.sh")
 	}
 	real := &realServer{t: t, config: config}
-	methods := strings.Fields(os.Getenv("CX_REMOTE_TEST_METHODS"))
+	methods := strings.Fields(os.Getenv("CLAUDE_EXCHANGE_REMOTE_TEST_METHODS"))
 	for _, method := range methods {
 		t.Run(method, func(t *testing.T) {
 			real.t = t
@@ -131,11 +131,11 @@ func (s *realServer) sync(t *testing.T, method string) {
 	}
 	write(t, filepath.Join(one, "memory", "c.md"), "first", 1)
 	write(t, filepath.Join(one, "memory", "del.md"), "x", 1)
-	write(t, filepath.Join(one, "bin", "cx-linux-amd64"), "program", 1)
+	write(t, filepath.Join(one, "bin", "claude-exchange-linux-amd64"), "program", 1)
 	for _, v := range []string{"bin", "skill"} {
 		write(t, filepath.Join(one, v, "VERSION"), "1.4.0\n", 1)
 	}
-	write(t, filepath.Join(one, "skill", "exchange", "SKILL.md"), "skill", 1)
+	write(t, filepath.Join(one, "skill", "claude-exchange", "SKILL.md"), "skill", 1)
 
 	step := func(name string, e *core.Env) Result {
 		t.Helper()
@@ -161,7 +161,7 @@ func (s *realServer) sync(t *testing.T, method string) {
 		t.Errorf("others can read on the server:\n%s", open)
 	}
 	exec := s.sh(`cd "$1" && find . -type f -exec stat -c '%a %n' {} + | grep '^700 ' | sort`, s.folder)
-	if want := "700 ./bin/cx-linux-amd64\n700 ./tools/-rf/-rf.sh\n"; exec != want {
+	if want := "700 ./bin/claude-exchange-linux-amd64\n700 ./tools/-rf/-rf.sh\n"; exec != want {
 		t.Errorf("programs on the server:\n%swant\n%s", exec, want)
 	}
 	if n := s.sh(`find "$HOME" -name pwned`); n != "" {

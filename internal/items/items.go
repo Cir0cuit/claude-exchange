@@ -154,7 +154,7 @@ type Decision struct {
 	Note     string `json:"note"`
 	// Elems are the element hashes that were offered when a list setting
 	// was decided ("adds N entries"), so a declined entry is not offered
-	// again. Earlier versions of cx ignore the field.
+	// again. Earlier versions of claude-exchange ignore the field.
 	Elems []string `json:"elems,omitempty"`
 	// Seen, SeenHash and SeenAt mark an item that was listed for information
 	// and noted as seen (dismiss_info): the reason code it was listed under,
@@ -343,7 +343,7 @@ func locate(env *core.Env, id, host string) (*pass, *node, *cand, error) {
 	if host != "" {
 		from = host
 	}
-	return nil, nil, nil, fmt.Errorf("%s is not (or no longer) a difference from %s; list the current items with exchange_diff", id, from)
+	return nil, nil, nil, fmt.Errorf("%s is not (or no longer) a difference from %s; list the current items with the diff tool", id, from)
 }
 
 // fillContent adds what the item's detail shows: their content, this
@@ -407,7 +407,7 @@ func Pending(env *core.Env) (Summary, error) {
 }
 
 // PendingMemories counts the memory notes of other hosts that are still to
-// sort: the ones exchange_diff kind=memory lists, the same text from several
+// sort: the ones diff kind=memory lists, the same text from several
 // hosts counted once, without the hidden ones and without those decided or
 // left for "later". keys are "<id>@<host> <hash>" of each.
 func PendingMemories(env *core.Env) (count int, keys []string, err error) {

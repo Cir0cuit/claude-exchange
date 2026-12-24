@@ -76,7 +76,7 @@ func (r *run) dropSkipped() {
 				}
 				if !tempName.MatchString(d.Name()) && !r.hasOriginal(key, info) {
 					if excludedKey(key) {
-						r.remove(key, "cx never mirrors such files")
+						r.remove(key, "claude-exchange never mirrors such files")
 						return nil
 					}
 					kept = append(kept, key)

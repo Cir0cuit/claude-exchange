@@ -651,7 +651,7 @@ func (r *session) mergeLog(c *Change, staged string) (bool, error) {
 
 // --- program and skill ---
 
-// deployLock is the ShareLock that "cx deploy" takes.
+// deployLock is the ShareLock that "claude-exchange deploy" takes.
 const deployLock = "deploy"
 
 // localProgram reads the versions and the files of bin/ and skill/ here.
@@ -694,7 +694,7 @@ func programSteps(from, to Listing) (put, del []string) {
 		put = append(put, skillVersion)
 		put = append(put, skill...)
 		for _, p := range sortedKeys(to) {
-			if _, ok := from[p]; !ok && strings.HasPrefix(p, "skill/exchange/") {
+			if _, ok := from[p]; !ok && strings.HasPrefix(p, "skill/claude-exchange/") {
 				del = append(del, p)
 			}
 		}
@@ -762,9 +762,9 @@ func (r *session) syncProgram(ctx context.Context, v *seen) error {
 			return err
 		}
 		if !allDone(done) {
-			return r.fault("server %s could not store cx %s", r.srv.target.Host, here.Bin)
+			return r.fault("server %s could not store claude-exchange %s", r.srv.target.Host, here.Bin)
 		}
-		r.res.Program, r.res.Version = "sent cx "+here.Bin, here.Bin
+		r.res.Program, r.res.Version = "sent claude-exchange "+here.Bin, here.Bin
 	case ProgramFetch:
 		put, del := programSteps(v.Program, files)
 		size, want := sum(v.Program, put)
@@ -801,7 +801,7 @@ func (r *session) syncProgram(ctx context.Context, v *seen) error {
 			}
 			written = append(written, r.path(p))
 		}
-		r.res.Program = "fetched cx " + v.Versions.Bin
+		r.res.Program = "fetched claude-exchange " + v.Versions.Bin
 	}
 	return nil
 }

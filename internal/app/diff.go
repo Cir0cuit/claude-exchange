@@ -60,7 +60,7 @@ func runDiff(env *core.Env, a args) (string, error) {
 	return reviewList(env, f, all, showAll), nil
 }
 
-// reviewList prints what cx sorted: the items to review grouped by kind,
+// reviewList prints what claude-exchange sorted: the items to review grouped by kind,
 // then one line of information and a count of what was left out. With
 // showAll the last two are listed line by line, with the reason.
 func reviewList(env *core.Env, f items.Filter, all []items.Item, showAll bool) string {
@@ -197,14 +197,14 @@ func reviewList(env *core.Env, f items.Filter, all []items.Item, showAll bool) s
 
 	var tail []string
 	if len(all) > 0 {
-		tail = append(tail, "One item in full: exchange_diff item=<id>.")
+		tail = append(tail, "One item in full: diff item=<id>.")
 	}
 	switch {
 	case toReview+later > 0:
-		tail = append(tail, "Ask the user once, in groups (skill /exchange), then record every choice in one exchange_decide call.",
+		tail = append(tail, "Ask the user once, in groups (skill /claude-exchange), then record every choice in one decide call.",
 			"An item the user leaves unanswered stays undecided: record it as later, never as declined.")
 	case infoOpen > 0:
-		tail = append(tail, "Tell the user what is listed for information, then note it as seen with exchange_decide dismiss_info=true.")
+		tail = append(tail, "Tell the user what is listed for information, then note it as seen with decide dismiss_info=true.")
 	}
 	tail = append(tail, "Memory notes of other hosts: kind=memory.")
 	b.WriteString(strings.Join(tail, " ") + "\n")
@@ -457,7 +457,7 @@ var infoReasons = []struct{ reason, label string }{
 	{items.ReasonChangedThere, "changed on another host since both were the same, this host keeps its own"},
 	{items.ReasonDeclinedChanged, "declined before, changed since"},
 	{items.ReasonOtherOSOnly, "made for another OS only"},
-	{items.ReasonOtherOS, "made for another OS, as far as cx can tell"},
+	{items.ReasonOtherOS, "made for another OS, as far as claude-exchange can tell"},
 	{items.ReasonNeedsMissingFolder, "need folders that are not on this host"},
 	{items.ReasonProvidedByPlugin, "a plugin here already provides a skill of the same name"},
 	{items.ReasonMarketplaceAlone, "marketplaces known on another host, no plugin from them is offered"},
@@ -591,7 +591,7 @@ func dateOf(rfc string) string {
 	return rfc
 }
 
-// diffItem shows one item in full: what it is, why cx placed it where it
+// diffItem shows one item in full: what it is, why claude-exchange placed it where it
 // did, what comes with it, the content and how to apply it.
 func diffItem(env *core.Env, id, host string) (string, error) {
 	it, err := items.Find(env, id, host)
@@ -646,7 +646,7 @@ func diffItem(env *core.Env, id, host string) (string, error) {
 		b.WriteString("Noted as seen on " + dateOf(it.SeenBefore) + "; it changed since.\n")
 	}
 	if len(others) > 0 && it.PartOf == "" {
-		fmt.Fprintf(&b, "Another version is on %s: exchange_diff item=%s host=%s shows it. A decision covers only the version shown here; the other one is looked at again afterwards.\n", andList(others), items.Printable(it.ID), others[0])
+		fmt.Fprintf(&b, "Another version is on %s: diff item=%s host=%s shows it. A decision covers only the version shown here; the other one is looked at again afterwards.\n", andList(others), items.Printable(it.ID), others[0])
 	}
 
 	parts := distinctParts(it)
@@ -739,7 +739,7 @@ func detailNotes(it items.Item, parts []items.Part) []string {
 
 // closing is the last line of an item's detail: what to do with it.
 func closing(it items.Item) string {
-	const record = "record the whole review in one exchange_decide call."
+	const record = "record the whole review in one decide call."
 	byName := "Bring it here only when the user asks for this item by name"
 	switch it.Kind {
 	case items.KindMCP:
@@ -749,15 +749,15 @@ func closing(it items.Item) string {
 	}
 	switch {
 	case it.Class == items.ClassBanned:
-		return "Do not install it and do not offer it to the user. exchange_decide dismiss_info=true notes it as seen."
+		return "Do not install it and do not offer it to the user. The call decide dismiss_info=true notes it as seen."
 	case it.Kind == items.KindMemory:
-		return "Do not ask the user about memory notes. When this one holds on every host, save it with exchange_remember (name, description, body). Then record all notes in one call: exchange_decide kind=memory merged=[ids you saved] rest=declined."
+		return "Do not ask the user about memory notes. When this one holds on every host, save it with the remember tool (name, description, body). Then record all notes in one call: decide kind=memory merged=[ids you saved] rest=declined."
 	case it.PartOf != "":
-		return fmt.Sprintf("It is applied and recorded together with %s: see exchange_diff item=%s.", it.PartOf, it.PartOf)
+		return fmt.Sprintf("It is applied and recorded together with %s: see diff item=%s.", it.PartOf, it.PartOf)
 	case it.Disposition == items.DispInfo:
-		return "For information only: no decision is needed and nothing is applied. " + byName + ". exchange_decide dismiss_info=true notes the information items as seen."
+		return "For information only: no decision is needed and nothing is applied. " + byName + ". The call decide dismiss_info=true notes the information items as seen."
 	case it.Disposition != items.DispAsk:
-		return "cx left this out of the review: there is nothing to decide and nothing to apply. " + byName + "."
+		return "claude-exchange left this out of the review: there is nothing to decide and nothing to apply. " + byName + "."
 	}
 	const approved = "Apply only what the user approved in the review prompt"
 	switch it.Kind {
@@ -869,10 +869,10 @@ func runDecide(env *core.Env, a args) (string, error) {
 	case single:
 		id, decision := a.str("item"), a.str("decision")
 		if id == "" {
-			return "", fmt.Errorf("exchange_decide needs \"item\" (an item id) next to \"decision\"")
+			return "", fmt.Errorf("decide needs \"item\" (an item id) next to \"decision\"")
 		}
 		if decision == "" {
-			return "", fmt.Errorf("exchange_decide needs \"decision\" (merged, declined or later) next to \"item\"")
+			return "", fmt.Errorf("decide needs \"decision\" (merged, declined or later) next to \"item\"")
 		}
 		choices = append(choices, items.Choice{ID: id, Host: a.str("host"), Decision: decision, Note: note})
 	case batch:
@@ -983,7 +983,7 @@ func runDecide(env *core.Env, a args) (string, error) {
 		fmt.Fprintf(&b, "Already in the shared bank with the same text, nothing to record (%d): %s.\n", n, strings.Join(sameInBank, ", "))
 	}
 	if n := len(res.Incomplete); n > 0 {
-		fmt.Fprintf(&b, "Not recorded as merged for every host (%d): %s. Entries of that list are still missing here: exchange_diff item=<id> shows them under \"adds\". Add them, or record the item as later.\n",
+		fmt.Fprintf(&b, "Not recorded as merged for every host (%d): %s. Entries of that list are still missing here: diff item=<id> shows them under \"adds\". Add them, or record the item as later.\n",
 			n, items.Printable(strings.Join(res.Incomplete, ", ")))
 	}
 	if n := len(res.Parts); n > 0 {
@@ -998,7 +998,7 @@ func runDecide(env *core.Env, a args) (string, error) {
 		if n > 1 {
 			what = "not items here"
 		}
-		fmt.Fprintf(&b, "Not found (%d): %s — %s; list the items with exchange_diff.\n", n, strings.Join(ids, ", "), what)
+		fmt.Fprintf(&b, "Not found (%d): %s — %s; list the items with the diff tool.\n", n, strings.Join(ids, ", "), what)
 	}
 	if n := len(res.Open); n > 0 && !single {
 		const show = 8

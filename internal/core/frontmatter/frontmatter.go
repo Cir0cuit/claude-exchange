@@ -1,5 +1,5 @@
 // Package frontmatter reads and writes the small YAML header used by Claude's
-// memory files, skills, agents and cx handoffs:
+// memory files, skills, agents and claude-exchange handoffs:
 //
 //	---
 //	name: x

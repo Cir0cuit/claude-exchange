@@ -31,7 +31,7 @@ type syncMode struct {
 var toolSync = syncMode{limit: 10 * time.Minute, again: 30 * time.Second}
 
 const (
-	// syncWait bounds how long "cx sync --wait" waits for a running sync.
+	// syncWait bounds how long "claude-exchange sync --wait" waits for a running sync.
 	syncWait = 40 * time.Second
 	// lastSyncTime and lastSyncServer bound the sync at logout: systemd stops
 	// it after 60 seconds, and giving back the locks needs some of them.
@@ -39,7 +39,7 @@ const (
 	lastSyncServer = 40 * time.Second
 )
 
-// Sync runs "cx sync" with the options of the command line. progress gets a
+// Sync runs "claude-exchange sync" with the options of the command line. progress gets a
 // line now and then during a long transfer; nil prints nothing.
 func Sync(env *core.Env, c CLIArgs, progress func(string)) (string, error) {
 	mode := syncMode{again: 30 * time.Second, progress: progress}
@@ -51,7 +51,7 @@ func Sync(env *core.Env, c CLIArgs, progress func(string)) (string, error) {
 	case c.Quiet:
 		mode.again = 2 * time.Minute
 	}
-	return call(env, lookup("exchange_sync"), c.Args, func(env *core.Env, a args) (string, error) {
+	return call(env, lookup("sync"), c.Args, func(env *core.Env, a args) (string, error) {
 		return syncNow(env, a, mode)
 	})
 }
@@ -104,10 +104,10 @@ func syncNow(env *core.Env, a args, mode syncMode) (string, error) {
 	}
 	updated, err := install.SelfUpdate(env)
 	if updated.Binary {
-		b.WriteString("Updated the local cx binary from the exchange; new sessions use it.\n")
+		b.WriteString("Updated the local claude-exchange binary from the exchange; new sessions use it.\n")
 	}
 	if updated.Skill {
-		b.WriteString("Refreshed the /exchange skill from the exchange; new sessions use it.\n")
+		b.WriteString("Refreshed the /claude-exchange skill from the exchange; new sessions use it.\n")
 	}
 	if err != nil {
 		fmt.Fprintf(&b, "Self-update from the exchange failed: %v\n", err)

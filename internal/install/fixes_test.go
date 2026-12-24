@@ -26,7 +26,7 @@ func TestSettingsSymlinkStaysALink(t *testing.T) {
 	if st, err := os.Lstat(link); err != nil || st.Mode()&os.ModeSymlink == 0 {
 		t.Skip("symlinks do not work here")
 	}
-	res, err := updateSettings(link, "/x/claude-exchange/cx", "linux", testNow, false)
+	res, err := updateSettings(link, "/x/.local/share/claude-exchange/claude-exchange", "linux", testNow, false)
 	must(t, err)
 	if st, err := os.Lstat(link); err != nil || st.Mode()&os.ModeSymlink == 0 {
 		t.Fatal("settings.json is no longer a link")
@@ -105,10 +105,10 @@ func TestRename(t *testing.T) {
 
 func TestDoctorBeforeSetup(t *testing.T) {
 	te := newTestEnv(t)
-	t.Setenv("CX_SHARE", "")
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", "")
 	var out bytes.Buffer
 	err := doctor(te.load(t), &out, newFakeRunner().run, "linux")
-	if err == nil || out.Len() != 0 || !strings.Contains(err.Error(), "not set up on this host yet") || !strings.Contains(err.Error(), "cx init --remote") {
+	if err == nil || out.Len() != 0 || !strings.Contains(err.Error(), "not set up on this host yet") || !strings.Contains(err.Error(), "claude-exchange init --remote") {
 		t.Errorf("doctor = %v\n%s", err, out.String())
 	}
 }
@@ -120,7 +120,7 @@ func TestDoctorWithoutScheduler(t *testing.T) {
 	_, err := runInstall(t, te, newFakeRunner(), Options{NoScheduler: true})
 	must(t, err)
 	env := te.load(t)
-	writeFile(t, te.claudeJSON, `{"mcpServers":{"exchange":{"type":"stdio","command":"`+filepath.ToSlash(env.LocalBin)+`","args":["mcp"]}}}`)
+	writeFile(t, te.claudeJSON, `{"mcpServers":{"claude-exchange":{"type":"stdio","command":"`+filepath.ToSlash(env.LocalBin)+`","args":["mcp"]}}}`)
 
 	for name, f := range map[string]*fakeRunner{"no units": newFakeRunner(), "no systemd": func() *fakeRunner {
 		f := newFakeRunner()
@@ -170,7 +170,7 @@ func TestUninstallRemovesWantsLinks(t *testing.T) {
 	}
 
 	for _, name := range unitOrder {
-		writeFile(t, filepath.Join(dir, name), "x")
+		writeFile(t, filepath.Join(dir, name), systemdUnits(env.LocalBin)[name])
 	}
 	f2 := newFakeRunner()
 	f2.fail["systemctl --user disable"] = true
@@ -184,14 +184,14 @@ func TestUninstallRemovesWantsLinks(t *testing.T) {
 // Every <bin>.old and <bin>.<pid>.old left by updates is removed.
 func TestRemoveOldCopies(t *testing.T) {
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "cx.exe")
-	for _, n := range []string{"cx.exe", "cx.exe.old", "cx.exe.1234.old", "cx.exe.5678.old", "other.old"} {
+	bin := filepath.Join(dir, "claude-exchange.exe")
+	for _, n := range []string{"claude-exchange.exe", "claude-exchange.exe.old", "claude-exchange.exe.1234.old", "claude-exchange.exe.5678.old", "other.old"} {
 		writeFile(t, filepath.Join(dir, n), "x")
 	}
 	if left := removeOldCopies(bin); len(left) != 0 {
 		t.Errorf("left %v", left)
 	}
-	for n, want := range map[string]bool{"cx.exe": true, "cx.exe.old": false, "cx.exe.1234.old": false, "cx.exe.5678.old": false, "other.old": true} {
+	for n, want := range map[string]bool{"claude-exchange.exe": true, "claude-exchange.exe.old": false, "claude-exchange.exe.1234.old": false, "claude-exchange.exe.5678.old": false, "other.old": true} {
 		if fileExists(filepath.Join(dir, n)) != want {
 			t.Errorf("%s present = %v, want %v", n, !want, want)
 		}
@@ -199,13 +199,13 @@ func TestRemoveOldCopies(t *testing.T) {
 }
 
 // With a Claude dir other than ~/.claude, the claude CLI is run with
-// CLAUDE_CONFIG_DIR so it registers in the .claude.json cx reads.
+// CLAUDE_CONFIG_DIR so it registers in the .claude.json claude-exchange reads.
 func TestMCPRegistrationUsesConfiguredClaudeDir(t *testing.T) {
 	te := newTestEnv(t)
 	te.fakeClaude(t)
 	other := filepath.Join(te.home, "elsewhere")
-	t.Setenv("CX_CLAUDE_DIR", other)
-	t.Setenv("CX_CLAUDE_JSON", filepath.Join(other, ".claude.json"))
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_DIR", other)
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_JSON", filepath.Join(other, ".claude.json"))
 	var gotEnv []string
 	f := newFakeRunner()
 	opts := Options{NoScheduler: true, runEnv: func(extra []string) Runner {
@@ -250,7 +250,7 @@ func TestSessionStartSkipsAfterRecentSync(t *testing.T) {
 // Hooks written quoted by earlier versions still count as installed.
 func TestHooksInstalledAcceptsQuotedForm(t *testing.T) {
 	dir := t.TempDir()
-	bin := "/home/u/.local/share/claude-exchange/cx"
+	bin := "/home/u/.local/share/claude-exchange/claude-exchange"
 	writeFile(t, filepath.Join(dir, "settings.json"), `{"hooks":{
   "SessionStart":[{"hooks":[{"type":"command","command":"\"`+bin+`\" hook session-start"}]}],
   "SessionEnd":[{"hooks":[{"type":"command","command":"`+bin+` hook session-end"}]}]}}`)
@@ -261,10 +261,10 @@ func TestHooksInstalledAcceptsQuotedForm(t *testing.T) {
 	}
 }
 
-// Units written by an earlier cx differ only in their description: no
+// Units written by an earlier claude-exchange differ only in their description: no
 // problem. A unit with another command is one.
 func TestDoctorIgnoresUnitDescriptions(t *testing.T) {
-	units := systemdUnits("/home/alex/.local/share/claude-exchange/cx")
+	units := systemdUnits("/home/alex/.local/share/claude-exchange/claude-exchange")
 	old := strings.Replace(units[unitSync], "Description=claude-exchange: ", "Description=claude-exchange, as before: ", 1)
 	if old == units[unitSync] || !sameUnit(old, units[unitSync]) {
 		t.Error("another description counts as another unit")

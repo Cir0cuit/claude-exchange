@@ -137,7 +137,7 @@ func TestEditKeepsOrder(t *testing.T) {
 	}
 	hooks := obj.Object("hooks")
 	entry := NewObject()
-	entry.Set("hooks", []any{map[string]any{"type": "command", "command": `"/x/claude-exchange/cx" hook session-start`, "timeout": 15}})
+	entry.Set("hooks", []any{map[string]any{"type": "command", "command": `"/x/claude-exchange/claude-exchange" hook session-start`, "timeout": 15}})
 	if err := hooks.Append("SessionStart", entry); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestEditKeepsOrder(t *testing.T) {
 	s := string(out)
 	for _, want := range []string{
 		`"model": "other-model",`,
-		"    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"\\\"/x/claude-exchange/cx\\\" hook session-start\",",
+		"    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"\\\"/x/claude-exchange/claude-exchange\\\" hook session-start\",",
 		"\"brandNew\": {\n    \"k\": true\n  }\n}\n",
 		"1.50,\n    1e3,",
 	} {

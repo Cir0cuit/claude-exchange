@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// isolate points every CX_* override into fresh temp dirs and returns the
+// isolate points every CLAUDE_EXCHANGE_* override into fresh temp dirs and returns the
 // share root (with marker) and the home dir.
 func isolate(t *testing.T) (share, home string) {
 	t.Helper()
@@ -21,15 +21,15 @@ func isolate(t *testing.T) (share, home string) {
 	if err := os.WriteFile(filepath.Join(share, MarkerFile), []byte("1"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CX_HOME", home)
-	t.Setenv("CX_CONFIG_DIR", filepath.Join(home, "cfg"))
-	t.Setenv("CX_STATE_DIR", filepath.Join(home, "state"))
-	t.Setenv("CX_SHARE", share)
-	t.Setenv("CX_HOST", "testhost")
-	t.Setenv("CX_CLAUDE_DIR", filepath.Join(home, "claude"))
-	t.Setenv("CX_CLAUDE_JSON", filepath.Join(home, "claude.json"))
-	t.Setenv("CX_SCRATCH", filepath.Join(home, "scratch1")+string(os.PathListSeparator)+filepath.Join(home, "scratch2"))
-	t.Setenv("CX_NOW", "")
+	t.Setenv("CLAUDE_EXCHANGE_HOME", home)
+	t.Setenv("CLAUDE_EXCHANGE_CONFIG_DIR", filepath.Join(home, "cfg"))
+	t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", filepath.Join(home, "state"))
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", share)
+	t.Setenv("CLAUDE_EXCHANGE_HOST", "testhost")
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_DIR", filepath.Join(home, "claude"))
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_JSON", filepath.Join(home, "claude.json"))
+	t.Setenv("CLAUDE_EXCHANGE_SCRATCH", filepath.Join(home, "scratch1")+string(os.PathListSeparator)+filepath.Join(home, "scratch2"))
+	t.Setenv("CLAUDE_EXCHANGE_NOW", "")
 	return share, home
 }
 
@@ -50,7 +50,7 @@ func TestLoadOverridesIsolateEverything(t *testing.T) {
 		t.Fatalf("host/share = %q/%q (%v)", e.Host, e.ShareRoot, e.ShareErr)
 	}
 	if !e.Isolated {
-		t.Error("CX_HOME set but Isolated is false")
+		t.Error("CLAUDE_EXCHANGE_HOME set but Isolated is false")
 	}
 	paths := map[string]string{
 		"Home": e.Home, "ConfigDir": e.ConfigDir, "StateDir": e.StateDir,
@@ -68,29 +68,29 @@ func TestLoadOverridesIsolateEverything(t *testing.T) {
 		}
 	}
 	if len(e.ScratchDirs) != 2 {
-		t.Errorf("ScratchDirs = %v, want 2 entries from CX_SCRATCH", e.ScratchDirs)
+		t.Errorf("ScratchDirs = %v, want 2 entries from CLAUDE_EXCHANGE_SCRATCH", e.ScratchDirs)
 	}
 }
 
 func TestLoadDefaultsUnderCXHome(t *testing.T) {
 	home := t.TempDir()
-	for _, k := range []string{"CX_CONFIG_DIR", "CX_STATE_DIR", "CX_SHARE", "CX_HOST", "CX_CLAUDE_DIR", "CX_CLAUDE_JSON", "CX_SCRATCH", "CX_NOW"} {
+	for _, k := range []string{"CLAUDE_EXCHANGE_CONFIG_DIR", "CLAUDE_EXCHANGE_STATE_DIR", "CLAUDE_EXCHANGE_SHARE", "CLAUDE_EXCHANGE_HOST", "CLAUDE_EXCHANGE_CLAUDE_DIR", "CLAUDE_EXCHANGE_CLAUDE_JSON", "CLAUDE_EXCHANGE_SCRATCH", "CLAUDE_EXCHANGE_NOW"} {
 		t.Setenv(k, "")
 	}
-	t.Setenv("CX_HOME", home)
+	t.Setenv("CLAUDE_EXCHANGE_HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "/should/be/ignored")
 	t.Setenv("XDG_CONFIG_HOME", "/should/be/ignored")
 	t.Setenv("XDG_STATE_HOME", "/should/be/ignored")
 	e := mustLoad(t)
 	for name, p := range map[string]string{"config": e.ConfigDir, "state": e.StateDir, "bin": e.LocalBin, "claude": e.ClaudeDir, "claude.json": e.ClaudeJSON, "scratch": e.ScratchDirs[0]} {
 		if !InsideDir(home, p) {
-			t.Errorf("default %s path %q is not under CX_HOME", name, p)
+			t.Errorf("default %s path %q is not under CLAUDE_EXCHANGE_HOME", name, p)
 		}
 	}
 	if e.ClaudeDir != filepath.Join(home, ".claude") || e.ClaudeJSON != filepath.Join(home, ".claude.json") {
 		t.Errorf("claude paths = %q, %q", e.ClaudeDir, e.ClaudeJSON)
 	}
-	// No CX_SHARE and isolated: mounted partitions are not scanned.
+	// No CLAUDE_EXCHANGE_SHARE and isolated: mounted partitions are not scanned.
 	if e.ShareRoot != "" || !errors.Is(e.ShareErr, ErrShareUnavailable) {
 		t.Errorf("share = %q, err = %v; want unavailable", e.ShareRoot, e.ShareErr)
 	}
@@ -101,9 +101,9 @@ func TestLoadDefaultsUnderCXHome(t *testing.T) {
 
 func TestConfigFileAndSave(t *testing.T) {
 	share, home := isolate(t)
-	t.Setenv("CX_HOST", "")
-	t.Setenv("CX_CLAUDE_DIR", "")
-	t.Setenv("CX_SCRATCH", "")
+	t.Setenv("CLAUDE_EXCHANGE_HOST", "")
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_DIR", "")
+	t.Setenv("CLAUDE_EXCHANGE_SCRATCH", "")
 	e := mustLoad(t)
 
 	e.Config.Host = "debian-root"
@@ -128,9 +128,9 @@ func TestConfigFileAndSave(t *testing.T) {
 		t.Errorf("saved share_root = %q, want %q", e2.Config.ShareRoot, share)
 	}
 	// Overrides beat the config file.
-	t.Setenv("CX_HOST", "fedora")
+	t.Setenv("CLAUDE_EXCHANGE_HOST", "fedora")
 	if e3 := mustLoad(t); e3.Host != "fedora" {
-		t.Errorf("CX_HOST did not override the config: %q", e3.Host)
+		t.Errorf("CLAUDE_EXCHANGE_HOST did not override the config: %q", e3.Host)
 	}
 }
 
@@ -138,8 +138,8 @@ func TestLoadErrors(t *testing.T) {
 	tests := []struct {
 		name, env, val, config string
 	}{
-		{"bad host", "CX_HOST", "Bad Host", ""},
-		{"bad now", "CX_NOW", "yesterday", ""},
+		{"bad host", "CLAUDE_EXCHANGE_HOST", "Bad Host", ""},
+		{"bad now", "CLAUDE_EXCHANGE_NOW", "yesterday", ""},
 		{"bad config", "", "", "{not json"},
 	}
 	for _, tt := range tests {
@@ -161,27 +161,27 @@ func TestLoadErrors(t *testing.T) {
 
 func TestNow(t *testing.T) {
 	isolate(t)
-	t.Setenv("CX_NOW", "2026-12-19T10:00:00Z")
+	t.Setenv("CLAUDE_EXCHANGE_NOW", "2026-12-19T10:00:00Z")
 	e := mustLoad(t)
 	if want := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC); !e.Now().Equal(want) {
 		t.Errorf("Now = %v, want %v", e.Now(), want)
 	}
-	t.Setenv("CX_NOW", "")
+	t.Setenv("CLAUDE_EXCHANGE_NOW", "")
 	e = mustLoad(t)
 	if time.Since(e.Now()) > time.Minute {
-		t.Errorf("Now without CX_NOW = %v", e.Now())
+		t.Errorf("Now without CLAUDE_EXCHANGE_NOW = %v", e.Now())
 	}
 }
 
 func TestShareMissing(t *testing.T) {
 	isolate(t)
-	t.Setenv("CX_SHARE", t.TempDir()) // no marker
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", t.TempDir()) // no marker
 	e := mustLoad(t)
 	err := e.RequireShare()
 	if !errors.Is(err, ErrShareUnavailable) {
 		t.Fatalf("RequireShare = %v, want ErrShareUnavailable", err)
 	}
-	if r := ShareReason(err); !strings.Contains(r, "CX_SHARE") || strings.Contains(r, "\n") {
+	if r := ShareReason(err); !strings.Contains(r, "CLAUDE_EXCHANGE_SHARE") || strings.Contains(r, "\n") {
 		t.Errorf("reason = %q", r)
 	}
 	if err := e.ShareWritable(); !errors.Is(err, ErrShareUnavailable) {
@@ -324,14 +324,14 @@ func TestSaveConfigRecordsClaudeConfigDir(t *testing.T) {
 	share := filepath.Join(home, "share")
 	os.MkdirAll(share, 0o755)
 	os.WriteFile(filepath.Join(share, MarkerFile), []byte("1"), 0o644)
-	for _, k := range []string{"CX_HOME", "CX_HOST", "CX_CLAUDE_DIR", "CX_CLAUDE_JSON", "CX_SCRATCH", "CX_NOW"} {
+	for _, k := range []string{"CLAUDE_EXCHANGE_HOME", "CLAUDE_EXCHANGE_HOST", "CLAUDE_EXCHANGE_CLAUDE_DIR", "CLAUDE_EXCHANGE_CLAUDE_JSON", "CLAUDE_EXCHANGE_SCRATCH", "CLAUDE_EXCHANGE_NOW"} {
 		t.Setenv(k, "")
 	}
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	t.Setenv("CX_CONFIG_DIR", filepath.Join(home, "config"))
-	t.Setenv("CX_STATE_DIR", filepath.Join(home, "state"))
-	t.Setenv("CX_SHARE", share)
+	t.Setenv("CLAUDE_EXCHANGE_CONFIG_DIR", filepath.Join(home, "config"))
+	t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", filepath.Join(home, "state"))
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", share)
 	ccd := filepath.Join(home, "elsewhere")
 	t.Setenv("CLAUDE_CONFIG_DIR", ccd)
 

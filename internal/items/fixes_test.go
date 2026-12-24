@@ -138,7 +138,7 @@ func TestAdaptedMergeDoesNotBounceBack(t *testing.T) {
 	if len(list) != 1 || list[0].Class != ClassPortable {
 		t.Fatalf("before: %+v", list)
 	}
-	// What windows' cx recorded when it merged fedora's version, as
+	// What windows' claude-exchange recorded when it merged fedora's version, as
 	// mirrored to its state folder; the hash is fedora's current section.
 	ours, _ := claudeMDEntries(side{env: f.env, dir: f.claude})
 	writeFile(t, filepath.Join(f.share, "hosts", "windows", "state", "decisions.json"),

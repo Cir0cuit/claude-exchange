@@ -12,21 +12,21 @@ import (
 )
 
 // testEnv builds an isolated environment: host "fedora", a share with the
-// marker file, and every CX_* path inside a temp dir.
+// marker file, and every CLAUDE_EXCHANGE_* path inside a temp dir.
 func testEnv(t testing.TB) *core.Env {
 	t.Helper()
 	base := t.TempDir()
 	share := filepath.Join(base, "share")
 	mustWrite(t, filepath.Join(share, ".cx-root"), "1")
-	t.Setenv("CX_HOME", filepath.Join(base, "home"))
-	t.Setenv("CX_CONFIG_DIR", filepath.Join(base, "config"))
-	t.Setenv("CX_STATE_DIR", filepath.Join(base, "state"))
-	t.Setenv("CX_SHARE", share)
-	t.Setenv("CX_HOST", "fedora")
-	t.Setenv("CX_CLAUDE_DIR", filepath.Join(base, "claude"))
-	t.Setenv("CX_CLAUDE_JSON", filepath.Join(base, "claude.json"))
-	t.Setenv("CX_SCRATCH", filepath.Join(base, "scratch"))
-	t.Setenv("CX_NOW", "")
+	t.Setenv("CLAUDE_EXCHANGE_HOME", filepath.Join(base, "home"))
+	t.Setenv("CLAUDE_EXCHANGE_CONFIG_DIR", filepath.Join(base, "config"))
+	t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", filepath.Join(base, "state"))
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", share)
+	t.Setenv("CLAUDE_EXCHANGE_HOST", "fedora")
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_DIR", filepath.Join(base, "claude"))
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_JSON", filepath.Join(base, "claude.json"))
+	t.Setenv("CLAUDE_EXCHANGE_SCRATCH", filepath.Join(base, "scratch"))
+	t.Setenv("CLAUDE_EXCHANGE_NOW", "")
 	env, err := core.Load()
 	if err != nil {
 		t.Fatal(err)

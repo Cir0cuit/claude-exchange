@@ -16,7 +16,7 @@ func TestDecideDoesNotCallANamedListNotNamed(t *testing.T) {
 	f.otherHost("windows")
 	write(t, filepath.Join(f.claude, "settings.json"), `{"denied": ["a"]}`)
 	write(t, filepath.Join(f.share, "hosts", "windows", "claude", "settings.json"), `{"denied": ["a", "x"], "other": 1}`)
-	out := f.mustCall("exchange_decide", map[string]any{"merged": []any{"setting:denied"}, "later": []any{"setting:other"}})
+	out := f.mustCall("decide", map[string]any{"merged": []any{"setting:denied"}, "later": []any{"setting:other"}})
 	wantContains(t, out, "Not recorded as merged for every host (1): setting:denied.")
 	if strings.Contains(out, "Not named") {
 		t.Errorf("a named list is called not named:\n%s", out)
@@ -41,7 +41,7 @@ func TestInfoLineNamesHooksByEvent(t *testing.T) {
 	write(t, filepath.Join(f.share, "hosts", "windows", "claude", "settings.json"), string(data))
 	env := f.env()
 	env.OS = "linux"
-	out, err := Call(env, "exchange_diff", nil)
+	out, err := Call(env, "diff", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,9 +58,9 @@ func TestNullRecordPrintsNoDecision(t *testing.T) {
 	f.otherHost("windows")
 	write(t, filepath.Join(f.share, "hosts", "windows", "claude", "settings.json"), `{"fancy": 1}`)
 	write(t, filepath.Join(f.state, "decisions.json"), `{"setting:fancy@windows": null}`)
-	out := f.mustCall("exchange_diff", nil)
+	out := f.mustCall("diff", nil)
 	wantContains(t, out, "- setting:fancy — new setting fancy = 1 [windows]\n")
-	if out = f.mustCall("exchange_diff", map[string]any{"item": "setting:fancy"}); strings.Contains(out, "Last decision") {
+	if out = f.mustCall("diff", map[string]any{"item": "setting:fancy"}); strings.Contains(out, "Last decision") {
 		t.Errorf("the detail speaks of a decision:\n%s", out)
 	}
 }
@@ -76,7 +76,7 @@ func TestItemDetailByThePrintedID(t *testing.T) {
 	}
 	write(t, filepath.Join(f.share, "hosts", "windows", "claude", "settings.json"), string(data))
 	shown := items.Printable("setting:" + evil)
-	wantContains(t, f.mustCall("exchange_diff", nil), "- "+shown+" — ")
-	out := f.mustCall("exchange_diff", map[string]any{"item": shown})
+	wantContains(t, f.mustCall("diff", nil), "- "+shown+" — ")
+	out := f.mustCall("diff", map[string]any{"item": shown})
 	wantContains(t, out, shown+" — new setting ", "To review: new, not on this host. From windows.\n")
 }

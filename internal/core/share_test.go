@@ -101,7 +101,7 @@ func TestCommandForAnExchangeOnAnotherDrive(t *testing.T) {
 	t.Cleanup(func() { shareCandidates = old })
 	shareCandidates = func() []string { return []string{root} }
 	_, err := FindShare("", filepath.Join(t.TempDir(), "unplugged"), func(string) bool { return false }, ShareWait)
-	if err == nil || !strings.HasSuffix(err.Error(), "cx install --share "+ShellQuote(root)) {
+	if err == nil || !strings.HasSuffix(err.Error(), "claude-exchange install --share "+ShellQuote(root)) {
 		t.Errorf("got %v", err)
 	}
 }
@@ -110,7 +110,7 @@ func TestFindShareUp(t *testing.T) {
 	root := makeShare(t)
 	bin := filepath.Join(root, "bin")
 	os.MkdirAll(bin, 0o755)
-	exe := filepath.Join(bin, "cx-linux-amd64")
+	exe := filepath.Join(bin, "claude-exchange-linux-amd64")
 	os.WriteFile(exe, []byte("x"), 0o755)
 	got, err := FindShareUp(exe)
 	if err != nil || got != root {

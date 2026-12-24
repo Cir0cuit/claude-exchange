@@ -63,22 +63,22 @@ type obj = map[string]any
 
 const localRules = "# Local rule\nKeep it local.\n"
 
-// emptyWorld isolates every path cx uses inside a temp dir. This host and
+// emptyWorld isolates every path claude-exchange uses inside a temp dir. This host and
 // fedora have the same rules and settings: there is nothing to review.
 func emptyWorld(t *testing.T) *world {
 	t.Helper()
 	root := t.TempDir()
 	w := &world{t: t, root: root, share: filepath.Join(root, "share"), home: filepath.Join(root, "home"),
 		claude: filepath.Join(root, "home", ".claude"), state: filepath.Join(root, "state")}
-	t.Setenv("CX_HOME", w.home)
-	t.Setenv("CX_CONFIG_DIR", filepath.Join(root, "config"))
-	t.Setenv("CX_STATE_DIR", w.state)
-	t.Setenv("CX_SHARE", w.share)
-	t.Setenv("CX_HOST", "debian")
-	t.Setenv("CX_CLAUDE_DIR", w.claude)
-	t.Setenv("CX_CLAUDE_JSON", filepath.Join(w.home, ".claude.json"))
-	t.Setenv("CX_SCRATCH", filepath.Join(root, "scratch"))
-	t.Setenv("CX_NOW", "2026-12-19T10:00:00Z")
+	t.Setenv("CLAUDE_EXCHANGE_HOME", w.home)
+	t.Setenv("CLAUDE_EXCHANGE_CONFIG_DIR", filepath.Join(root, "config"))
+	t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", w.state)
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", w.share)
+	t.Setenv("CLAUDE_EXCHANGE_HOST", "debian")
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_DIR", w.claude)
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_JSON", filepath.Join(w.home, ".claude.json"))
+	t.Setenv("CLAUDE_EXCHANGE_SCRATCH", filepath.Join(root, "scratch"))
+	t.Setenv("CLAUDE_EXCHANGE_NOW", "2026-12-19T10:00:00Z")
 
 	write(t, filepath.Join(w.share, core.MarkerFile), "1")
 	other := core.HostInfo{Host: "fedora", OS: runtime.GOOS, User: "u", Home: w.home}
@@ -359,7 +359,7 @@ func TestPageShowsTheItems(t *testing.T) {
 		`<p class="rec">A note without a suggestion.</p>`,
 		// Details on demand.
 		"<details><summary>Details</summary>",
-		"<p>Its name in cx: <code>claude_md:always-test</code>. Why it is listed: new, not on this host.</p>",
+		"<p>Its name in claude-exchange: <code>claude_md:always-test</code>. Why it is listed: new, not on this host.</p>",
 		"<p>The full text on fedora:</p>\n<pre># Always test\n\nRun the tests before you say it works.</pre>",
 		`<button type="button" class="send" id="send">Send answers to Claude</button>`,
 		`<script nonce="testnonce">`,
@@ -790,7 +790,7 @@ func TestReviewRoundTrip(t *testing.T) {
 	}
 	wantText(t, w.plain(out.String()), `Review page: http://127.0.0.1:<port>/r/<secret>/ (open until <time>, or until Send is pressed)
 The user answered the review page (11 items): 5 to bring here, 2 declined, 4 left for later.
-Approved by the user (5). Apply these now without asking again, then record them in one call: exchange_decide merged=[the ids you applied].
+Approved by the user (5). Apply these now without asking again, then record them in one call: decide merged=[the ids you applied].
 - claude_md:always-test
 - claude_md:code-comments (adapted: use the adapted text from your notes)
 - setting:anotherNewSetting
@@ -1000,10 +1000,10 @@ func TestReviewDropsChangedItems(t *testing.T) {
 	<-b.done
 	wantText(t, w.plain(out.String()), `Review page: http://127.0.0.1:<port>/r/<secret>/ (open until <time>, or until Send is pressed)
 The user answered the review page (11 items): 1 to bring here, 1 declined, 6 left for later.
-Approved by the user (1). Apply these now without asking again, then record them in one call: exchange_decide merged=[the ids you applied].
+Approved by the user (1). Apply these now without asking again, then record them in one call: decide merged=[the ids you applied].
 - claude_md:always-test
 Already recorded: 1 declined, 6 left for later. 6 items of those left for later had no answer: no answer means undecided, never declined.
-Changed while the page was open, not recorded and not approved (3): claude_md:code-comments, setting:anotherNewSetting, setting:env.TOOL_MODE. Look at them again with exchange_diff.
+Changed while the page was open, not recorded and not approved (3): claude_md:code-comments, setting:anotherNewSetting, setting:env.TOOL_MODE. Look at them again with the diff tool.
 Result file: <state>`+string(filepath.Separator)+`review`+string(filepath.Separator)+`last.json
 `)
 	got := w.decisions()
@@ -1169,7 +1169,7 @@ func TestReviewOnePageAtATime(t *testing.T) {
 	if code != ExitError {
 		t.Fatalf("exit code %d, want 1", code)
 	}
-	wantText(t, errOut.String(), "cx: a review page of this host is already open and waits for its answer; answer it, or stop that command first\n")
+	wantText(t, errOut.String(), "claude-exchange: a review page of this host is already open and waits for its answer; answer it, or stop that command first\n")
 	wantText(t, out.String(), "")
 }
 

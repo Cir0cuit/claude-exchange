@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -26,20 +27,25 @@ func ExecRunner(name string, args ...string) (string, error) {
 	return execRun(nil, name, args...)
 }
 
-// ExecRunnerEnv is ExecRunner with extra environment variables ("K=V").
-func ExecRunnerEnv(extra []string) Runner {
+// claudeExecRunner runs the claude CLI with the environment extra
+// (claudeCLIEnv). A CLAUDE_CONFIG_DIR of this process is not passed on: the
+// CLI must change the .claude.json that was looked at before.
+func claudeExecRunner(extra []string) Runner {
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(strings.ToUpper(kv), "CLAUDE_CONFIG_DIR=")
+	})
+	env = append(env, extra...)
 	return func(name string, args ...string) (string, error) {
-		return execRun(extra, name, args...)
+		return execRun(env, name, args...)
 	}
 }
 
-func execRun(extra []string, name string, args ...string) (string, error) {
+// execRun runs a program in the environment env; nil means that of this process.
+func execRun(env []string, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
-	if len(extra) > 0 {
-		cmd.Env = append(os.Environ(), extra...)
-	}
+	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	text := strings.TrimSpace(string(out))
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {

@@ -12,7 +12,7 @@ import (
 )
 
 // ErrLocked is returned by Lock when another live process holds the lock.
-var ErrLocked = errors.New("another cx process holds the lock")
+var ErrLocked = errors.New("another claude-exchange process holds the lock")
 
 // LockMaxAge is the age after which a lock file is considered stale even
 // when its process still seems to exist (the pid may have been reused).

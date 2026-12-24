@@ -3,7 +3,7 @@ package app
 import "github.com/Cir0cuit/claude-exchange/internal/items"
 
 // The review page (internal/review) shows the same items as the list of
-// exchange_diff. It uses the wording below, so that a note reads the same in
+// diff. It uses the wording below, so that a note reads the same in
 // the terminal and on the page.
 
 // KindTitle heads the items of one kind: "CLAUDE.md rules", "Settings".
@@ -19,7 +19,7 @@ func ComesWith(it items.Item) string {
 }
 
 // ListNotes are the notes of an item's list line, without its sources: what
-// comes with it, what cx noticed about it, other versions and an earlier
+// comes with it, what claude-exchange noticed about it, other versions and an earlier
 // decision.
 func ListNotes(it items.Item) []string {
 	var notes []string

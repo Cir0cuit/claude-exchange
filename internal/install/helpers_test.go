@@ -163,7 +163,7 @@ const windowsSettings = `{
 }
 `
 
-// testEnv is an isolated environment: every CX_* path in temp dirs, PATH
+// testEnv is an isolated environment: every CLAUDE_EXCHANGE_* path in temp dirs, PATH
 // pointing at an empty folder so no real program can be found.
 type testEnv struct {
 	home, share, claudeDir, claudeJSON, configDir, stateDir, pathDir string
@@ -186,24 +186,24 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	writeFile(t, filepath.Join(te.share, core.MarkerFile), "1")
 	writeFile(t, filepath.Join(te.share, "bin", "VERSION"), "v2\n")
-	writeFile(t, filepath.Join(te.share, "bin", "cx-linux-amd64"), "binary v2")
-	writeFile(t, filepath.Join(te.share, "bin", "cx-windows-amd64.exe"), "binary v2 windows")
-	writeFile(t, filepath.Join(te.share, "bin", "cxw-windows-amd64.exe"), "binary v2 windowless")
-	writeFile(t, filepath.Join(te.share, "skill", "exchange", "SKILL.md"), "---\nname: exchange\n---\nskill v2\n")
-	writeFile(t, filepath.Join(te.share, "skill", "exchange", "ref", "notes.md"), "notes\n")
+	writeFile(t, filepath.Join(te.share, "bin", "claude-exchange-linux-amd64"), "binary v2")
+	writeFile(t, filepath.Join(te.share, "bin", "claude-exchange-windows-amd64.exe"), "binary v2 windows")
+	writeFile(t, filepath.Join(te.share, "bin", "claude-exchangew-windows-amd64.exe"), "binary v2 windowless")
+	writeFile(t, filepath.Join(te.share, "skill", "claude-exchange", "SKILL.md"), skillText("v2"))
+	writeFile(t, filepath.Join(te.share, "skill", "claude-exchange", "ref", "notes.md"), "notes\n")
 	writeFile(t, filepath.Join(te.share, "skill", "VERSION"), "v2\n")
 
-	t.Setenv("CX_HOME", te.home)
-	t.Setenv("CX_CONFIG_DIR", te.configDir)
-	t.Setenv("CX_STATE_DIR", te.stateDir)
-	t.Setenv("CX_SHARE", te.share)
-	t.Setenv("CX_CLAUDE_DIR", te.claudeDir)
-	t.Setenv("CX_CLAUDE_JSON", te.claudeJSON)
-	t.Setenv("CX_SCRATCH", filepath.Join(root, "scratch"))
-	t.Setenv("CX_HOST", "")
-	t.Setenv("CX_REMOTE", "")
-	t.Setenv("CX_SSH_CONFIG", "")
-	t.Setenv("CX_NOW", "2026-12-19T10:00:00Z")
+	t.Setenv("CLAUDE_EXCHANGE_HOME", te.home)
+	t.Setenv("CLAUDE_EXCHANGE_CONFIG_DIR", te.configDir)
+	t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", te.stateDir)
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", te.share)
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_DIR", te.claudeDir)
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_JSON", te.claudeJSON)
+	t.Setenv("CLAUDE_EXCHANGE_SCRATCH", filepath.Join(root, "scratch"))
+	t.Setenv("CLAUDE_EXCHANGE_HOST", "")
+	t.Setenv("CLAUDE_EXCHANGE_REMOTE", "")
+	t.Setenv("CLAUDE_EXCHANGE_SSH_CONFIG", "")
+	t.Setenv("CLAUDE_EXCHANGE_NOW", "2026-12-19T10:00:00Z")
 	t.Setenv("PATH", te.pathDir)
 	return te
 }
@@ -267,6 +267,11 @@ func (f *fakeRunner) called(prefix string) int {
 		}
 	}
 	return n
+}
+
+// skillText is a SKILL.md of ours that says which version it is.
+func skillText(version string) string {
+	return "---\nname: claude-exchange\n---\nRun `~/.local/share/claude-exchange/claude-exchange status`.\n\nskill " + version + "\n"
 }
 
 func must(t *testing.T, err error) {

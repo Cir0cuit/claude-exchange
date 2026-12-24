@@ -10,10 +10,17 @@ import (
 	"strings"
 
 	"github.com/Cir0cuit/claude-exchange/internal/core"
+	"github.com/Cir0cuit/claude-exchange/internal/ours"
 )
 
-// shareBinary is <exchange>/bin/<prefix>-<goos>-<goarch>[.exe]; prefix is "cx"
-// or "cxw".
+// The names of the program and of its windowless twin for Windows.
+const (
+	programName  = "claude-exchange"
+	programNameW = "claude-exchangew"
+)
+
+// shareBinary is <exchange>/bin/<prefix>-<goos>-<goarch>[.exe]; prefix is
+// programName or programNameW.
 func shareBinary(shareRoot, prefix, goos, goarch string) string {
 	name := prefix + "-" + goos + "-" + goarch
 	if goos == "windows" {
@@ -24,7 +31,7 @@ func shareBinary(shareRoot, prefix, goos, goarch string) string {
 
 // HasProgram reports whether the exchange holds a program for this platform.
 func HasProgram(env *core.Env) bool {
-	return core.Exists(shareBinary(env.ShareRoot, "cx", runtime.GOOS, runtime.GOARCH))
+	return core.Exists(shareBinary(env.ShareRoot, programName, runtime.GOOS, runtime.GOARCH))
 }
 
 // Updated says what a self-update brought from the share.
@@ -39,7 +46,7 @@ type Updated struct {
 // refreshes the installed skill whenever that differs from the share's,
 // also when the binary was already current, but only when the share says
 // its skill belongs to that version (<share>/skill/VERSION). It does nothing when running
-// from the share, when cx is not installed locally, when the share is
+// from the share, when claude-exchange is not installed locally, when the share is
 // unavailable or when the config has "self_update": false.
 func SelfUpdate(env *core.Env) (Updated, error) {
 	exe, err := os.Executable()
@@ -69,7 +76,7 @@ func selfUpdate(env *core.Env, exe, goos, goarch string) (Updated, error) {
 		return up, nil
 	}
 	if version != core.Version {
-		src := shareBinary(env.ShareRoot, "cx", goos, goarch)
+		src := shareBinary(env.ShareRoot, programName, goos, goarch)
 		if !core.Exists(src) {
 			// No binary of that version for this OS: its skill is not for
 			// the program installed here either.
@@ -80,12 +87,12 @@ func selfUpdate(env *core.Env, exe, goos, goarch string) (Updated, error) {
 		// process is still the old program.
 		up.Binary, err = replaceBinary(src, env.LocalBin, goos)
 		if err != nil {
-			return up, fmt.Errorf("cannot update cx to version %s: %w", version, err)
+			return up, fmt.Errorf("cannot update claude-exchange to version %s: %w", version, err)
 		}
 		if goos == "windows" && env.LocalBinW != "" {
-			if srcW := shareBinary(env.ShareRoot, "cxw", goos, goarch); core.Exists(srcW) {
+			if srcW := shareBinary(env.ShareRoot, programNameW, goos, goarch); core.Exists(srcW) {
 				if _, err := replaceBinary(srcW, env.LocalBinW, goos); err != nil {
-					return up, fmt.Errorf("cannot update cxw to version %s: %w", version, err)
+					return up, fmt.Errorf("cannot update claude-exchangew to version %s: %w", version, err)
 				}
 			}
 		}
@@ -97,7 +104,7 @@ func selfUpdate(env *core.Env, exe, goos, goarch string) (Updated, error) {
 	up.Skill, err = refreshSkill(env, version)
 	if err != nil {
 		if up.Binary {
-			return up, fmt.Errorf("cx was updated to %s but the skill was not: %w", version, err)
+			return up, fmt.Errorf("claude-exchange was updated to %s but the skill was not: %w", version, err)
 		}
 		return up, fmt.Errorf("the skill could not be refreshed from the exchange: %w", err)
 	}
@@ -110,7 +117,7 @@ func selfUpdate(env *core.Env, exe, goos, goarch string) (Updated, error) {
 // check reads without writing, so a skill that is up to date costs no
 // write.
 func refreshSkill(env *core.Env, version string) (bool, error) {
-	src := env.SharePath("skill", "exchange")
+	src := env.SharePath("skill", "claude-exchange")
 	if !core.Exists(filepath.Join(src, "SKILL.md")) {
 		return false, nil
 	}
@@ -118,6 +125,9 @@ func refreshSkill(env *core.Env, version string) (bool, error) {
 		return false, nil
 	}
 	dst := skillDir(env)
+	if skillState(dst) == foreign {
+		return false, nil // doctor names it
+	}
 	if n, err := syncDir(src, dst, true); err != nil || n == 0 {
 		return false, err
 	}
@@ -128,7 +138,11 @@ func refreshSkill(env *core.Env, version string) (bool, error) {
 }
 
 func skillDir(env *core.Env) string {
-	return filepath.Join(env.ClaudeDir, "skills", "exchange")
+	return filepath.Join(env.ClaudeDir, "skills", ours.Name)
+}
+
+func formerSkillDir(env *core.Env) string {
+	return filepath.Join(env.ClaudeDir, "skills", ours.FormerName)
 }
 
 // runningFrom reports whether exe lies inside the share root, with symlinks

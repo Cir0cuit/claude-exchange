@@ -15,7 +15,7 @@ import (
 	"github.com/Cir0cuit/claude-exchange/internal/core"
 )
 
-// isolate points every cx path at a temp dir with a share.
+// isolate points every claude-exchange path at a temp dir with a share.
 func isolate(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
@@ -26,14 +26,14 @@ func isolate(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(share, core.MarkerFile), []byte("1"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CX_HOME", filepath.Join(root, "home"))
-	t.Setenv("CX_CONFIG_DIR", filepath.Join(root, "config"))
-	t.Setenv("CX_STATE_DIR", filepath.Join(root, "state"))
-	t.Setenv("CX_SHARE", share)
-	t.Setenv("CX_HOST", "fedora")
-	t.Setenv("CX_CLAUDE_DIR", filepath.Join(root, "home", ".claude"))
-	t.Setenv("CX_CLAUDE_JSON", filepath.Join(root, "home", ".claude.json"))
-	t.Setenv("CX_SCRATCH", filepath.Join(root, "scratch"))
+	t.Setenv("CLAUDE_EXCHANGE_HOME", filepath.Join(root, "home"))
+	t.Setenv("CLAUDE_EXCHANGE_CONFIG_DIR", filepath.Join(root, "config"))
+	t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", filepath.Join(root, "state"))
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", share)
+	t.Setenv("CLAUDE_EXCHANGE_HOST", "fedora")
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_DIR", filepath.Join(root, "home", ".claude"))
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_JSON", filepath.Join(root, "home", ".claude.json"))
+	t.Setenv("CLAUDE_EXCHANGE_SCRATCH", filepath.Join(root, "scratch"))
 	return share
 }
 
@@ -137,7 +137,7 @@ func TestConversation(t *testing.T) {
 	if n := len([]rune(init.Instructions)); n == 0 || n >= 4000 {
 		t.Errorf("instructions are %d characters", n)
 	}
-	for _, want := range []string{`host "fedora"`, "exchange_search", "exchange_tools", "Never mount", "exchange_tool_save", "exchange_remember", "only what the user approved", "never as declined", "one by one", "kind=memory", "install rules", "exchange_handoff", "exchange_inbox"} {
+	for _, want := range []string{`host "fedora"`, "search", "tools", "Never mount", "tool_save", "remember", "only what the user approved", "never as declined", "one by one", "kind=memory", "install rules", "handoff", "inbox"} {
 		if !strings.Contains(init.Instructions, want) {
 			t.Errorf("instructions lack %q", want)
 		}
@@ -157,28 +157,28 @@ func TestConversation(t *testing.T) {
 		t.Fatalf("tools/list: %s", r.Result)
 	}
 
-	cr := s.call(3, "exchange_status", `{}`)
+	cr := s.call(3, "status", `{}`)
 	if cr.IsError || !strings.Contains(cr.Content[0].Text, "This host: fedora") {
 		t.Errorf("status: %+v", cr)
 	}
-	cr = s.call(4, "exchange_handoff", `{"action":"show","id":"no-such-handoff"}`)
+	cr = s.call(4, "handoff", `{"action":"show","id":"no-such-handoff"}`)
 	if !cr.IsError {
 		t.Errorf("failing tool did not set isError: %+v", cr)
 	}
-	cr = s.call(5, "exchange_search", `{"query":"x","limit":"many"}`)
+	cr = s.call(5, "search", `{"query":"x","limit":"many"}`)
 	if !cr.IsError || !strings.Contains(cr.Content[0].Text, `"limit" must be a whole number`) {
 		t.Errorf("bad arguments: %+v", cr)
 	}
-	cr = s.call(6, "exchange_status", `null`)
+	cr = s.call(6, "status", `null`)
 	if cr.IsError {
 		t.Errorf("null arguments refused: %+v", cr)
 	}
 
-	r = s.roundTrip(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"exchange_nope","arguments":{}}}`)
-	if r.Error == nil || r.Error.Code != -32602 || !strings.Contains(r.Error.Message, "exchange_nope") {
+	r = s.roundTrip(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"nope","arguments":{}}}`)
+	if r.Error == nil || r.Error.Code != -32602 || !strings.Contains(r.Error.Message, "nope") {
 		t.Errorf("unknown tool: %+v", r)
 	}
-	r = s.roundTrip(`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"exchange_status","arguments":[1]}}`)
+	r = s.roundTrip(`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"status","arguments":[1]}}`)
 	if r.Error == nil || r.Error.Code != -32602 {
 		t.Errorf("arguments not an object: %+v", r)
 	}
@@ -240,7 +240,7 @@ func TestBadInput(t *testing.T) {
 	// a very long line (8 MB of query text) is read whole and answered with
 	// a short error that does not echo the query
 	long := strings.Repeat("a", 8<<20)
-	cr := s.call(3, "exchange_search", `{"query":"`+long+`","in":["memory"]}`)
+	cr := s.call(3, "search", `{"query":"`+long+`","in":["memory"]}`)
 	if !cr.IsError || !strings.Contains(cr.Content[0].Text, "at most") || len(cr.Content[0].Text) > 500 {
 		t.Errorf("long line: isError=%v %q", cr.IsError, cr.Content[0].Text[:min(200, len(cr.Content[0].Text))])
 	}
@@ -259,11 +259,11 @@ func TestServerInstructions(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := &core.Env{Host: "fedora", ShareRoot: t.TempDir(), StateDir: t.TempDir()}
-	if got := Instructions(env, nil); strings.Contains(got, "exchange_sync") {
+	if got := Instructions(env, nil); strings.Contains(got, "sync") {
 		t.Errorf("without a server:\n%s", got)
 	}
 	env.Remote = core.Remote{Target: target}
-	if got := Instructions(env, nil); !strings.Contains(got, "Server nas:/share/claude-exchange: not synced yet.") || !strings.Contains(got, "call exchange_sync when they need it now") {
+	if got := Instructions(env, nil); !strings.Contains(got, "Server nas:/share/claude-exchange: not synced yet.") || !strings.Contains(got, "call the sync tool when they need it now") {
 		t.Errorf("with a server:\n%s", got)
 	}
 }
@@ -271,13 +271,13 @@ func TestServerInstructions(t *testing.T) {
 func TestUnavailableShare(t *testing.T) {
 	isolate(t)
 	empty := t.TempDir()
-	t.Setenv("CX_SHARE", empty)
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", empty)
 	s := start(t)
 	r := s.roundTrip(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`)
 	if !strings.Contains(string(r.Result), "not available right now") {
 		t.Errorf("instructions do not mention the missing share: %s", r.Result)
 	}
-	cr := s.call(2, "exchange_tools", `{}`)
+	cr := s.call(2, "tools", `{}`)
 	if !cr.IsError || !strings.Contains(cr.Content[0].Text, "exchange is not available") {
 		t.Errorf("tool with no share: %+v", cr)
 	}
@@ -292,8 +292,8 @@ func TestNoGoroutinesWhileIdle(t *testing.T) {
 	baseline := runtime.NumGoroutine()
 
 	s.roundTrip(`{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`)
-	s.call(3, "exchange_search", `{"query":"anything"}`)
-	s.call(4, "exchange_status", `{}`)
+	s.call(3, "search", `{"query":"anything"}`)
+	s.call(4, "status", `{}`)
 
 	deadline := time.Now().Add(2 * time.Second)
 	for runtime.NumGoroutine() > baseline && time.Now().Before(deadline) {
@@ -340,17 +340,37 @@ func TestToolCallDetails(t *testing.T) {
 	isolate(t)
 	s := start(t)
 	r := s.roundTrip(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nope","arguments":{}}}`)
-	if r.Error == nil || r.Error.Code != -32602 || !strings.Contains(r.Error.Message, "exchange_search") {
+	if r.Error == nil || r.Error.Code != -32602 || !strings.Contains(r.Error.Message, "search") {
 		t.Errorf("unknown tool: %+v", r.Error)
 	}
 	for _, n := range []string{"5.0", "1e1"} {
-		cr := s.call(2, "exchange_search", `{"query":"zzz-nothing","in":["memory"],"limit":`+n+`}`)
+		cr := s.call(2, "search", `{"query":"zzz-nothing","in":["memory"],"limit":`+n+`}`)
 		if cr.IsError {
 			t.Errorf("limit %s refused: %s", n, cr.Content[0].Text)
 		}
 	}
-	cr := s.call(3, "exchange_search", `{"query":"x","limit":5.5}`)
+	cr := s.call(3, "search", `{"query":"x","limit":5.5}`)
 	if !cr.IsError {
 		t.Error("limit 5.5 accepted")
+	}
+}
+
+// tools/list gives the short names; a session that was
+// open during the update still calls the former names.
+func TestToolNames(t *testing.T) {
+	isolate(t)
+	s := start(t)
+	r := s.roundTrip(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	text := string(r.Result)
+	for _, want := range []string{`"name":"status"`, `"name":"tool_save"`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("tools/list lacks %s", want)
+		}
+	}
+	if strings.Contains(text, "exchange_") {
+		t.Error("tools/list names a former tool name")
+	}
+	if cr := s.call(2, "exchange_tools", `{}`); cr.IsError || !strings.Contains(cr.Content[0].Text, "No shared tools yet") {
+		t.Errorf("exchange_tools: %+v", cr)
 	}
 }

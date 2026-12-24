@@ -38,15 +38,15 @@ func newFixture(t *testing.T) *fixture {
 		mkdir(t, d)
 	}
 	write(t, filepath.Join(f.share, core.MarkerFile), "1")
-	t.Setenv("CX_HOME", filepath.Join(root, "home"))
-	t.Setenv("CX_CONFIG_DIR", filepath.Join(root, "config"))
-	t.Setenv("CX_STATE_DIR", f.state)
-	t.Setenv("CX_SHARE", f.share)
-	t.Setenv("CX_HOST", testHost)
-	t.Setenv("CX_CLAUDE_DIR", f.claude)
-	t.Setenv("CX_CLAUDE_JSON", f.claudeJSON)
-	t.Setenv("CX_SCRATCH", f.scratch)
-	t.Setenv("CX_NOW", "2026-12-19T10:00:00Z")
+	t.Setenv("CLAUDE_EXCHANGE_HOME", filepath.Join(root, "home"))
+	t.Setenv("CLAUDE_EXCHANGE_CONFIG_DIR", filepath.Join(root, "config"))
+	t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", f.state)
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", f.share)
+	t.Setenv("CLAUDE_EXCHANGE_HOST", testHost)
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_DIR", f.claude)
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_JSON", f.claudeJSON)
+	t.Setenv("CLAUDE_EXCHANGE_SCRATCH", f.scratch)
+	t.Setenv("CLAUDE_EXCHANGE_NOW", "2026-12-19T10:00:00Z")
 	return f
 }
 
@@ -374,7 +374,7 @@ func TestProjectFiles(t *testing.T) {
 func TestScratch(t *testing.T) {
 	f := newFixture(t)
 	second := filepath.Join(f.root, "scratch2")
-	t.Setenv("CX_SCRATCH", f.scratch+string(os.PathListSeparator)+second)
+	t.Setenv("CLAUDE_EXCHANGE_SCRATCH", f.scratch+string(os.PathListSeparator)+second)
 	write(t, filepath.Join(f.scratch, "sess", "notes.md"), "notes")
 	write(t, filepath.Join(f.scratch, "sess", "same.txt"), "first")
 	write(t, filepath.Join(second, "sess", "same.txt"), "second")
@@ -445,7 +445,7 @@ func TestDeletion(t *testing.T) {
 	f.run(t, Options{})
 	foreign := []string{"claude/agents/foreign.md", "claude/stray.txt", "other/x"}
 	for _, key := range foreign {
-		write(t, f.mirrored(key), "not from cx")
+		write(t, f.mirrored(key), "not from claude-exchange")
 	}
 
 	for _, rel := range files {
@@ -719,7 +719,7 @@ func TestHostInfo(t *testing.T) {
 		}
 		return h
 	}
-	at := func(d time.Duration) { t.Setenv("CX_NOW", t0.Add(d).Format(time.RFC3339)) }
+	at := func(d time.Duration) { t.Setenv("CLAUDE_EXCHANGE_NOW", t0.Add(d).Format(time.RFC3339)) }
 
 	at(0)
 	f.run(t, Options{})
@@ -824,10 +824,10 @@ func BenchmarkNoChangeRun(b *testing.B) {
 		}
 	}
 	for k, v := range map[string]string{
-		"CX_HOME": filepath.Join(root, "home"), "CX_CONFIG_DIR": filepath.Join(root, "config"),
-		"CX_STATE_DIR": filepath.Join(root, "state"), "CX_SHARE": share, "CX_HOST": testHost,
-		"CX_CLAUDE_DIR": claude, "CX_CLAUDE_JSON": filepath.Join(root, "claude.json"),
-		"CX_SCRATCH": filepath.Join(root, "scratch"),
+		"CLAUDE_EXCHANGE_HOME": filepath.Join(root, "home"), "CLAUDE_EXCHANGE_CONFIG_DIR": filepath.Join(root, "config"),
+		"CLAUDE_EXCHANGE_STATE_DIR": filepath.Join(root, "state"), "CLAUDE_EXCHANGE_SHARE": share, "CLAUDE_EXCHANGE_HOST": testHost,
+		"CLAUDE_EXCHANGE_CLAUDE_DIR": claude, "CLAUDE_EXCHANGE_CLAUDE_JSON": filepath.Join(root, "claude.json"),
+		"CLAUDE_EXCHANGE_SCRATCH": filepath.Join(root, "scratch"),
 	} {
 		b.Setenv(k, v)
 	}

@@ -49,7 +49,7 @@ func sessionStart(env *core.Env, source, cwd string, budget time.Duration) strin
 			return ""
 		}
 		return cut(prefix+"Exchange not available ("+oneLine(core.ShareReason(err))+
-			"); exchange tools will not work in this session.", MaxChars)
+			"); the claude-exchange tools will not work in this session.", MaxChars)
 	}
 
 	hostInfos, _ := env.OtherHosts()
@@ -64,7 +64,7 @@ func sessionStart(env *core.Env, source, cwd string, budget time.Duration) strin
 	}
 
 	memHeader := "Shared memory bank (each note is " + filepath.Join(env.ShareRoot, "memory", "<name>.md") +
-		" — read a file when it is relevant; save facts that hold on every host with exchange_remember):"
+		" — read a file when it is relevant; save facts that hold on every host with the claude-exchange tool remember):"
 
 	fixed := []string{header, memHeader}
 	if tail != "" {

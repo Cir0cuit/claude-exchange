@@ -1,4 +1,4 @@
-// Package install installs cx on this host (config, binary, skill,
+// Package install installs claude-exchange on this host (config, binary, skill,
 // settings.json hooks, MCP registration, scheduler), removes it again,
 // updates it from the share, runs the session hooks and checks the setup.
 package install
@@ -16,9 +16,10 @@ import (
 
 	"github.com/Cir0cuit/claude-exchange/internal/bank"
 	"github.com/Cir0cuit/claude-exchange/internal/core"
+	"github.com/Cir0cuit/claude-exchange/internal/core/ojson"
 )
 
-// Options are the flags of `cx init`, `cx install` and `cx uninstall`.
+// Options are the flags of `init`, `install` and `uninstall`.
 type Options struct {
 	Host        string // --host: explicit host name
 	Share       string // --share: share root
@@ -46,7 +47,7 @@ type installer struct {
 	problems []string
 	// configRemote is the server in the config file, before setServer.
 	configRemote *core.RemoteConfig
-	created      bool // cx init: the other hosts still have to join
+	created      bool // claude-exchange init: the other hosts still have to join
 }
 
 func newInstaller(opts Options, w io.Writer) (*installer, error) {
@@ -118,7 +119,7 @@ func (in *installer) result() error {
 	return fmt.Errorf("finished with problems in: %s (see those steps above)", strings.Join(in.problems, ", "))
 }
 
-// Install runs `cx install` (DESIGN §10). Every step is idempotent and prints
+// Install runs `claude-exchange install` (DESIGN §10). Every step is idempotent and prints
 // its result to w. Steps 1 and 2 stop the install on error; the later steps
 // are reported and the install goes on.
 func Install(opts Options, w io.Writer) error {
@@ -190,10 +191,10 @@ func (in *installer) next() {
 		if in.env.HasRemote() {
 			where = "--remote " + core.ShellWord(in.env.Remote.Target.String())
 		}
-		fmt.Fprintf(in.w, "On every other host, unpack the release and run the program for its system, for example: ./cx-linux-amd64 install %s\n", where)
+		fmt.Fprintf(in.w, "On every other host, unpack the release and run the program for its system, for example: ./claude-exchange-linux-amd64 install %s\n", where)
 	}
-	if p, err := exec.LookPath("cx"); err != nil || !samePath(p, in.env.LocalBin) {
-		fmt.Fprintf(in.w, "The command cx is not on your PATH; run it as %s\n", core.ShellWord(in.env.LocalBin))
+	if p, err := exec.LookPath("claude-exchange"); err != nil || !samePath(p, in.env.LocalBin) {
+		fmt.Fprintf(in.w, "The command claude-exchange is not on your PATH; run it as %s\n", core.ShellWord(in.env.LocalBin))
 	}
 }
 
@@ -210,7 +211,7 @@ func (in *installer) resolveShare() error {
 			return core.NoAnswer(share)
 		}
 		if !is {
-			return fmt.Errorf("%s is not an exchange: it has no %s file; to create one there, run cx init --share %s",
+			return fmt.Errorf("%s is not an exchange: it has no %s file; to create one there, run claude-exchange init --share %s",
 				share, core.MarkerFile, core.ShellWord(share))
 		}
 	case in.env.HasRemote():
@@ -225,7 +226,7 @@ func (in *installer) resolveShare() error {
 		} else if in.env.ShareRoot != "" {
 			share = in.env.ShareRoot
 		} else {
-			return fmt.Errorf("cannot find the exchange: run cx install from <exchange>/bin, pass --share PATH, or --remote SERVER:PATH for one on a server; to create a new one, use cx init")
+			return fmt.Errorf("cannot find the exchange: run claude-exchange install from <exchange>/bin, pass --share PATH, or --remote SERVER:PATH for one on a server; to create a new one, use claude-exchange init")
 		}
 	}
 	if abs, err := filepath.Abs(share); err == nil {
@@ -238,7 +239,7 @@ func (in *installer) resolveShare() error {
 	return nil
 }
 
-// resolveHost: --host, else the configured (or CX_HOST) name, else the first
+// resolveHost: --host, else the configured (or CLAUDE_EXCHANGE_HOST) name, else the first
 // default name that is free. A name the share already knows for another host
 // or user is refused unless given with --host.
 func (in *installer) resolveHost() error {
@@ -249,7 +250,7 @@ func (in *installer) resolveHost() error {
 		dir := in.env.HostDir(host)
 		theirs, err := core.ReadHostInfo(filepath.Join(dir, "host.json"))
 		if err == nil && host != in.env.Config.Host && !core.OwnsMirror(in.env.StateDir, dir) {
-			why = fmt.Sprintf(" (taken over from %s, last sync %s; if that install is still in use, give this one another name now: cx install --host NAME)",
+			why = fmt.Sprintf(" (taken over from %s, last sync %s; if that install is still in use, give this one another name now: claude-exchange install --host NAME)",
 				theirs.Describe(), core.FormatTime(theirs.LastSync))
 		}
 	case in.env.HostIsDefault:
@@ -316,7 +317,7 @@ func pickHost(env *core.Env) (host, why string) {
 			}
 		}
 		if same, _ := core.SameInstall(theirs, mine); err == nil && same && alike == "" {
-			alike = fmt.Sprintf("; if hosts/%s is this computer from before a new installation, take it back with: cx install --host %s", name, name)
+			alike = fmt.Sprintf("; if hosts/%s is this computer from before a new installation, take it back with: claude-exchange install --host %s", name, name)
 		}
 	}
 }
@@ -368,8 +369,8 @@ func (in *installer) writeConfig() error {
 func (in *installer) copyBinary() error {
 	pairs := [][2]string{{in.exe, in.env.LocalBin}}
 	if in.goos == "windows" && in.env.LocalBinW != "" {
-		src := shareBinary(in.env.ShareRoot, "cxw", in.goos, runtime.GOARCH)
-		if !core.Exists(src) { // a dry run of cx init, or an incomplete exchange
+		src := shareBinary(in.env.ShareRoot, programNameW, in.goos, runtime.GOARCH)
+		if !core.Exists(src) { // a dry run of claude-exchange init, or an incomplete exchange
 			if beside := filepath.Join(filepath.Dir(in.exe), filepath.Base(src)); core.Exists(beside) {
 				src = beside
 			}
@@ -379,7 +380,7 @@ func (in *installer) copyBinary() error {
 	for _, p := range pairs {
 		src, dst := p[0], p[1]
 		if !core.Exists(src) {
-			in.step("binary", "%s is missing on the exchange; the scheduled task needs it, copy it there and run cx install again", src)
+			in.step("binary", "%s is missing on the exchange; the scheduled task needs it, copy it there and run claude-exchange install again", src)
 			in.problems = append(in.problems, "binary")
 			continue
 		}
@@ -398,16 +399,23 @@ func (in *installer) copyBinary() error {
 }
 
 func (in *installer) copySkill() {
+	dir := skillDir(in.env)
+	if skillState(dir) == foreign {
+		in.fail("skill", fmt.Errorf("%s is not the skill of claude-exchange, so it is left alone; rename or move that folder, then run claude-exchange install again", dir))
+		return
+	}
 	src, from := skillSource(in.env)
-	n, err := syncFS(src, from, skillDir(in.env), in.opts.DryRun)
+	n, err := syncFS(src, from, dir, in.opts.DryRun)
 	switch {
 	case err != nil:
 		in.fail("skill", err)
+		return
 	case n == 0:
-		in.step("skill", "%s up to date", skillDir(in.env))
+		in.step("skill", "%s up to date", dir)
 	default:
-		in.step("skill", "%s %s (%s)", in.verb("installed to", "would install to"), skillDir(in.env), plural(n, "file changed", "files changed"))
+		in.step("skill", "%s %s (%s)", in.verb("installed to", "would install to"), dir, plural(n, "file changed", "files changed"))
 	}
+	in.removeSkillDir(formerSkillDir(in.env))
 }
 
 func plural(n int, one, many string) string {
@@ -419,7 +427,7 @@ func plural(n int, one, many string) string {
 
 func (in *installer) installHooks() {
 	path := filepath.Join(in.env.ClaudeDir, "settings.json")
-	res, err := updateSettings(path, in.env.LocalBin, in.goos, in.env.Now(), in.opts.DryRun)
+	res, err := updateSettings(path, in.env.LocalBin, in.goos, in.env.Now(), in.opts.DryRun, in.env.Programs()...)
 	switch {
 	case err != nil:
 		in.fail("hooks", err)
@@ -434,10 +442,30 @@ func (in *installer) installHooks() {
 	}
 }
 
+// registerMCP registers our MCP server, unless something else has its name,
+// and then removes the entry under the former name when that is ours.
 func (in *installer) registerMCP() {
 	manual := manualMCPCommand(in.env, in.goos)
-	if ok, _ := mcpRegistered(in.env.ClaudeJSON, in.env.LocalBin); ok {
+	read, err := readServers(in.env.ClaudeJSON)
+	if err != nil {
+		in.fail("mcp", fmt.Errorf("%v; when that is repaired, run claude-exchange install again", err))
+		return
+	}
+	// The file that the claude CLI changes is nearly always the same one.
+	written, err := readServers(claudeCLIJSON(in.env))
+	if err != nil {
+		in.fail("mcp", fmt.Errorf("%v; when that is repaired, run claude-exchange install again", err))
+		return
+	}
+	state, current := serverState(read, mcpName, in.env)
+	if current {
 		in.step("mcp", "server %q already registered at user scope", mcpName)
+		in.removeServer(written, formerMCPName)
+		return
+	}
+	there, _ := serverState(written, mcpName, in.env)
+	if state == foreign || there == foreign {
+		in.fail("mcp", fmt.Errorf("another MCP server is registered as %q; %s", mcpName, foreignMCPFix(in.env, in.goos)))
 		return
 	}
 	claude := findClaude(in.env.Home)
@@ -448,10 +476,16 @@ func (in *installer) registerMCP() {
 	}
 	if in.opts.DryRun {
 		in.step("mcp", "would run: %s", manual)
+		in.removeServer(written, formerMCPName)
 		return
 	}
 	run := in.claudeRunner()
-	_, _ = run(claude, mcpRemoveArgs()...) // fails when not registered yet
+	if there == mine { // with an earlier path of the program; add-json replaces nothing
+		if _, err := run(claude, mcpRemoveArgs(mcpName)...); err != nil {
+			in.fail("mcp", err)
+			return
+		}
+	}
 	if _, err := run(claude, mcpAddArgs(in.env.LocalBin)...); err != nil {
 		in.fail("mcp", fmt.Errorf("%v; run it by hand: %s", err, manual))
 		return
@@ -461,22 +495,50 @@ func (in *installer) registerMCP() {
 		msg += "; note: " + note
 	}
 	in.step("mcp", "%s", msg)
+	in.removeServer(written, formerMCPName)
 }
 
-// claudeRunner runs the claude CLI with CLAUDE_CONFIG_DIR set when cx uses
+// removeServer removes the MCP server name when servers, the entries that the
+// claude CLI would change, prove that it is ours. It reports whether there was
+// anything under that name.
+func (in *installer) removeServer(servers *ojson.Object, name string) bool {
+	switch state, _ := serverState(servers, name, in.env); state {
+	case absent:
+		return false
+	case foreign:
+		in.step("mcp", "server %q is not one of claude-exchange, so it is left alone; there is nothing to do", name)
+		return true
+	}
+	manual := manualMCPRemove(in.env, in.goos, name)
+	claude := findClaude(in.env.Home)
+	switch {
+	case claude == "":
+		in.step("mcp", "the claude command was not found; remove the server %q by running:\n           %s", name, manual)
+		in.problems = append(in.problems, "mcp")
+	case in.opts.DryRun:
+		in.step("mcp", "would run: %s", manual)
+	default:
+		if _, err := in.claudeRunner()(claude, mcpRemoveArgs(name)...); err != nil {
+			in.fail("mcp", err)
+		} else {
+			in.step("mcp", "removed server %q", name)
+		}
+	}
+	return true
+}
+
+// claudeRunner runs the claude CLI with CLAUDE_CONFIG_DIR set when claude-exchange uses
 // a Claude dir other than the default, so the server is registered in the
-// same .claude.json that cx and the sessions read.
+// same .claude.json that claude-exchange and the sessions read.
 func (in *installer) claudeRunner() Runner {
 	extra := claudeCLIEnv(in.env)
 	switch {
-	case len(extra) == 0:
-		return in.run
-	case in.opts.runEnv != nil:
+	case in.opts.runEnv != nil && len(extra) > 0:
 		return in.opts.runEnv(extra)
 	case in.opts.run != nil:
 		return in.run
 	}
-	return ExecRunnerEnv(extra)
+	return claudeExecRunner(extra)
 }
 
 func (in *installer) installScheduler() {
@@ -485,6 +547,10 @@ func (in *installer) installScheduler() {
 		args := schtasksCreateArgs(xmlPath)
 		if in.opts.DryRun {
 			in.step("scheduler", "would run: schtasks %s (a task that also runs on battery)", strings.Join(args, " "))
+			return
+		}
+		if taskState(in.run, in.env) == foreign {
+			in.fail("scheduler", fmt.Errorf("the scheduled task %s does not run claude-exchange, so it is left alone; rename or delete it, then run claude-exchange install again", taskName))
 			return
 		}
 		if err := core.AtomicWrite(xmlPath, taskXML(in.env.LocalBinW, in.env.Now(), in.env.HasRemote()), 0o644); err != nil {
@@ -506,6 +572,11 @@ func (in *installer) installScheduler() {
 		}
 	}
 	dir := systemdUnitDir(in.env)
+	if other := foreignUnits(dir, in.env); len(other) > 0 {
+		in.fail("scheduler", fmt.Errorf("%s, so nothing is changed there; rename or remove what is in the way, then run claude-exchange install again",
+			notOurUnits(other, dir)))
+		return
+	}
 	units := systemdUnits(in.env.LocalBin)
 	changed := 0
 	for _, name := range unitOrder {

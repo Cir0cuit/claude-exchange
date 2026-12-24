@@ -1,4 +1,4 @@
-// Package review is the page of `cx review`: one local page on which the
+// Package review is the page of `claude-exchange review`: one local page on which the
 // user answers a whole review at once, for the times the list is too long
 // for a prompt in the terminal.
 //
@@ -32,7 +32,7 @@ import (
 	"github.com/Cir0cuit/claude-exchange/internal/items"
 )
 
-// Exit codes of `cx review`.
+// Exit codes of `claude-exchange review`.
 const (
 	ExitOK        = 0 // the user answered, or there was nothing to review
 	ExitError     = 1
@@ -53,7 +53,7 @@ const maxNotesFile = 4 << 20
 // that still waits for its answer.
 const lockName = "review"
 
-// Options are the arguments of `cx review`.
+// Options are the arguments of `claude-exchange review`.
 type Options struct {
 	// NotesPath names a JSON file with the session's recommendations:
 	// {"<id>": {"note": "…", "suggest": "merge|adapt|decline|later",
@@ -153,11 +153,11 @@ type card struct {
 	N       int    // its number on the page
 	ID      string // the item id
 	Kind    string
-	Summary string // what it is, as in the list of exchange_diff
+	Summary string // what it is, as in the list of diff
 	Sources string // the hosts that have it
 	Source  string // the host whose text is shown
-	Notes   string // what cx noticed: what comes with it, paths of another OS, …
-	Why     string // why cx lists it
+	Notes   string // what claude-exchange noticed: what comes with it, paths of another OS, …
+	Why     string // why claude-exchange lists it
 
 	Note         string // the session's sentence
 	Suggest      string // the answer the session suggests; shown as text, never selected
@@ -324,7 +324,7 @@ func restLine(all []items.Item) string {
 		if hidden == 1 {
 			fits, brings = "it only fits", "it brings"
 		}
-		parts = append(parts, fmt.Sprintf("%d that cx left out because this host has its own version, %s another host, or %s nothing new", hidden, fits, brings))
+		parts = append(parts, fmt.Sprintf("%d that claude-exchange left out because this host has its own version, %s another host, or %s nothing new", hidden, fits, brings))
 	}
 	if len(parts) == 0 {
 		return ""
@@ -375,7 +375,7 @@ func render(env *core.Env, cards []*card, rest string, until time.Time, nonce st
 	return buf.Bytes(), nil
 }
 
-// Run is `cx review`: it shows the items to review on one local page, waits
+// Run is `claude-exchange review`: it shows the items to review on one local page, waits
 // for the user's answer and prints it. It returns the exit code.
 func Run(env *core.Env, opt Options, stdout io.Writer) int {
 	code, err := run(env, opt, stdout)
@@ -384,7 +384,7 @@ func Run(env *core.Env, opt Options, stdout io.Writer) int {
 		if errOut == nil {
 			errOut = stdout
 		}
-		fmt.Fprintf(errOut, "cx: %v\n", err)
+		fmt.Fprintf(errOut, "claude-exchange: %v\n", err)
 		return ExitError
 	}
 	return code
@@ -674,7 +674,7 @@ func finish(env *core.Env, cards []*card, answers map[string]string, stdout io.W
 		count(total, "item", "items"), approved, len(out.Declined), later)
 
 	if approved > 0 {
-		fmt.Fprintf(&b, "Approved by the user (%d). Apply these now without asking again, then record them in one call: exchange_decide merged=[the ids you applied].\n", approved)
+		fmt.Fprintf(&b, "Approved by the user (%d). Apply these now without asking again, then record them in one call: decide merged=[the ids you applied].\n", approved)
 		installs := false
 		for _, c := range cards {
 			var remarks []string
@@ -711,7 +711,7 @@ func finish(env *core.Env, cards []*card, answers map[string]string, stdout io.W
 
 	switch {
 	case recordErr != nil && len(record) > 0:
-		fmt.Fprintf(&b, "Not recorded: %v. Record these yourself in one call: exchange_decide%s%s.\n", recordErr,
+		fmt.Fprintf(&b, "Not recorded: %v. Record these yourself in one call: decide%s%s.\n", recordErr,
 			listArg("declined", out.Declined), listArg("later", append(append([]string{}, out.Later...), out.Unanswered...)))
 	case recordErr != nil:
 		fmt.Fprintf(&b, "The items could not be checked again: %v.\n", recordErr)
@@ -727,7 +727,7 @@ func finish(env *core.Env, cards []*card, answers map[string]string, stdout io.W
 	if len(out.Changed) == 0 {
 		b.WriteString("Changed while the page was open, not recorded: none.\n")
 	} else {
-		fmt.Fprintf(&b, "Changed while the page was open, not recorded and not approved (%d): %s. Look at them again with exchange_diff.\n",
+		fmt.Fprintf(&b, "Changed while the page was open, not recorded and not approved (%d): %s. Look at them again with the diff tool.\n",
 			len(out.Changed), strings.Join(printable(out.Changed), ", "))
 	}
 	if fileErr != nil {
@@ -738,7 +738,7 @@ func finish(env *core.Env, cards []*card, answers map[string]string, stdout io.W
 	io.WriteString(stdout, b.String())
 }
 
-// listArg writes one list argument of exchange_decide, "" for an empty list.
+// listArg writes one list argument of decide, "" for an empty list.
 func listArg(name string, ids []string) string {
 	if len(ids) == 0 {
 		return ""

@@ -206,7 +206,7 @@ func toolDest(toolDir, src, dest string, srcIsDir bool) (string, error) {
 		}
 	}
 	if parts[0] == prevDir || (len(parts) == 1 && strings.EqualFold(parts[0], toolManifest)) {
-		return "", fmt.Errorf("destination %q is reserved for cx", dest)
+		return "", fmt.Errorf("destination %q is reserved for claude-exchange", dest)
 	}
 	p := filepath.Join(toolDir, clean)
 	if !core.InsideDir(toolDir, p) {

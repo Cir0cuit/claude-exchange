@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a release of cx, or deploy a build to the exchange.
+# Build a release of claude-exchange, or deploy a build to the exchange.
 #
 #   ./build.sh [VERSION]            build into ./dist (VERSION defaults to 1.4.0-dev.YYYYMMDDHHMM):
 #                                   the folder claude-exchange, the same as .tar.gz and .zip,
@@ -16,7 +16,7 @@ export LC_ALL=C
 cd "$(dirname "$(readlink -f "$0")")"
 
 RELEASE=dist/claude-exchange
-PROGRAMS=(cx-linux-amd64 cx-linux-arm64 cx-windows-amd64.exe cxw-windows-amd64.exe)
+PROGRAMS=(claude-exchange-linux-amd64 claude-exchange-linux-arm64 claude-exchange-windows-amd64.exe claude-exchangew-windows-amd64.exe)
 
 # A missing document never fails a build.
 DOCUMENTS=(README.md docs/INSTALL.md LICENSE)
@@ -39,7 +39,7 @@ source_time() {
 
 # program OUTPUT GOOS GOARCH [LDFLAGS] builds one program into the release.
 program() {
-    GOOS=$2 GOARCH=$3 "$go" build -trimpath -buildvcs=false -ldflags "$ldflags${4:+ $4}" -o "$RELEASE/$1" ./cmd/cx
+    GOOS=$2 GOARCH=$3 "$go" build -trimpath -buildvcs=false -ldflags "$ldflags${4:+ $4}" -o "$RELEASE/$1" ./cmd/claude-exchange
 }
 
 build() {
@@ -60,12 +60,12 @@ build() {
     rm -f dist/claude-exchange*.tar.gz dist/claude-exchange*.zip dist/SHA256SUMS
     mkdir -p "$RELEASE/skill"
 
-    echo "Building cx $version with $("$go" version)"
-    program cx-linux-amd64 linux amd64
-    program cx-linux-arm64 linux arm64
-    program cx-windows-amd64.exe windows amd64
-    program cxw-windows-amd64.exe windows amd64 -H=windowsgui
-    cp -R skill/exchange "$RELEASE/skill/exchange"
+    echo "Building claude-exchange $version with $("$go" version)"
+    program claude-exchange-linux-amd64 linux amd64
+    program claude-exchange-linux-arm64 linux arm64
+    program claude-exchange-windows-amd64.exe windows amd64
+    program claude-exchangew-windows-amd64.exe windows amd64 -H=windowsgui
+    cp -R skill/claude-exchange "$RELEASE/skill/claude-exchange"
     local doc
     for doc in "${DOCUMENTS[@]}"; do
         if [[ -f $doc ]]; then
@@ -116,20 +116,20 @@ replace_dir() {
 # native names the program of the release that runs on this computer.
 native() {
     case $(uname -s)/$(uname -m) in
-    Linux/x86_64) echo cx-linux-amd64 ;;
-    Linux/aarch64) echo cx-linux-arm64 ;;
-    MINGW*/x86_64 | MSYS*/x86_64) echo cx-windows-amd64.exe ;;
-    *) die "cx is not built for this computer ($(uname -s)/$(uname -m)); deploy from another one" ;;
+    Linux/x86_64) echo claude-exchange-linux-amd64 ;;
+    Linux/aarch64) echo claude-exchange-linux-arm64 ;;
+    MINGW*/x86_64 | MSYS*/x86_64) echo claude-exchange-windows-amd64.exe ;;
+    *) die "claude-exchange is not built for this computer ($(uname -s)/$(uname -m)); deploy from another one" ;;
     esac
 }
 
 deploy() {
-    local share=${1:-} cx
+    local share=${1:-} program
     [[ -n $share ]] || die "usage: ./build.sh deploy SHARE_ROOT"
     [[ -f $share/.cx-root ]] || die "$share has no .cx-root file, so it is not a share root; refusing to deploy there"
     share=$(cd "$share" && pwd)
     [[ -f $RELEASE/VERSION ]] || die "$RELEASE/VERSION is missing: run ./build.sh first"
-    cx=$RELEASE/$(native)
+    program=$RELEASE/$(native)
 
     snap=$(mktemp -d)
     trap 'rm -rf "$snap"' EXIT
@@ -143,7 +143,7 @@ deploy() {
     echo "source:    $share/src"
 
     # Everything else, with bin/VERSION last (internal/install/deploy.go).
-    CX_SHARE=$share "$cx" deploy
+    CLAUDE_EXCHANGE_SHARE=$share "$program" deploy
 }
 
 case ${1:-} in

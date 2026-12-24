@@ -140,7 +140,7 @@ func memoryPages(rows []memoryRow) []string {
 
 // memoryList prints the memory notes of other hosts that are still to sort,
 // one page at a time. Nobody is asked about them: the model sorts them and
-// saves what holds on every host. showAll also lists the notes cx left out.
+// saves what holds on every host. showAll also lists the notes claude-exchange left out.
 func memoryList(f items.Filter, all []items.Item, showAll bool, page int) (string, error) {
 	var rows []memoryRow
 	toSort, later, hidden := 0, 0, 0
@@ -194,27 +194,27 @@ func memoryList(f items.Filter, all []items.Item, showAll bool, page int) (strin
 	var b strings.Builder
 	switch {
 	case toSort == 0 && later > 0:
-		fmt.Fprintf(&b, "No memory notes of %s to sort%s. The ones left for later are listed here: when you have sorted them, record them with exchange_decide kind=memory, as before.", who, left)
+		fmt.Fprintf(&b, "No memory notes of %s to sort%s. The ones left for later are listed here: when you have sorted them, record them with decide kind=memory, as before.", who, left)
 	case toSort == 0:
 		fmt.Fprintf(&b, "No memory notes of %s to sort%s.", who, left)
 	case len(f.Hosts) > 0:
-		fmt.Fprintf(&b, "%s of %s to sort%s. Do not ask the user about them: save what holds on every host with exchange_remember, then record them in one call: exchange_decide kind=memory merged=[ids you saved] declined=[the other ids]. Do not use rest for this list: rest also covers the notes of the hosts this list leaves out.",
+		fmt.Fprintf(&b, "%s of %s to sort%s. Do not ask the user about them: save what holds on every host with the remember tool, then record them in one call: decide kind=memory merged=[ids you saved] declined=[the other ids]. Do not use rest for this list: rest also covers the notes of the hosts this list leaves out.",
 			plural(toSort, "memory note", "memory notes"), who, left)
 	default:
-		fmt.Fprintf(&b, "%s of %s to sort%s. Do not ask the user about them: save what holds on every host with exchange_remember, then record all of them in one call: exchange_decide kind=memory merged=[ids you saved] rest=declined.",
+		fmt.Fprintf(&b, "%s of %s to sort%s. Do not ask the user about them: save what holds on every host with the remember tool, then record all of them in one call: decide kind=memory merged=[ids you saved] rest=declined.",
 			plural(toSort, "memory note", "memory notes"), who, left)
 	}
 	b.WriteString("\n")
 	if len(pages) == 0 {
 		return b.String(), nil
 	}
-	b.WriteString("Each line: id [type] description. One note in full: exchange_diff item=<id>; its file is in the folder named above it.\n\n")
+	b.WriteString("Each line: id [type] description. One note in full: diff item=<id>; its file is in the folder named above it.\n\n")
 	b.WriteString(pages[page-1])
 	if len(pages) > 1 {
 		if page == len(pages) {
 			fmt.Fprintf(&b, "[page %d of %d; this is the last page]\n", page, len(pages))
 		} else {
-			next := "exchange_diff kind=memory"
+			next := "diff kind=memory"
 			if len(f.Hosts) > 0 {
 				next += " host=" + strings.Join(f.Hosts, ",")
 			}

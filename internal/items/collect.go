@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/Cir0cuit/claude-exchange/internal/core"
 	"github.com/Cir0cuit/claude-exchange/internal/core/frontmatter"
 	"github.com/Cir0cuit/claude-exchange/internal/core/ojson"
+	"github.com/Cir0cuit/claude-exchange/internal/ours"
 )
 
 // side is one host's data: the live Claude dir for this host, the mirror
@@ -367,7 +369,7 @@ func settingEntries(s side) ([]entry, error) {
 				}
 				for _, hook := range list {
 					class := ""
-					if isOwnHook(hook) {
+					if isOwnHook(hook, s.env.Programs()) {
 						class = ClassToolInjected
 					}
 					add("hooks."+event+"."+canonHash(hook)[:8], hook, class)
@@ -380,14 +382,17 @@ func settingEntries(s side) ([]entry, error) {
 	return out, nil
 }
 
-// isOwnHook recognises the session hooks that cx install adds on every host.
-func isOwnHook(v any) bool {
-	data, err := ojson.MarshalCompact(v)
-	if err != nil {
-		return false
+// isOwnHook recognises the session hooks that claude-exchange install adds on
+// every host. known are the paths of the program on this one.
+func isOwnHook(v any, known []string) bool {
+	group, _ := v.(*ojson.Object)
+	hooks := group.Array("hooks")
+	for _, h := range hooks {
+		if hook, _ := h.(*ojson.Object); !ours.HookCommand(hook.String("command"), known...) {
+			return false
+		}
 	}
-	s := string(data)
-	return strings.Contains(s, "claude-exchange") && strings.Contains(s, " hook session-")
+	return len(hooks) > 0
 }
 
 func skillEntries(s side) ([]entry, error) {
@@ -532,9 +537,9 @@ func skillEntry(s side, name, dir string) (entry, error) {
 	switch {
 	case s.shared.IsBlocked(name):
 		e.class = ClassBanned
-	case e.class == "" && name == "exchange":
+	case e.class == "" && slices.Contains(ours.Names, name) && ours.Skill(e.text):
 		e.class = ClassToolInjected
-		e.note = "installed by cx itself"
+		e.note = "installed by claude-exchange itself"
 	}
 	if abs {
 		e.note = joinNotes(e.note, "files mention C:\\, C:/ or /home/ paths")
@@ -986,9 +991,9 @@ func mcpEntries(s side) ([]entry, error) {
 		}
 	}
 	for i := range out {
-		if out[i].key == "exchange" {
+		if def, _ := out[i].val.(*ojson.Object); slices.Contains(ours.Names, out[i].key) && ours.Server(def, s.env.Programs()...) {
 			out[i].class = ClassToolInjected
-			out[i].note = joinNotes("registered by cx install", out[i].note)
+			out[i].note = joinNotes("registered by claude-exchange install", out[i].note)
 		}
 	}
 	return out, nil

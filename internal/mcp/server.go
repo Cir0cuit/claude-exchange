@@ -1,4 +1,4 @@
-// Package mcp is the stdio MCP server of cx (DESIGN §9): newline-delimited
+// Package mcp is the stdio MCP server of claude-exchange (DESIGN §9): newline-delimited
 // JSON-RPC 2.0 on stdin/stdout, handled one request at a time. While idle
 // it is blocked in a read: no timers, no goroutines.
 package mcp
@@ -96,7 +96,7 @@ func writeMessage(w *bufio.Writer, resp any) error {
 
 func (s *Server) logf(format string, a ...any) {
 	if s.Log != nil {
-		fmt.Fprintf(s.Log, "cx mcp: "+format+"\n", a...)
+		fmt.Fprintf(s.Log, "claude-exchange mcp: "+format+"\n", a...)
 	}
 }
 
@@ -272,7 +272,7 @@ func (s *Server) callTool(params json.RawMessage) (any, *rpcError) {
 	}
 	env, err := s.load()
 	if err != nil {
-		return textResult(core.Truncate("cx cannot load its configuration: "+err.Error(), app.MaxOutput), true), nil
+		return textResult(core.Truncate("claude-exchange cannot load its configuration: "+err.Error(), app.MaxOutput), true), nil
 	}
 	text, err := app.Call(env, p.Name, args)
 	if errors.Is(err, app.ErrUnknownTool) {

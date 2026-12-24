@@ -40,7 +40,7 @@ func gatherNews(env *core.Env, seen seenFile) *news {
 	if sum, err := items.Pending(env); err == nil {
 		n.pending = sum
 	}
-	// The memory notes counted are the ones exchange_diff kind=memory lists
+	// The memory notes counted are the ones diff kind=memory lists
 	// and that are not decided yet: a note identical to a shared memory,
 	// one that belongs to a single project, or one already declined, is no
 	// news.
@@ -306,7 +306,7 @@ func (n *news) newsLine() string {
 		return ""
 	}
 	return "New from other hosts since this host last looked: " + strings.Join(parts, "; ") +
-		". Mention this to the user once, in one line; /exchange handles it in one grouped prompt and applies nothing without the user's approval."
+		". Mention this to the user once, in one line; /claude-exchange handles it in one grouped prompt and applies nothing without the user's approval."
 }
 
 // reminderLine repeats open handoffs and inbox entries, which are tasks
@@ -317,5 +317,5 @@ func (n *news) reminderLine() string {
 		return ""
 	}
 	return "Waiting for this host: " + strings.Join(parts, "; ") +
-		". Mention this to the user; handle it with exchange_handoff / exchange_inbox."
+		". Mention this to the user; handle it with the claude-exchange tools handoff and inbox."
 }

@@ -171,7 +171,7 @@ func TestForeignJSON(t *testing.T) {
 	}{
 		{"hook running PowerShell", `{"matcher": "x", "hooks": [{"type": "command", "command": "pwsh -NoProfile -File ensure.ps1 -Name a"}]}`, true, false},
 		{"hook with a drive path", `{"hooks": [{"type": "command", "command": "python -X utf8 \"C:/Users/wu/.claude/skills/gauge/gate.py\""}]}`, true, false},
-		{"hook with a quoted .exe", `{"hooks": [{"type": "command", "command": "\"tools/cx.exe\" hook session-start"}]}`, true, false},
+		{"hook with a quoted .exe", `{"hooks": [{"type": "command", "command": "\"tools/claude-exchange.exe\" hook session-start"}]}`, true, false},
 		{"hook with a home path", `{"hooks": [{"type": "command", "command": "python3 /home/u/.claude/skills/gauge/gate.py"}]}`, false, true},
 		{"hook that runs anywhere", `{"matcher": "Bash", "hooks": [{"type": "command", "command": "histlog hook claude-code"}]}`, false, false},
 		{"MCP through cmd /c", `{"command": "run-mcp", "args": ["--", "cmd", "/c", "npx", "mcp-x"]}`, true, false},

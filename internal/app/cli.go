@@ -15,18 +15,18 @@ var ErrHelp = errors.New("help requested")
 
 // commands maps CLI command names to tool names (DESIGN §8).
 var commands = []struct{ cmd, tool string }{
-	{"status", "exchange_status"},
-	{"sync", "exchange_sync"},
-	{"diff", "exchange_diff"},
-	{"decide", "exchange_decide"},
-	{"search", "exchange_search"},
-	{"sessions", "exchange_sessions"},
-	{"transcript", "exchange_transcript"},
-	{"remember", "exchange_remember"},
-	{"tools", "exchange_tools"},
-	{"tool-save", "exchange_tool_save"},
-	{"handoff", "exchange_handoff"},
-	{"inbox", "exchange_inbox"},
+	{"status", "status"},
+	{"sync", "sync"},
+	{"diff", "diff"},
+	{"decide", "decide"},
+	{"search", "search"},
+	{"sessions", "sessions"},
+	{"transcript", "transcript"},
+	{"remember", "remember"},
+	{"tools", "tools"},
+	{"tool-save", "tool_save"},
+	{"handoff", "handoff"},
+	{"inbox", "inbox"},
 }
 
 // ToolForCommand returns the tool behind a CLI command such as "search".
@@ -86,8 +86,8 @@ func ParseCLI(toolName string, argv []string) (CLIArgs, error) {
 		case "help":
 			return res, ErrHelp
 		case "quiet", "wait":
-			if toolName != "exchange_sync" {
-				return res, fmt.Errorf("--%s is only for cx sync", key)
+			if toolName != "sync" {
+				return res, fmt.Errorf("--%s is only for claude-exchange sync", key)
 			}
 			if key == "quiet" {
 				res.Quiet = true
@@ -114,7 +114,7 @@ func ParseCLI(toolName string, argv []string) (CLIArgs, error) {
 		}
 		prop := schema.Properties[key]
 		if prop == nil {
-			return res, fmt.Errorf("unknown option --%s for cx %s; options: %s", strings.ReplaceAll(key, "_", "-"), commandFor(toolName), optionList(schema))
+			return res, fmt.Errorf("unknown option --%s for claude-exchange %s; options: %s", strings.ReplaceAll(key, "_", "-"), commandFor(toolName), optionList(schema))
 		}
 		if prop.Type == "boolean" && !hasVal {
 			if i+1 < len(argv) && (argv[i+1] == "true" || argv[i+1] == "false") {
@@ -153,7 +153,7 @@ func ParseCLI(toolName string, argv []string) (CLIArgs, error) {
 			if len(p.Enum) > 0 {
 				what = "one of " + strings.Join(p.Enum, ", ")
 			}
-			return res, fmt.Errorf("cx %s needs --%s (%s)", commandFor(toolName), strings.ReplaceAll(k, "_", "-"), what)
+			return res, fmt.Errorf("claude-exchange %s needs --%s (%s)", commandFor(toolName), strings.ReplaceAll(k, "_", "-"), what)
 		}
 	}
 	return res, nil
@@ -174,13 +174,13 @@ func absolutePaths(toolName string, a map[string]any) {
 		return v
 	}
 	switch toolName {
-	case "exchange_inbox":
+	case "inbox":
 		if list, ok := a["paths"].([]any); ok {
 			for i := range list {
 				list[i] = abs(list[i])
 			}
 		}
-	case "exchange_tool_save":
+	case "tool_save":
 		if list, ok := a["files"].([]any); ok {
 			for _, f := range list {
 				if m, ok := f.(map[string]any); ok {
@@ -199,7 +199,7 @@ func placePositional(t *tool, schema *Prop, words []string, out map[string]any) 
 				out[slots[n-1]] = append(out[slots[n-1]].([]any), w)
 				continue
 			}
-			return fmt.Errorf("unexpected argument %q for cx %s; pass values as --key value (options: %s)", w, commandFor(t.name), optionList(schema))
+			return fmt.Errorf("unexpected argument %q for claude-exchange %s; pass values as --key value (options: %s)", w, commandFor(t.name), optionList(schema))
 		}
 		key := slots[i]
 		if _, set := out[key]; set {
@@ -303,7 +303,7 @@ func Usage(toolName string) string {
 	}
 	schema := t.schema()
 	var b strings.Builder
-	fmt.Fprintf(&b, "cx %s", commandFor(toolName))
+	fmt.Fprintf(&b, "claude-exchange %s", commandFor(toolName))
 	for _, p := range t.positional {
 		fmt.Fprintf(&b, " [%s]", strings.ToUpper(p))
 	}
@@ -330,7 +330,7 @@ func Usage(toolName string) string {
 		}
 		b.WriteString("\n")
 	}
-	if toolName == "exchange_sync" {
+	if toolName == "sync" {
 		b.WriteString("  --quiet: print nothing unless there is an error; an exchange that is not available is no error then\n")
 		b.WriteString("  --wait: for logout: when another sync is running, wait for it and then sync, a minute in all\n")
 	}

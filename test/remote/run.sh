@@ -15,9 +15,9 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 GO=${GO:-go}
-ID=cx-remote-test-$$
+ID=claude-exchange-remote-test-$$
 BASE=docker.io/library/alpine:latest
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/cx-remote.XXXXXX")
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/claude-exchange-remote.XXXXXX")
 VARIANTS=("$@")
 [ $# -gt 0 ] || VARIANTS=(rsync scp oldscp fish)
 
@@ -43,11 +43,11 @@ echo "building the programs and the image"
 release() {
 	local dir=$TMP/releases/$1 p
 	mkdir -p "$dir/skill"
-	for p in cx-linux-amd64 cx-linux-arm64 cx-windows-amd64.exe cxw-windows-amd64.exe; do echo "$p $2" >"$dir/$p"; done
-	rm "$dir/cx-linux-$("$GO" env GOARCH)"
+	for p in claude-exchange-linux-amd64 claude-exchange-linux-arm64 claude-exchange-windows-amd64.exe claude-exchangew-windows-amd64.exe; do echo "$p $2" >"$dir/$p"; done
+	rm "$dir/claude-exchange-linux-$("$GO" env GOARCH)"
 	(cd "$REPO" && CGO_ENABLED=0 "$GO" build -ldflags "-X github.com/Cir0cuit/claude-exchange/internal/core.Version=$2" \
-		-o "$dir/cx-linux-$("$GO" env GOARCH)" ./cmd/cx)
-	cp -R "$REPO/skill/exchange" "$dir/skill/"
+		-o "$dir/claude-exchange-linux-$("$GO" env GOARCH)" ./cmd/claude-exchange)
+	cp -R "$REPO/skill/claude-exchange" "$dir/skill/"
 	echo "$2" >"$dir/VERSION"
 }
 release old 9.1.0
@@ -118,7 +118,7 @@ test_variant() {
 	esac
 	local failed=0
 	unit() {
-		(cd "$REPO/internal/remote" && CX_SSH_CONFIG="$TMP/ssh files/$v/config" CX_REMOTE_TEST="$path" CX_REMOTE_TEST_METHODS="$methods" \
+		(cd "$REPO/internal/remote" && CLAUDE_EXCHANGE_SSH_CONFIG="$TMP/ssh files/$v/config" CLAUDE_EXCHANGE_REMOTE_TEST="$path" CLAUDE_EXCHANGE_REMOTE_TEST_METHODS="$methods" \
 			TMPDIR="$TMP" "$TMP/remote.test" -test.run "^TestRealServer\$/./$1" -test.v -test.timeout 5m) >>"$TMP/$v.log" 2>&1 || failed=1
 	}
 	unit '^(errors|sync)$'

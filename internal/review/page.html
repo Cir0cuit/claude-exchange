@@ -30,7 +30,7 @@ article.set{border-left-color:var(--acc)}
 .rec{margin:4px 0 0;max-width:90ch}
 .rec .tag{font-weight:600}
 .all{margin:8px 0 0}
-.cx{margin:4px 0 0;color:var(--mut);font-size:12px;overflow-wrap:anywhere}
+.about{margin:4px 0 0;color:var(--mut);font-size:12px;overflow-wrap:anywhere}
 .opts{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
 .o{position:relative}
 .o input{position:absolute;opacity:0;width:1px;height:1px}
@@ -92,9 +92,9 @@ An item without an answer also stays undecided; it is never declined for you.</p
 </div>
 </div>
 {{- if .Notes}}
-<p class="cx">{{.Notes}}</p>{{end}}
+<p class="about">{{.Notes}}</p>{{end}}
 <details><summary>Details</summary>
-<p>Its name in cx: <code>{{.ID}}</code>. Why it is listed: {{.Why}}.</p>
+<p>Its name in claude-exchange: <code>{{.ID}}</code>. Why it is listed: {{.Why}}.</p>
 {{- if .Parts}}
 <p>Comes with it, and is decided together with it:</p>
 <ul>{{range .Parts}}<li>{{.Title}}{{if .ExistsHere}} (this host has its own){{end}}</li>{{end}}</ul>{{end}}

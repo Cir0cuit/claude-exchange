@@ -3,7 +3,7 @@
 Connects the Claude Code installs on all your computers and operating systems. A session on one of them can search
 the conversations of the others, take over their setup, continue their work, and use the same memory and tools.
 
-It is one program, `cx`: an MCP server for Claude Code, session hooks and a command line, with the skill `/exchange`.
+It is one program: an MCP server for Claude Code, session hooks and a command line, with the skill `/claude-exchange`.
 It runs on Linux (x86-64 and ARM64) and Windows (x86-64). There is no cloud service and no account.
 
 A *host* is one Claude Code install, for example `fedora`, `windows` or `workstation`. The *exchange* is the folder
@@ -13,9 +13,9 @@ that connects them.
 
 - **Find earlier work.** Search the transcripts, history, notes and tools of every host, and read a session of
   another host.
-- **Compare setups.** `/exchange` lists what the other hosts have and this one lacks: `CLAUDE.md` rules, settings,
-  skills, agents, commands, plugins, MCP servers and hooks. You answer one grouped question; only what you approve is
-  applied. What you do not answer stays open.
+- **Compare setups.** `/claude-exchange` lists what the other hosts have and this one lacks: `CLAUDE.md` rules,
+  settings, skills, agents, commands, plugins, MCP servers and hooks. You answer one grouped question; only what you
+  approve is applied. What you do not answer stays open.
 - **Hand work over.** Leave a task brief or files for another host. Its next session mentions them.
 - **Share notes and scripts.** Shared notes are listed at the start of every session on every host. Scripts are
   stored with how to run them and what they need.
@@ -26,7 +26,7 @@ that connects them.
 - **A folder every host can reach**: a partition that the operating systems of one computer share, or a mounted
   network share (SMB, NFS).
 - **A folder on a server over SSH**: a NAS, a home server or a rented one. Each host works on a local copy, so
-  everything also works offline. `cx` syncs with rsync, or with scp where rsync is missing. The server needs an SSH
+  everything also works offline. A sync uses rsync, or scp where rsync is missing. The server needs an SSH
   login with a key; nothing is installed there.
 - **Both**: the operating systems of one computer share a partition that is also synced with the server, where other
   computers join.
@@ -49,34 +49,35 @@ Windows (PowerShell):
 curl.exe -LO https://github.com/Cir0cuit/claude-exchange/releases/latest/download/claude-exchange.zip; tar -xf claude-exchange.zip; cd claude-exchange
 ```
 
-The program is `./cx-linux-amd64`, on ARM64 `./cx-linux-arm64`, on Windows `.\cx-windows-amd64.exe`. Use the one for
-your system below.
+The program is `./claude-exchange-linux-amd64`, on ARM64 `./claude-exchange-linux-arm64`, on Windows
+`.\claude-exchange-windows-amd64.exe`. Use the one for your system below.
 
 **2. Create the exchange on the first host**, in a folder or on a server:
 
 ```bash
-./cx-linux-amd64 init --share /mnt/data/claude-exchange
+./claude-exchange-linux-amd64 init --share /mnt/data/claude-exchange
 ```
 
 ```bash
-./cx-linux-amd64 init --remote nas:/share/claude-exchange
+./claude-exchange-linux-amd64 init --remote nas:/share/claude-exchange
 ```
 
 **3. Join from every other host**, the same way:
 
 ```bash
-./cx-linux-amd64 install --share /mnt/data/claude-exchange
+./claude-exchange-linux-amd64 install --share /mnt/data/claude-exchange
 ```
 
 ```bash
-./cx-linux-amd64 install --remote nas:/share/claude-exchange
+./claude-exchange-linux-amd64 install --remote nas:/share/claude-exchange
 ```
 
-**4. Restart Claude Code** and run `/exchange` for the first comparison.
+**4. Restart Claude Code** and run `/claude-exchange` for the first comparison.
 
-`init` and `install` add the skill, two session hooks in `settings.json` (with a backup), the MCP server `exchange`
-and a sync every 15 minutes. `--dry-run` shows that without changing anything. [INSTALL.md](https://github.com/Cir0cuit/claude-exchange/blob/main/docs/INSTALL.md) has the
-options, a shared partition step by step, and what to do when something does not work.
+`init` and `install` add the skill, two session hooks in `settings.json` (with a backup), the MCP server
+`claude-exchange` and a sync every 15 minutes. `--dry-run` shows that without changing anything.
+[INSTALL.md](https://github.com/Cir0cuit/claude-exchange/blob/main/docs/INSTALL.md) has the options, a shared partition
+step by step, and what to do when something does not work.
 
 ## Who must be trusted
 
@@ -105,21 +106,22 @@ folders. More can be left out with `skip` in `exchange.json` on the exchange.
 - A sync runs when a session starts and ends and every 15 minutes, through a systemd user timer or a Windows
   scheduled task. There is no background service.
 - When two hosts change the same shared note between two syncs with a server, the later version is used and the other
-  one is kept in `.conflicts/`. `/exchange` helps to settle it.
-- To update every host, unpack a new release on one and run `./cx-linux-amd64 deploy` in it.
+  one is kept in `.conflicts/`. `/claude-exchange` helps to settle it.
+- To update every host, unpack a new release on one and run `./claude-exchange-linux-amd64 deploy` in it.
 
 ## Commands
 
-The installed program is `~/.local/share/claude-exchange/cx`, on Windows `%LOCALAPPDATA%\claude-exchange\cx.exe`.
+The installer does not change your PATH. The program is `~/.local/share/claude-exchange/claude-exchange`, on Windows
+`%LOCALAPPDATA%\claude-exchange\claude-exchange.exe`.
 
-- `cx status`: hosts, last sync, server, what waits for you
-- `cx sync`: sync now
-- `cx search TEXT`: search transcripts, history, notes and tools
-- `cx diff`: what differs between the hosts
-- `cx review`: answer a long comparison on a local page in the browser
-- `cx doctor`: check the setup and say how to repair it
-- `cx uninstall`: remove cx from this host; the exchange stays
-- `cx help`: all commands
+- `claude-exchange status`: hosts, last sync, server, what waits for you
+- `claude-exchange sync`: sync now
+- `claude-exchange search TEXT`: search transcripts, history, notes and tools
+- `claude-exchange diff`: what differs between the hosts
+- `claude-exchange review`: answer a long comparison on a local page in the browser
+- `claude-exchange doctor`: check the setup and say how to repair it
+- `claude-exchange uninstall`: remove it from this host; the exchange stays
+- `claude-exchange help`: all commands
 
 ## Build from source
 

@@ -45,8 +45,8 @@ shift
 	write(t, mode, "up\n")
 	write(t, filepath.Join(root, core.MarkerFile), "1")
 	t.Setenv("PATH", dir)
-	t.Setenv("CX_REMOTE", "nas:"+root)
-	t.Setenv("CX_SSH_CONFIG", "")
+	t.Setenv("CLAUDE_EXCHANGE_REMOTE", "nas:"+root)
+	t.Setenv("CLAUDE_EXCHANGE_SSH_CONFIG", "")
 	return f, root, mode
 }
 
@@ -56,7 +56,7 @@ func TestSyncWithServer(t *testing.T) {
 	write(t, filepath.Join(f.share, "memory", "a.md"), "a\n")
 	host := f.env().Host
 
-	out, err := Call(f.env(), "exchange_sync", nil)
+	out, err := Call(f.env(), "sync", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestSyncWithServer(t *testing.T) {
 	}
 	status := func() string {
 		t.Helper()
-		s, err := Call(f.env(), "exchange_status", nil)
+		s, err := Call(f.env(), "status", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -87,7 +87,7 @@ func TestSyncWithServer(t *testing.T) {
 	// local never connects.
 	calls := filepath.Join(filepath.Dir(mode), "calls")
 	before, _ := os.ReadFile(calls)
-	if out, err = Call(f.env(), "exchange_sync", map[string]any{"local": true}); err != nil || strings.Contains(out, "server") {
+	if out, err = Call(f.env(), "sync", map[string]any{"local": true}); err != nil || strings.Contains(out, "server") {
 		t.Errorf("local: %v\n%s", err, out)
 	}
 	if after, _ := os.ReadFile(calls); len(after) != len(before) {
@@ -118,7 +118,7 @@ func TestSyncWithServer(t *testing.T) {
 
 	// A conflict is listed until it is settled.
 	write(t, filepath.Join(f.share, ".conflicts", "memory", "a.md.server.20260102-030405"), "other\n")
-	if _, err := Call(f.env(), "exchange_sync", nil); err != nil {
+	if _, err := Call(f.env(), "sync", nil); err != nil {
 		t.Fatal(err)
 	}
 	wantContains(t, status(), "1 file was changed on two hosts at once", "- changed on two hosts: memory/a.md; the other version: ")
@@ -140,32 +140,32 @@ func TestSyncWithSilentServer(t *testing.T) {
 // Without a server nothing changes: no ssh, and a missing exchange is an error.
 func TestSyncWithoutServer(t *testing.T) {
 	f, _, mode := serverFixture(t)
-	t.Setenv("CX_REMOTE", "")
-	out, err := Call(f.env(), "exchange_sync", nil)
+	t.Setenv("CLAUDE_EXCHANGE_REMOTE", "")
+	out, err := Call(f.env(), "sync", nil)
 	if err != nil || strings.Contains(out, "server") {
 		t.Errorf("%v\n%s", err, out)
 	}
 	if core.Exists(filepath.Join(filepath.Dir(mode), "calls")) {
 		t.Error("ssh was started")
 	}
-	t.Setenv("CX_SHARE", filepath.Join(t.TempDir(), "none"))
-	if _, err := Call(f.env(), "exchange_sync", nil); !errors.Is(err, core.ErrShareUnavailable) {
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", filepath.Join(t.TempDir(), "none"))
+	if _, err := Call(f.env(), "sync", nil); !errors.Is(err, core.ErrShareUnavailable) {
 		t.Errorf("missing exchange: %v", err)
 	}
 
 	// A server address that cannot be used stops only the server part.
-	t.Setenv("CX_SHARE", f.share)
-	t.Setenv("CX_REMOTE", "nas")
-	out, err = Call(f.env(), "exchange_sync", nil)
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", f.share)
+	t.Setenv("CLAUDE_EXCHANGE_REMOTE", "nas")
+	out, err = Call(f.env(), "sync", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	wantContains(t, out, "Synced ", "the server address \"nas\" cannot be used")
 }
 
-// The schema of exchange_sync names local, which the command line takes too.
+// The schema of sync names local, which the command line takes too.
 func TestSyncLocalOption(t *testing.T) {
-	c, err := ParseCLI("exchange_sync", []string{"--local", "--quiet"})
+	c, err := ParseCLI("sync", []string{"--local", "--quiet"})
 	if err != nil || c.Args["local"] != true || !c.Quiet {
 		data, _ := json.Marshal(c)
 		t.Errorf("%s, %v", data, err)

@@ -41,7 +41,7 @@ func realHookDeps() hookDeps {
 	return hookDeps{spawn: core.SpawnDetached, exe: exe, goos: runtime.GOOS, arch: runtime.GOARCH}
 }
 
-// HookSessionStart handles `cx hook session-start`: it prints the digest for
+// HookSessionStart handles `claude-exchange hook session-start`: it prints the digest for
 // the hook's source, starts a detached sync unless one ran in the last two
 // minutes or the lock is held (the pause does not count when the digest ran
 // out of time), and runs the self-update check. It never
@@ -57,7 +57,7 @@ func HookSessionStart(stdin io.Reader, stdout io.Writer, digest DigestFunc) {
 	sessionStart(env, stdin, stdout, digest, realHookDeps())
 }
 
-// HookSessionEnd handles `cx hook session-end`: it starts a detached sync
+// HookSessionEnd handles `claude-exchange hook session-end`: it starts a detached sync
 // and returns at once. It never fails.
 func HookSessionEnd(stdin io.Reader) {
 	env, err := core.LoadWithin(core.ShareWaitHook)
@@ -108,8 +108,8 @@ func safeDigest(env *core.Env, in hookInput, digest DigestFunc) (text string) {
 	return digest(env, in.Source, in.Cwd)
 }
 
-// startSync starts `cx sync --quiet` detached, unless the sync lock is held
-// or (with pause) a sync of any kind (timer, hook, cx sync, exchange_sync)
+// startSync starts `claude-exchange sync --quiet` detached, unless the sync lock is held
+// or (with pause) a sync of any kind (timer, hook, claude-exchange sync, sync)
 // finished, or a hook started one, less than two minutes ago.
 func startSync(env *core.Env, deps hookDeps, pause bool) {
 	if core.LockHeld(env.StateDir, "sync") {
@@ -138,7 +138,7 @@ func startSync(env *core.Env, deps hookDeps, pause bool) {
 	_ = core.AtomicWrite(marker, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644)
 }
 
-// hookInput is what cx uses of the JSON Claude Code gives a hook.
+// hookInput is what claude-exchange uses of the JSON Claude Code gives a hook.
 type hookInput struct {
 	Source string `json:"source"`
 	Cwd    string `json:"cwd"` // the session's working directory

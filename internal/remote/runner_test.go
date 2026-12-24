@@ -30,10 +30,10 @@ func TestExecRunner(t *testing.T) {
 	if err != nil || string(out.Stdout) != "in\nargs: a b -c\n" || out.Stderr != "a message\n" || out.Code != 7 {
 		t.Errorf("Run = %+v, %v", out, err)
 	}
-	if !(ExecRunner{}).Has("ssh") || (ExecRunner{}).Has("cx-no-such-program") {
+	if !(ExecRunner{}).Has("ssh") || (ExecRunner{}).Has("no-such-program") {
 		t.Error("Has is wrong")
 	}
-	if _, err := (ExecRunner{}).Run(t.Context(), Command{Name: "cx-no-such-program"}); AsError(err) == nil || AsError(err).Kind != KindNoClient {
+	if _, err := (ExecRunner{}).Run(t.Context(), Command{Name: "no-such-program"}); AsError(err) == nil || AsError(err).Kind != KindNoClient {
 		t.Errorf("a missing program = %v", err)
 	}
 }

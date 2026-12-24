@@ -86,8 +86,8 @@ func (o OwnMirrors) Wrote(id string, gen int64, lastSync time.Time) bool {
 // another computer wrote it. where names its folder.
 func CopiedMirror(where, host string) string {
 	return fmt.Sprintf("another computer writes %s as this same host: one of the two is a copy of the other (a copied home folder or a cloned disk), "+
-		"or this computer was restored from an older backup. On the copy, run cx install --host NAME with a name of its own; "+
-		"on the computer that keeps the name, run cx install --host %s", where, host)
+		"or this computer was restored from an older backup. On the copy, run claude-exchange install --host NAME with a name of its own; "+
+		"on the computer that keeps the name, run claude-exchange install --host %s", where, host)
 }
 
 // ReadOwnMirrors reads what the install with this state dir remembers. It is

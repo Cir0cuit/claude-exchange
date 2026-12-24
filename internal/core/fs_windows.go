@@ -36,7 +36,7 @@ func OpenToOthers(string) string { return "" }
 
 // OpenShared opens path for reading with FILE_SHARE_DELETE added to Go's
 // usual sharing mode, so that Claude Code can still rename a new version
-// over a file cx is reading (.claude.json, settings.json).
+// over a file claude-exchange is reading (.claude.json, settings.json).
 func OpenShared(path string) (*os.File, error) {
 	p, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
@@ -60,7 +60,7 @@ const (
 // another program (Claude Code, an indexer, a virus scanner) has the target
 // open: Windows refuses the rename then instead of waiting.
 func renameReplace(from, to string) error {
-	// A read-only target (copied by an older cx from a read-only source)
+	// A read-only target (copied by an older claude-exchange from a read-only source)
 	// cannot be replaced at all.
 	SharePerm(to)
 	deadline := time.Now().Add(renameRetryFor)

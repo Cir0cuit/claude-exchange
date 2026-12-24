@@ -14,9 +14,9 @@ import (
 	"github.com/Cir0cuit/claude-exchange/skill"
 )
 
-// releasePrograms are the programs of a release, one for each platform cx is
+// releasePrograms are the programs of a release, one for each platform claude-exchange is
 // built for, plus the windowless twin that the Windows scheduled task runs.
-var releasePrograms = []string{"cx-linux-amd64", "cx-linux-arm64", "cx-windows-amd64.exe", "cxw-windows-amd64.exe"}
+var releasePrograms = []string{"claude-exchange-linux-amd64", "claude-exchange-linux-arm64", "claude-exchange-windows-amd64.exe", "claude-exchangew-windows-amd64.exe"}
 
 // releaseDocs go to the top of the exchange when the release has them.
 var releaseDocs = []string{"INSTALL.md", "README.md", "LICENSE"}
@@ -30,9 +30,9 @@ type release struct{ dir, version string }
 func openRelease(dir string) (release, error) {
 	r := release{dir: dir}
 	missing := func(name string) error {
-		return fmt.Errorf("%s is not a release of cx: it has no %s; unpack a release archive and run its cx deploy, or name the unpacked folder with --from DIR", dir, name)
+		return fmt.Errorf("%s is not a release of claude-exchange: it has no %s; unpack a release archive and run its claude-exchange deploy, or name the unpacked folder with --from DIR", dir, name)
 	}
-	for _, name := range append([]string{"VERSION", "skill/exchange/SKILL.md"}, releasePrograms...) {
+	for _, name := range append([]string{"VERSION", "skill/claude-exchange/SKILL.md"}, releasePrograms...) {
 		if st, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); err != nil || !st.Mode().IsRegular() {
 			return r, missing(name)
 		}
@@ -48,7 +48,7 @@ func openRelease(dir string) (release, error) {
 	return r, nil
 }
 
-// Deploy runs `cx deploy` (DESIGN §10): it puts the release that the folder
+// Deploy runs `claude-exchange deploy` (DESIGN §10): it puts the release that the folder
 // from holds ("" means the folder of the running program) onto the exchange.
 // The other hosts update themselves from there. With a server it is sent
 // there too.
@@ -83,14 +83,14 @@ var errNoRelease = errors.New("this program has no release files beside it")
 
 // releaseProgram is the program of a release for this platform.
 func releaseProgram() string {
-	name := "cx-" + runtime.GOOS + "-" + runtime.GOARCH
+	name := programName + "-" + runtime.GOOS + "-" + runtime.GOARCH
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
 	return name
 }
 
-// noExchangeYet turns errNoRelease of a cx init into what the user can do.
+// noExchangeYet turns errNoRelease of a claude-exchange init into what the user can do.
 func (in *installer) noExchangeYet(where string, err error) error {
 	if !errors.Is(err, errNoRelease) {
 		return err
@@ -113,13 +113,13 @@ func findRelease(env *core.Env, from, exe string) (release, error) {
 		}
 		from = filepath.Dir(exe)
 		if !core.Exists(filepath.Join(from, "VERSION")) && !(env.ShareRoot != "" && runningFrom(env.ShareRoot, from)) {
-			return release{}, fmt.Errorf("%w: unpack a release archive and run %s deploy in it, or name the unpacked folder: cx deploy --from FOLDER", errNoRelease, releaseProgram())
+			return release{}, fmt.Errorf("%w: unpack a release archive and run %s deploy in it, or name the unpacked folder: claude-exchange deploy --from FOLDER", errNoRelease, releaseProgram())
 		}
 	} else {
 		from = userPath(env, from)
 	}
 	if env.ShareRoot != "" && runningFrom(env.ShareRoot, from) {
-		return release{}, fmt.Errorf("%s is on the exchange already; unpack a release elsewhere and run its cx deploy, or name that folder with --from DIR", from)
+		return release{}, fmt.Errorf("%s is on the exchange already; unpack a release elsewhere and run its claude-exchange deploy, or name that folder with --from DIR", from)
 	}
 	return openRelease(from)
 }
@@ -151,7 +151,7 @@ func deploy(env *core.Env, rel release, w io.Writer) error {
 	}
 	defer unlock()
 
-	bin, skillTo := env.SharePath("bin"), env.SharePath("skill", "exchange")
+	bin, skillTo := env.SharePath("bin"), env.SharePath("skill", "claude-exchange")
 	for _, dir := range []string{bin, skillTo} {
 		if err := core.MkdirShare(dir); err != nil {
 			return err
@@ -188,7 +188,7 @@ func deploy(env *core.Env, rel release, w io.Writer) error {
 	if err := core.AtomicWrite(env.SharePath("skill", "VERSION"), version, 0o666); err != nil {
 		return err
 	}
-	if _, err := syncDir(filepath.Join(rel.dir, "skill", "exchange"), skillTo, false); err != nil {
+	if _, err := syncDir(filepath.Join(rel.dir, "skill", "claude-exchange"), skillTo, false); err != nil {
 		return err
 	}
 	_ = filepath.WalkDir(skillTo, func(path string, _ fs.DirEntry, err error) error {
@@ -215,7 +215,7 @@ func deploy(env *core.Env, rel release, w io.Writer) error {
 // skillSource is where an install takes the skill from: the exchange, or the
 // program itself when the exchange has none.
 func skillSource(env *core.Env) (src fs.FS, from string) {
-	dir := env.SharePath("skill", "exchange")
+	dir := env.SharePath("skill", "claude-exchange")
 	if core.Exists(filepath.Join(dir, "SKILL.md")) {
 		return os.DirFS(dir), dir
 	}

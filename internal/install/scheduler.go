@@ -21,7 +21,7 @@ const (
 )
 
 // systemdUnitDir is ~/.config/systemd/user (XDG_CONFIG_HOME honoured unless
-// the environment is isolated with CX_HOME).
+// the environment is isolated with CLAUDE_EXCHANGE_HOME).
 func systemdUnitDir(env *core.Env) string {
 	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" && !env.Isolated {
 		return filepath.Join(x, "systemd", "user")
@@ -95,13 +95,13 @@ func schtasksCreateArgs(xmlPath string) []string {
 // never two at once, at most 10 minutes per run, or 6 hours when it also
 // sends to a server: a large batch must be able to finish over a slow line. It is UTF-16 with a byte
 // order mark, the encoding schtasks /XML expects.
-func taskXML(cxw string, now time.Time, server bool) []byte {
+func taskXML(programW string, now time.Time, server bool) []byte {
 	limit := "PT10M"
 	if server {
 		limit = "PT6H"
 	}
 	var esc bytes.Buffer
-	_ = xml.EscapeText(&esc, []byte(cxw))
+	_ = xml.EscapeText(&esc, []byte(programW))
 	doc := `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
@@ -150,21 +150,17 @@ func taskXML(cxw string, now time.Time, server bool) []byte {
 
 // taskRunsOnBattery checks the XML printed by schtasks /Query /XML (UTF-16
 // or not) for the settings taskXML writes and for the program it runs.
-func taskRunsOnBattery(queryOut, cxw string) (onBattery, rightProgram bool) {
+func taskRunsOnBattery(queryOut, programW string) (onBattery, rightProgram bool) {
 	text := strings.ReplaceAll(queryOut, "\x00", "")
 	onBattery = strings.Contains(text, "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>")
 	var esc bytes.Buffer
-	_ = xml.EscapeText(&esc, []byte(cxw))
+	_ = xml.EscapeText(&esc, []byte(programW))
 	rightProgram = strings.Contains(strings.ToLower(text), strings.ToLower(esc.String()))
 	return onBattery, rightProgram
 }
 
 func schtasksDeleteArgs() []string {
 	return []string{"/Delete", "/F", "/TN", taskName}
-}
-
-func schtasksQueryArgs() []string {
-	return []string{"/Query", "/TN", taskName}
 }
 
 func schtasksQueryXMLArgs() []string {

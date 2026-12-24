@@ -632,7 +632,7 @@ func TestTwoComputersOneName(t *testing.T) {
 	write(t, filepath.Join(b.ClaudeDir, "CLAUDE.md"), "rules of the second computer", 0)
 	two.try(b)
 	res, err := one.try(a)
-	if err != nil || !strings.Contains(strings.Join(res.Notes, "\n"), "cx install --host NAME") {
+	if err != nil || !strings.Contains(strings.Join(res.Notes, "\n"), "claude-exchange install --host NAME") {
 		t.Errorf("the first computer is not told: %v, %q", err, res.Notes)
 	}
 	server := filepath.Join(s.root, "hosts/fedora/claude/CLAUDE.md")
@@ -738,7 +738,7 @@ func TestNameTakenBack(t *testing.T) {
 				for range 2 {
 					write(t, filepath.Join(c.renv.ClaudeDir, "agents", "a.md"), fmt.Sprint("new ", i, c.rules), 0)
 					res, err := c.rival.try(c.renv)
-					if err != nil || res.Err != nil || !strings.Contains(strings.Join(res.Notes, "\n"), "cx install --host NAME") {
+					if err != nil || res.Err != nil || !strings.Contains(strings.Join(res.Notes, "\n"), "claude-exchange install --host NAME") {
 						t.Errorf("the former owner is not told: %+v, %v", res, err)
 					}
 					wantFile(t, server, c.rules)

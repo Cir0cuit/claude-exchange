@@ -44,7 +44,7 @@ func runRemember(env *core.Env, a args) (string, error) {
 	}
 	for _, k := range []string{"name", "description", "body"} {
 		if a.str(k) == "" {
-			return "", fmt.Errorf("exchange_remember needs name, description and body (or forget=<name>); %s is missing", k)
+			return "", fmt.Errorf("remember needs name, description and body (or forget=<name>); %s is missing", k)
 		}
 	}
 	if err := checkKebab("name", a.str("name")); err != nil {
@@ -67,9 +67,9 @@ func runTools(env *core.Env, a args) (string, error) {
 	}
 	if len(list) == 0 {
 		if q == "" {
-			return "No shared tools yet. Save what you build with exchange_tool_save.\n", nil
+			return "No shared tools yet. Save what you build with tool_save.\n", nil
 		}
-		return fmt.Sprintf("No shared tool matches %q. Before building it, check exchange_search; save what you build with exchange_tool_save.\n", q), nil
+		return fmt.Sprintf("No shared tool matches %q. Before building it, look with the search tool; save what you build with tool_save.\n", q), nil
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s:\n", plural(len(list), "shared tool", "shared tools"))
@@ -177,9 +177,9 @@ func runToolSave(env *core.Env, a args) (string, error) {
 		fmt.Fprintf(&b, "Skipped: %s\n", strings.Join(rep.Skipped, ", "))
 	}
 	if saved.Description == "" || (saved.Run == "" && saved.Entry == "") {
-		b.WriteString("The manifest lacks a description or run/entry; add them with exchange_tool_save name=" + saved.Name + " so other hosts know how to use it.\n")
+		b.WriteString("The manifest lacks a description or run/entry; add them with tool_save name=" + saved.Name + " so other hosts know how to use it.\n")
 	}
-	b.WriteString("Sessions on every host find it with exchange_tools.\n")
+	b.WriteString("Sessions on every host find it in the list of shared tools.\n")
 	return b.String(), nil
 }
 
@@ -194,7 +194,7 @@ func runHandoff(env *core.Env, a args) (string, error) {
 		}
 		to := a.str("to")
 		if to != "" && to != bank.ToAll && !core.ValidHost(to) {
-			return "", fmt.Errorf("to %q is not a host name; use a host from exchange_status or all", to)
+			return "", fmt.Errorf("to %q is not a host name; use a host that the status tool lists, or all", to)
 		}
 		h, err := bank.HandoffCreate(env, bank.Handoff{Title: a.str("title"), To: to, Body: a.raw("body")})
 		if err != nil {
@@ -202,7 +202,7 @@ func runHandoff(env *core.Env, a args) (string, error) {
 		}
 		out := fmt.Sprintf("Created handoff %s for %s (%s). A session there sees it at startup.\n", h.ID, h.To, h.Path)
 		if h.To != bank.ToAll && !hostKnown(env, h.To) {
-			out += fmt.Sprintf("Note: no host named %q has synced to the exchange yet; check the name with exchange_status.\n", h.To)
+			out += fmt.Sprintf("Note: no host named %q has synced to the exchange yet; check the name with the status tool.\n", h.To)
 		}
 		return out, nil
 	case "list":
@@ -232,14 +232,14 @@ func runHandoff(env *core.Env, a args) (string, error) {
 			}
 			fmt.Fprintf(&b, "- %s [%s] %s → %s, %s: %s%s\n", h.ID, h.Status, h.From, h.To, dateOf(h.Created), h.Title, mark)
 		}
-		b.WriteString("Read one with exchange_handoff action=show id=<id>; when its task is done, action=close id=<id> note=<outcome>.\n")
+		b.WriteString("Read one with handoff action=show id=<id>; when its task is done, action=close id=<id> note=<outcome>.\n")
 		return b.String(), nil
 	case "show":
 		if err := only(a, "action=show", "action", "id"); err != nil {
 			return "", err
 		}
 		if a.str("id") == "" {
-			return "", fmt.Errorf("action=show needs id (from exchange_handoff action=list)")
+			return "", fmt.Errorf("action=show needs id (from handoff action=list)")
 		}
 		h, err := bank.HandoffGet(env, a.str("id"))
 		if err != nil {
@@ -252,7 +252,7 @@ func runHandoff(env *core.Env, a args) (string, error) {
 		}
 		fmt.Fprintf(&b, ".\nFile: %s\n---\n%s\n---\n", h.Path, strings.TrimRight(h.Body, "\n"))
 		if h.Status == bank.StatusOpen {
-			fmt.Fprintf(&b, "When the task is done, close it with exchange_handoff action=close id=%s note=<outcome>.\n", h.ID)
+			fmt.Fprintf(&b, "When the task is done, close it with handoff action=close id=%s note=<outcome>.\n", h.ID)
 		}
 		return b.String(), nil
 	case "close":
@@ -260,7 +260,7 @@ func runHandoff(env *core.Env, a args) (string, error) {
 			return "", err
 		}
 		if a.str("id") == "" {
-			return "", fmt.Errorf("action=close needs id (from exchange_handoff action=list) and a note with the outcome")
+			return "", fmt.Errorf("action=close needs id (from handoff action=list) and a note with the outcome")
 		}
 		h, err := bank.HandoffClose(env, a.str("id"), a.raw("note"))
 		if err != nil {
@@ -318,7 +318,7 @@ func runInbox(env *core.Env, a args) (string, error) {
 			fmt.Fprintf(&b, "\n  %s\n", e.Path)
 		}
 		if host == env.Host {
-			b.WriteString("Copy what you need from the paths shown, then remove each handled entry with exchange_inbox action=remove name=<name>.\n")
+			b.WriteString("Copy what you need from the paths shown, then remove each handled entry with inbox action=remove name=<name>.\n")
 		}
 		return b.String(), nil
 	case "put":
@@ -330,7 +330,7 @@ func runInbox(env *core.Env, a args) (string, error) {
 			return "", fmt.Errorf("action put needs \"to\" (a host name) and \"paths\" (files or folders on this host)")
 		}
 		if !core.ValidHost(to) {
-			return "", fmt.Errorf("to %q is not a host name; use a host from exchange_status", to)
+			return "", fmt.Errorf("to %q is not a host name; use a host that the status tool lists", to)
 		}
 		rep, err := bank.InboxPut(env, to, a.list("paths"), a.raw("note"), a.flag("overwrite"))
 		if err != nil {
@@ -345,7 +345,7 @@ func runInbox(env *core.Env, a args) (string, error) {
 			fmt.Fprintf(&b, "Skipped: %s\n", strings.Join(rep.Skipped, ", "))
 		}
 		if !hostKnown(env, to) {
-			fmt.Fprintf(&b, "Note: no host named %q has synced to the exchange yet; check the name with exchange_status.\n", to)
+			fmt.Fprintf(&b, "Note: no host named %q has synced to the exchange yet; check the name with the status tool.\n", to)
 		}
 		return b.String(), nil
 	case "remove":
@@ -354,7 +354,7 @@ func runInbox(env *core.Env, a args) (string, error) {
 		}
 		name := a.str("name")
 		if name == "" {
-			return "", fmt.Errorf("action=remove needs name (as listed by exchange_inbox action=list)")
+			return "", fmt.Errorf("action=remove needs name (as listed by inbox action=list)")
 		}
 		if err := bank.InboxRemove(env, name); err != nil {
 			return "", err

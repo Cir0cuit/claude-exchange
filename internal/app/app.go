@@ -45,15 +45,15 @@ func buildRegistry() []*tool {
 	kinds := append([]string{"all"}, items.AllKinds()...)
 	return []*tool{
 		{
-			name: "exchange_status",
-			desc: "Overview of the exchange: hosts and their last sync, the server and what is wrong with it, files changed on two hosts at once, free space, what is to review, open handoffs, inbox and versions. " +
-				"Use it first when the user asks about the exchange or another host, or when another exchange tool reports a problem.",
+			name: "status",
+			desc: "Overview of this user's Claude Code hosts (the installs on their computers and operating systems) and of the exchange, the folder that connects them: last sync of each host, the server and what is wrong with it, files changed on two hosts at once, free space, what is to review, open handoffs, inbox and versions. " +
+				"Use it first when the user asks about the exchange or another host, or when another tool of this server reports a problem.",
 			run:    runStatus,
-			narrow: "the overview is complete; use exchange_diff, exchange_handoff or exchange_inbox for details",
+			narrow: "the overview is complete; use the tools diff, handoff and inbox for details",
 		},
 		{
-			name: "exchange_sync",
-			desc: "Mirror this host's Claude data (config, transcripts, memory, scratch) to the exchange now, so the other hosts see the latest state. " +
+			name: "sync",
+			desc: "Sync this Claude Code host now with the user's other hosts: mirror its Claude data (config, transcripts, memory, scratch) to the exchange, the folder they share, so they see the latest state. " +
 				"When this host has a server for the exchange, it also sends the changes there and fetches those of the other hosts. " +
 				"Use it after saving something the user wants on another host right away, and to fetch what another computer has just sent; it also runs on a timer and at session start and end.",
 			params: []param{
@@ -64,13 +64,13 @@ func buildRegistry() []*tool {
 			narrow: "the details list every error; fix the first ones and sync again",
 		},
 		{
-			name: "exchange_diff",
-			desc: "List what this host's Claude setup lacks compared with the other hosts (CLAUDE.md sections, settings, skills, agents, commands, rules, plugins, MCP servers, hook scripts), already sorted by cx: only real choices are listed, grouped by kind, then one line of information and a count of what was left out (show=all lists it); with item, one item in full. " +
-				"Use it when the user wants to review or merge config from another host (skill /exchange): prepare a recommendation for each item, ask the user once in groups, and apply nothing without the user's approval.",
+			name: "diff",
+			desc: "Compare the Claude Code setup of this host with the user's other hosts and list what is missing here (CLAUDE.md sections, settings, skills, agents, commands, rules, plugins, MCP servers, hook scripts), already sorted by claude-exchange: only real choices are listed, grouped by kind, then one line of information and a count of what was left out (show=all lists it); with item, one item in full. " +
+				"Use it when the user wants to review or merge config from another host (skill /claude-exchange): prepare a recommendation for each item, ask the user once in groups, and apply nothing without the user's approval.",
 			params: []param{
 				enum("kind", "only one kind of item, or all (every kind except memory); memory lists the memory notes of other hosts that are still to sort", kinds...),
 				str("host", "only what comes from this other host; with item, that host's version of it"),
-				enum("show", "ask (default) lists what is to review; all also lists, line by line and with the reason, what is only information and what cx left out", "ask", "all"),
+				enum("show", "ask (default) lists what is to review; all also lists, line by line and with the reason, what is only information and what claude-exchange left out", "ask", "all"),
 				boolean("include_decided", "also list what was decided before (merged, declined, or noted as seen); implies show=all"),
 				integer("page", "with kind=memory: which page of the list to show (default 1); the last line of a page names the next one", 1, 1000),
 				str("item", "an item id from the list, e.g. skill:pdf-tools: shows it in full, with why it is listed, what comes with it, the diff and where to apply it"),
@@ -80,10 +80,10 @@ func buildRegistry() []*tool {
 			positional: []string{"item"},
 		},
 		{
-			name: "exchange_decide",
-			desc: "Record the outcome of a review from exchange_diff in one call: merged (after you applied them), declined and later each take a list of item ids; one id covers every host that has the item with the content that was shown, and everything that comes with it (the hooks of a skill, the setting that switches a plugin on); another version of the item on another host is not covered and is listed again by itself. Name the item itself: the id of something that only comes with it is not recorded. " +
+			name: "decide",
+			desc: "Record what the user decided about the setup differences between their Claude Code hosts, the items that the diff tool listed, in one call: merged (after you applied them), declined and later each take a list of item ids; one id covers every host that has the item with the content that was shown, and everything that comes with it (the hooks of a skill, the setting that switches a plugin on); another version of the item on another host is not covered and is listed again by itself. Name the item itself: the id of something that only comes with it is not recorded. " +
 				"Use it once after the user answered the grouped prompt. An item the user left unticked or did not answer is undecided: put it in later, never in declined. " +
-				"Also use it once for the memory notes of other hosts, which you sort yourself (exchange_diff kind=memory): kind=memory, merged for the notes you saved to the shared bank, rest=declined for every other note on the list.",
+				"Also use it once for the memory notes of other hosts, which you sort yourself (listed by the diff tool with kind=memory): kind=memory, merged for the notes you saved to the shared bank, rest=declined for every other note on the list.",
 			params: []param{
 				strList("merged", "ids of the items the user approved and you have applied on this host"),
 				strList("declined", "ids of the items the user said no to; only an explicit no counts"),
@@ -92,7 +92,7 @@ func buildRegistry() []*tool {
 				boolean("dismiss_info", "note the items listed under \"For information\" as seen. It is a mark, not a decision: they are mentioned again when they change, and listed again when they become a choice"),
 				enum("kind", "memory: this call records memory notes of other hosts; the ids in merged, declined and later are then all memory notes", items.KindMemory),
 				enum("rest", "with kind=memory: what to record for every note on the list that you did not name. declined = you read every page and these are not worth sharing; later = not sorted yet, they stay on the list", items.DecisionDeclined, items.DecisionLater),
-				str("item", "older form, one item per call: the item id exactly as exchange_diff printed it, e.g. claude_md:mount-rules; needs decision"),
+				str("item", "older form, one item per call: the item id exactly as the diff tool printed it, e.g. claude_md:mount-rules; needs decision"),
 				str("host", "with item: only that host's copy (default: every host that has the item)"),
 				enum("decision", "with item: merged = applied here; declined = the user said no; later = undecided, stays on the list", items.DecisionMerged, items.DecisionDeclined, items.DecisionLater),
 			},
@@ -100,8 +100,8 @@ func buildRegistry() []*tool {
 			positional: []string{"item", "decision"},
 		},
 		{
-			name: "exchange_search",
-			desc: "Search the Claude transcripts, prompt history, shared memory and shared tools of every host (and optionally scratch files and config). " +
+			name: "search",
+			desc: "Search the user's Claude Code hosts (this one and their other computers and operating systems): session transcripts, prompt history, shared memory and shared tools, and optionally scratch files and config. " +
 				"Use it before recreating a script, tool or fix that may already exist on another host, and when the user refers to work done \"on Windows\", \"on Debian\" or in an earlier session.",
 			params: []param{
 				str("query", "text to find (case-insensitive), or a Go regular expression with regex=true").req(),
@@ -117,9 +117,9 @@ func buildRegistry() []*tool {
 			positional: []string{"query"},
 		},
 		{
-			name: "exchange_sessions",
-			desc: "List Claude sessions (newest first) of this host or another one, with their first prompt, time span and size. " +
-				"Use it to find a session to read with exchange_transcript when search words are not known.",
+			name: "sessions",
+			desc: "List Claude Code sessions (newest first) of this host or of the user's other hosts, with their first prompt, time span and size. " +
+				"Use it to find a session to read with the transcript tool when search words are not known.",
 			params: []param{
 				str("host", "only this host (default: every host)"),
 				str("project", "only sessions of this project path (or part of it)"),
@@ -131,12 +131,12 @@ func buildRegistry() []*tool {
 			positional: []string{"host"},
 		},
 		{
-			name: "exchange_transcript",
-			desc: "Read a Claude session transcript of this host or another one as plain text, page by page. " +
-				"Use it after exchange_search or exchange_sessions to see how something was done there.",
+			name: "transcript",
+			desc: "Read the transcript of a Claude Code session on this host or on one of the user's other hosts as plain text, page by page. " +
+				"Use it after the search or sessions tool to see how something was done there.",
 			params: []param{
 				str("host", "host the session ran on (default: this host)"),
-				str("session", "session id (or a unique prefix of 6+ characters, or agent-<id> for a subagent) as printed by exchange_search / exchange_sessions").req(),
+				str("session", "session id (or a unique prefix of 6+ characters, or agent-<id> for a subagent) as printed by the search and sessions tools").req(),
 				integer("from_line", "transcript line to start from (the continuation line tells you)", 1, 1<<30),
 				integer("max_chars", fmt.Sprintf("most characters to return (default 12000; at most %d per page, larger values are lowered)", maxTranscriptChars), 1, 1<<30),
 				str("grep", "keep only entries containing this text, with one entry of context either side"),
@@ -147,8 +147,8 @@ func buildRegistry() []*tool {
 			positional: []string{"session"},
 		},
 		{
-			name: "exchange_remember",
-			desc: "Save a fact to the shared memory bank that every host's sessions see at startup, or forget one. " +
+			name: "remember",
+			desc: "Save a fact to the memory that all of this user's Claude Code hosts share and see at session start, or forget one. " +
 				"Use it for facts that hold on every host (the user's preferences, lessons learned). Facts about the hardware hold only for the hosts on that same computer: share them only when it has more than one host, and name the computer in the description. Keep facts about one host in normal memory.",
 			params: []param{
 				str("name", "kebab-case name, e.g. ntfs-share-permissions; an existing name is replaced"),
@@ -160,8 +160,8 @@ func buildRegistry() []*tool {
 			run: runRemember,
 		},
 		{
-			name: "exchange_tools",
-			desc: "List the shared tools and scripts saved by sessions on any host, with how to run them and where their files are. " +
+			name: "tools",
+			desc: "List the scripts and small programs that Claude Code sessions on any of the user's hosts saved for all of them, with how to run them and where their files are. " +
 				"Use it before writing a script or tool that may already exist, and when the user mentions a tool made on another host.",
 			params:     []param{str("query", "only tools whose name, description or notes contain this text")},
 			run:        runTools,
@@ -169,8 +169,8 @@ func buildRegistry() []*tool {
 			positional: []string{"query"},
 		},
 		{
-			name: "exchange_tool_save",
-			desc: "Save a reusable tool or script you created (its files and a manifest: what it does, how to run it, dependencies) to the shared tools area, so sessions on every host can find and reuse it. " +
+			name: "tool_save",
+			desc: "Save a reusable tool or script you created for all of the user's Claude Code hosts (its files and a manifest: what it does, how to run it, dependencies), so sessions on every host can find and reuse it. " +
 				"Use it whenever you build something reusable, and again with tested=true when it was confirmed working on this host.",
 			params: []param{
 				str("name", "tool name, kebab-case, e.g. title-card").req(),
@@ -195,8 +195,8 @@ func buildRegistry() []*tool {
 			run: runToolSave,
 		},
 		{
-			name: "exchange_handoff",
-			desc: "Create, list, show or close task handoffs: briefs that let a session on another host continue a task (goal, procedure, rules, lessons). " +
+			name: "handoff",
+			desc: "Hand a task to a Claude Code session on another of the user's hosts: create, list, show or close handoffs, briefs with which that session continues the task (goal, procedure, rules, lessons). " +
 				"Use it when work must continue on another host, and to pick up or close handoffs addressed to this one.",
 			params: []param{
 				enum("action", "what to do", "create", "list", "show", "close").req(),
@@ -212,8 +212,8 @@ func buildRegistry() []*tool {
 			positional: []string{"action", "id"},
 		},
 		{
-			name: "exchange_inbox",
-			desc: "Drop files or folders into another host's inbox on the exchange, list what arrived for this host, or remove an entry once handled. " +
+			name: "inbox",
+			desc: "Send files or folders to another of the user's Claude Code hosts (this is no mail): put them into its inbox on the exchange, list what arrived for this host, or remove an entry once handled. " +
 				"Use it when the user wants files moved between the hosts.",
 			params: []param{
 				enum("action", "what to do", "list", "put", "remove").req(),
@@ -238,6 +238,19 @@ func Tools() []ToolDef {
 	return defs
 }
 
+// formerPrefix was in front of every tool name before 1.4.0.
+const formerPrefix = "exchange_"
+
+// byFormerName finds a tool by the name it had before 1.4.0. A session that
+// was open during the update still calls it so; the former names are not
+// listed anywhere.
+func byFormerName(name string) *tool {
+	if short, ok := strings.CutPrefix(name, formerPrefix); ok {
+		return lookup(short)
+	}
+	return nil
+}
+
 func lookup(name string) *tool {
 	for _, t := range registry {
 		if t.name == name {
@@ -251,6 +264,9 @@ func lookup(name string) *tool {
 // is a message for the caller, cut like the output; it never panics.
 func Call(env *core.Env, name string, raw map[string]any) (string, error) {
 	t := lookup(name)
+	if t == nil {
+		t = byFormerName(name)
+	}
 	if t == nil {
 		return "", fmt.Errorf("%w %q; the tools are: %s", ErrUnknownTool, short(name), strings.Join(toolNames(), ", "))
 	}
@@ -296,7 +312,7 @@ func toolNames() []string {
 // it still matches core.ErrShareUnavailable.
 func plainError(err error) error {
 	if errors.Is(err, core.ErrShareUnavailable) {
-		return &wrapped{msg: fmt.Sprintf("the exchange is not available (%s); exchange tools cannot work until it is reachable", core.ShareReason(err)), err: err}
+		return &wrapped{msg: fmt.Sprintf("the exchange is not available (%s); its tools cannot work until it is reachable", core.ShareReason(err)), err: err}
 	}
 	return err
 }

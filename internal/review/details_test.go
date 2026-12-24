@@ -74,7 +74,7 @@ func TestPageDetails(t *testing.T) {
 		"<p>The text above is shortened. Claude reads the whole file before it brings anything here.</p>",
 		// A skill with what comes with it.
 		"<b>New skill gauge: Watches the queue.</b>",
-		`<p class="cx">Comes with a hook and a status line (this host has its own status line); ships its own installer (scripts/install.py).</p>`,
+		`<p class="about">Comes with a hook and a status line (this host has its own status line); ships its own installer (scripts/install.py).</p>`,
 		"<p>Comes with it, and is decided together with it:</p>\n<ul><li>hook PreToolUse &#34;*&#34;</li><li>status line (this host has its own)</li></ul>",
 	} {
 		if !strings.Contains(page, want) {
@@ -103,7 +103,7 @@ func TestReviewRecordsParts(t *testing.T) {
 	<-b.done
 	wantText(t, w.plain(out.String()), `Review page: http://127.0.0.1:<port>/r/<secret>/ (open until <time>, or until Send is pressed)
 The user answered the review page (4 items): 1 to bring here, 1 declined, 2 left for later.
-Approved by the user (1). Apply these now without asking again, then record them in one call: exchange_decide merged=[the ids you applied].
+Approved by the user (1). Apply these now without asking again, then record them in one call: decide merged=[the ids you applied].
 - claude_md:paths
 Already recorded: 1 declined, 2 left for later. 1 item of those left for later had no answer: no answer means undecided, never declined.
 Changed while the page was open, not recorded: none.
@@ -132,7 +132,7 @@ Result file: <state>/review/last.json
 	if len(cards) != 3 {
 		t.Errorf("%d cards on the next page, want 3", len(cards))
 	}
-	if n := strings.Count(page, `<p class="cx">Left for later on 2026-12-19.</p>`); n != 2 {
+	if n := strings.Count(page, `<p class="about">Left for later on 2026-12-19.</p>`); n != 2 {
 		t.Errorf("%d cards say they were left for later, want 2", n)
 	}
 }
@@ -150,7 +150,7 @@ func TestReviewApprovedSkill(t *testing.T) {
 	<-b.done
 	wantText(t, w.plain(out.String()), `Review page: http://127.0.0.1:<port>/r/<secret>/ (open until <time>, or until Send is pressed)
 The user answered the review page (4 items): 2 to bring here, 2 declined, 0 left for later.
-Approved by the user (2). Apply these now without asking again, then record them in one call: exchange_decide merged=[the ids you applied].
+Approved by the user (2). Apply these now without asking again, then record them in one call: decide merged=[the ids you applied].
 - setting:blockedThings
 - skill:gauge (comes with a hook and a status line (this host has its own status line); use its installer scripts/install.py)
 Installing a skill, plugin, marketplace or MCP server still follows the user's own install rules.
@@ -160,7 +160,7 @@ Result file: <state>/review/last.json
 `)
 }
 
-// The page shows only what is to decide. What cx sorted out is one line.
+// The page shows only what is to decide. What claude-exchange sorted out is one line.
 func TestRestLine(t *testing.T) {
 	ask := items.Item{Disposition: items.DispAsk}
 	info := items.Item{Disposition: items.DispInfo}
@@ -173,8 +173,8 @@ func TestRestLine(t *testing.T) {
 		{nil, ""},
 		{[]items.Item{ask, seen}, ""},
 		{[]items.Item{ask, info}, "Not on this page, because there is nothing to decide: 1 that is only for information. Ask Claude if you want to see what is not on this page."},
-		{[]items.Item{hidden}, "Not on this page, because there is nothing to decide: 1 that cx left out because this host has its own version, it only fits another host, or it brings nothing new. Ask Claude if you want to see what is not on this page."},
-		{[]items.Item{ask, info, info, hidden, hidden, hidden, seen}, "Not on this page, because there is nothing to decide: 2 that are only for information; and 3 that cx left out because this host has its own version, they only fit another host, or they bring nothing new. Ask Claude if you want to see what is not on this page."},
+		{[]items.Item{hidden}, "Not on this page, because there is nothing to decide: 1 that claude-exchange left out because this host has its own version, it only fits another host, or it brings nothing new. Ask Claude if you want to see what is not on this page."},
+		{[]items.Item{ask, info, info, hidden, hidden, hidden, seen}, "Not on this page, because there is nothing to decide: 2 that are only for information; and 3 that claude-exchange left out because this host has its own version, they only fit another host, or they bring nothing new. Ask Claude if you want to see what is not on this page."},
 	} {
 		if got := restLine(tt.all); got != tt.want {
 			t.Errorf("restLine = %q, want %q", got, tt.want)

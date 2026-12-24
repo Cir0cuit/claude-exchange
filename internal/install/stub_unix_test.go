@@ -43,15 +43,14 @@ exit 0
 	writeFile(t, filepath.Join(te.claudeDir, "settings.json"), linuxSettings)
 
 	var out bytes.Buffer
-	err := Install(Options{exe: filepath.Join(te.share, "bin", "cx-linux-amd64")}, &out)
+	err := Install(Options{exe: filepath.Join(te.share, "bin", "claude-exchange-linux-amd64")}, &out)
 	if err != nil {
 		t.Fatalf("install: %v\n%s", err, out.String())
 	}
 	env := te.load(t)
 	calls := readFile(t, log)
 	for _, want := range []string{
-		"claude mcp remove --scope user exchange\n",
-		`claude mcp add-json --scope user exchange {"type":"stdio","command":"` + env.LocalBin + `","args":["mcp"]}` + "\n",
+		`claude mcp add-json --scope user claude-exchange {"type":"stdio","command":"` + env.LocalBin + `","args":["mcp"]}` + "\n",
 		"systemctl --user show-environment\n",
 		"systemctl --user daemon-reload\n",
 		"systemctl --user enable --now " + unitTimer + " " + unitFinal + "\n",
@@ -61,7 +60,7 @@ exit 0
 		}
 	}
 
-	writeFile(t, te.claudeJSON, `{"mcpServers":{"exchange":{"type":"stdio","command":"`+env.LocalBin+`","args":["mcp"]}}}`)
+	writeFile(t, te.claudeJSON, `{"mcpServers":{"claude-exchange":{"type":"stdio","command":"`+env.LocalBin+`","args":["mcp"]}}}`)
 	out.Reset()
 	if err := Doctor(env, &out); err != nil {
 		t.Fatalf("doctor: %v\n%s", err, out.String())
@@ -72,7 +71,7 @@ exit 0
 		t.Fatalf("uninstall: %v\n%s", err, out.String())
 	}
 	calls = readFile(t, log)
-	if !strings.Contains(calls, "claude mcp remove --scope user exchange\n") ||
+	if !strings.Contains(calls, "claude mcp remove --scope user claude-exchange\n") ||
 		!strings.Contains(calls, "systemctl --user disable --now "+unitTimer+" "+unitFinal+"\n") {
 		t.Errorf("uninstall calls:\n%s", calls)
 	}

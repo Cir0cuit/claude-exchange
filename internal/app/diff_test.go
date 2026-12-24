@@ -43,10 +43,10 @@ func hookEntry(matcher, command string) obj {
 func newReviewWorld(t *testing.T) *reviewWorld {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		t.Skip("this fixture plays a Linux host: what is made for Windows is sorted out by the OS cx runs on")
+		t.Skip("this fixture plays a Linux host: what is made for Windows is sorted out by the OS claude-exchange runs on")
 	}
 	f := newFixture(t, true)
-	t.Setenv("CX_HOST", "debian")
+	t.Setenv("CLAUDE_EXCHANGE_HOST", "debian")
 	w := &reviewWorld{fixture: f, home: filepath.Join(f.root, "home")}
 	for _, h := range []core.HostInfo{
 		{Host: "fedora", OS: "linux", User: "u", Home: w.home},
@@ -168,34 +168,34 @@ MCP servers (1)
 
 For information, no decision needed (4): made for another OS only: skills dither, wintidy (with 2 agents), MCP server winpanel; need folders that are not on this host: skill regatta (~/orchard).
 6 hidden (2 other versions of things that already work here, 2 specific to one host, 2 nothing to merge): show with show=all.
-One item in full: exchange_diff item=<id>. Ask the user once, in groups (skill /exchange), then record every choice in one exchange_decide call. An item the user leaves unanswered stays undecided: record it as later, never as declined. Memory notes of other hosts: kind=memory.
+One item in full: diff item=<id>. Ask the user once, in groups (skill /claude-exchange), then record every choice in one decide call. An item the user leaves unanswered stays undecided: record it as later, never as declined. Memory notes of other hosts: kind=memory.
 `
 
 func TestReviewList(t *testing.T) {
 	w := newReviewWorld(t)
-	wantText(t, w.out("exchange_diff", nil), reviewListWant)
+	wantText(t, w.out("diff", nil), reviewListWant)
 
 	// Filters are named in the first line; the counts are those of the
 	// filtered list.
-	out := w.out("exchange_diff", map[string]any{"kind": "setting", "host": "windows"})
+	out := w.out("diff", map[string]any{"kind": "setting", "host": "windows"})
 	wantContains(t, out, "1 to review on debian (from windows; kind setting). Nothing is applied until the user agrees.",
 		"Settings (1)\n- setting:worktree — ", "3 hidden (1 other versions of things that already work here, 1 specific to one host, 1 nothing to merge): show with show=all.")
 	if strings.Contains(out, "For information") || strings.Contains(out, "CLAUDE.md rules") {
 		t.Errorf("a list of settings shows other kinds:\n%s", out)
 	}
-	out = w.out("exchange_diff", map[string]any{"kind": "agent"})
+	out = w.out("diff", map[string]any{"kind": "agent"})
 	wantText(t, out, "Nothing to review on debian (kind agent).\nMemory notes of other hosts: kind=memory.\n")
-	out = w.out("exchange_diff", map[string]any{"kind": "plugin", "host": "fedora"})
+	out = w.out("diff", map[string]any{"kind": "plugin", "host": "fedora"})
 	wantText(t, out, "Nothing to review on debian (from fedora; kind plugin).\n1 hidden (1 nothing to merge): show with show=all.\n"+
-		"One item in full: exchange_diff item=<id>. Memory notes of other hosts: kind=memory.\n")
+		"One item in full: diff item=<id>. Memory notes of other hosts: kind=memory.\n")
 	// Only information: the line says how to note it as seen.
-	out = w.out("exchange_diff", map[string]any{"kind": "skill", "host": "fedora"})
+	out = w.out("diff", map[string]any{"kind": "skill", "host": "fedora"})
 	wantText(t, out, "Nothing to review on debian (from fedora; kind skill).\nMemory notes of other hosts: kind=memory.\n")
-	out = w.out("exchange_diff", map[string]any{"kind": "mcp", "host": "windows"})
+	out = w.out("diff", map[string]any{"kind": "mcp", "host": "windows"})
 	wantText(t, out, "Nothing to review on debian (from windows; kind mcp).\n"+
 		"For information, no decision needed (2): made for another OS only: MCP servers flatbed, winpanel.\n"+
 		"1 hidden (1 other versions of things that already work here): show with show=all.\n"+
-		"One item in full: exchange_diff item=<id>. Tell the user what is listed for information, then note it as seen with exchange_decide dismiss_info=true. Memory notes of other hosts: kind=memory.\n")
+		"One item in full: diff item=<id>. Tell the user what is listed for information, then note it as seen with decide dismiss_info=true. Memory notes of other hosts: kind=memory.\n")
 }
 
 const reviewAllWant = `5 to review on debian (from fedora, windows). Nothing is applied until the user agrees. Each line: id — what it is [source; notes].
@@ -224,16 +224,16 @@ Hidden: nothing to merge (2)
 - plugin:nectar@synced — switched off there and not installed here [fedora, windows]
 - setting:deniedServers — nothing new: its 1 entry is already among the 3 here [fedora, windows]
 
-One item in full: exchange_diff item=<id>. Ask the user once, in groups (skill /exchange), then record every choice in one exchange_decide call. An item the user leaves unanswered stays undecided: record it as later, never as declined. Memory notes of other hosts: kind=memory.
+One item in full: diff item=<id>. Ask the user once, in groups (skill /claude-exchange), then record every choice in one decide call. An item the user leaves unanswered stays undecided: record it as later, never as declined. Memory notes of other hosts: kind=memory.
 `
 
 func TestReviewListShowAll(t *testing.T) {
 	w := newReviewWorld(t)
-	wantText(t, w.out("exchange_diff", map[string]any{"show": "all"}), reviewAllWant)
+	wantText(t, w.out("diff", map[string]any{"show": "all"}), reviewAllWant)
 
 	// Decided items are listed only when asked for, each with its decision.
-	w.mustCall("exchange_decide", map[string]any{"declined": []any{"setting:worktree"}, "later": []any{"mcp:flatbed"}, "dismiss_info": true})
-	out := w.out("exchange_diff", map[string]any{"show": "all"})
+	w.mustCall("decide", map[string]any{"declined": []any{"setting:worktree"}, "later": []any{"mcp:flatbed"}, "dismiss_info": true})
+	out := w.out("diff", map[string]any{"show": "all"})
 	wantContains(t, out, "3 to review on debian (+1 left for later) (from fedora, windows). Nothing is applied until the user agrees.",
 		"MCP servers (1)\n- mcp:flatbed — new MCP server flatbed [fedora; needs <home>/Flatbed/.venv/bin/python, not found here; windows has another version; left for later on 2026-12-19]\n")
 	for _, gone := range []string{"setting:worktree", "For information", "skill:wintidy", "Items decided before"} {
@@ -241,14 +241,14 @@ func TestReviewListShowAll(t *testing.T) {
 			t.Errorf("%q is listed after its decision:\n%s", gone, out)
 		}
 	}
-	out = w.out("exchange_diff", map[string]any{"include_decided": true})
+	out = w.out("diff", map[string]any{"include_decided": true})
 	wantContains(t, out, "3 to review on debian (+1 left for later) (from fedora, windows). Nothing is applied until the user agrees. Each line: id — what it is [source; notes]. Items decided before are included.",
 		"Settings (1)\n- setting:worktree — new setting worktree = {\"baseRef\":\"fresh\"} [windows; decided declined 2026-12-19]\n",
 		"For information (4)\n- mcp:winpanel — made for Windows only [windows; noted as seen 2026-12-19]\n",
 		"- skill:wintidy — made for Windows only; with 2 agents [windows; noted as seen 2026-12-19]\n",
 		"Hidden: nothing to merge (2)\n")
 	// The default list after that: nothing is said about what was noted.
-	out = w.out("exchange_diff", nil)
+	out = w.out("diff", nil)
 	if strings.Contains(out, "For information") || !strings.Contains(out, "6 hidden (") {
 		t.Errorf("list after the information was noted as seen:\n%s", out)
 	}
@@ -295,39 +295,39 @@ description: Shows the queue length. It pauses background work when the queue is
 ---
 Install with ` + "`python scripts/install.py`" + `. State is kept in %LOCALAPPDATA%\gauge on Windows and in ~/.cache/gauge on Linux.
 ---
-Apply only what the user approved in the review prompt (installing it still follows the user's own install rules), then record the whole review in one exchange_decide call.
+Apply only what the user approved in the review prompt (installing it still follows the user's own install rules), then record the whole review in one decide call.
 `
 
 func TestItemDetail(t *testing.T) {
 	w := newReviewWorld(t)
 	item := func(id string) string {
 		t.Helper()
-		return w.out("exchange_diff", map[string]any{"item": id})
+		return w.out("diff", map[string]any{"item": id})
 	}
 	wantText(t, item("skill:gauge"), gaugeDetailWant)
 
 	// A part says what it belongs to.
 	out := item("setting:statusLine")
 	wantContains(t, out, "setting:statusLine — status line\nPart of skill:gauge: decided together with it. From windows.\n",
-		"--- diff (debian → windows) ---", "It is applied and recorded together with skill:gauge: see exchange_diff item=skill:gauge.")
+		"--- diff (debian → windows) ---", "It is applied and recorded together with skill:gauge: see diff item=skill:gauge.")
 	wantContains(t, item("agent:wintidy-web.md"), "Part of skill:wintidy: decided together with it. From windows.\n")
 
 	// One item per id: the other version is named, and can be shown.
 	out = item("mcp:flatbed")
 	wantContains(t, out, "mcp:flatbed — new MCP server flatbed\nTo review: new, not on this host. From fedora. Other versions: windows.\n",
-		"Another version is on windows: exchange_diff item=mcp:flatbed host=windows shows it. A decision covers only the version shown here; the other one is looked at again afterwards.\n",
+		"Another version is on windows: diff item=mcp:flatbed host=windows shows it. A decision covers only the version shown here; the other one is looked at again afterwards.\n",
 		"Notes: needs <home>/Flatbed/.venv/bin/python, not found here: install that first or adapt the path; host-specific paths inside.\n",
-		"Apply with: claude mcp add-json --scope user flatbed '{", "never edit .claude.json by hand", "record the whole review in one exchange_decide call.")
-	out = w.out("exchange_diff", map[string]any{"item": "mcp:flatbed", "host": "windows"})
+		"Apply with: claude mcp add-json --scope user flatbed '{", "never edit .claude.json by hand", "record the whole review in one decide call.")
+	out = w.out("diff", map[string]any{"item": "mcp:flatbed", "host": "windows"})
 	wantContains(t, out, "For information: made for Windows only. From windows.\n", "--- theirs (windows) ---")
 
 	// Information and hidden items say that there is nothing to decide.
 	out = item("skill:wintidy")
 	wantContains(t, out, "skill:wintidy — new skill wintidy: Manages updates\nFor information: made for Windows only. From windows.\nComes with (2), decided together with it:\n- agent:wintidy-judge.md — agent wintidy-judge.md\n",
-		"For information only: no decision is needed and nothing is applied.", "exchange_decide dismiss_info=true")
+		"For information only: no decision is needed and nothing is applied.", "decide dismiss_info=true")
 	out = item("mcp:relay")
 	wantContains(t, out, "mcp:relay — MCP server relay\nHidden: already here; this host keeps its own. From fedora. Other versions: windows.\n",
-		"--- diff (debian → fedora) ---", "cx left this out of the review: there is nothing to decide and nothing to apply.",
+		"--- diff (debian → fedora) ---", "claude-exchange left this out of the review: there is nothing to decide and nothing to apply.",
 		"only when the user asks for this item by name")
 	if strings.Contains(out, "approved") {
 		t.Errorf("a hidden item talks about approval:\n%s", out)
@@ -339,16 +339,16 @@ func TestItemDetail(t *testing.T) {
 	out = item("claude_md:backup-jobs")
 	wantContains(t, out, "claude_md:backup-jobs — section \"Backup jobs\" differs from the one here\nTo review: differs from the one here. From windows.\n"+
 		"Notes: names paths or programs of another OS: adapt them to this host.\n", "Apply to: <home>/.claude/CLAUDE.md\n",
-		"Apply only what the user approved in the review prompt, then record the whole review in one exchange_decide call.\n")
+		"Apply only what the user approved in the review prompt, then record the whole review in one decide call.\n")
 	out = item("claude_md:check-every-recipe-before-baking-it")
 	wantContains(t, out, "Notes: close to your section \"scale\": compare the two before bringing it here.\n")
 
 	// Earlier decisions are shown.
-	w.mustCall("exchange_decide", map[string]any{"later": []any{"setting:worktree"}, "note": "not sure yet", "dismiss_info": true})
+	w.mustCall("decide", map[string]any{"later": []any{"setting:worktree"}, "note": "not sure yet", "dismiss_info": true})
 	wantContains(t, item("setting:worktree"), "To review: new, not on this host. From windows.\nLast decision: left for later on 2026-12-19 (not sure yet).\n")
 	wantContains(t, item("skill:dither"), "For information: made for Windows only. From windows.\nNoted as seen on 2026-12-19.\n")
 
-	if _, err := w.call("exchange_diff", map[string]any{"item": "setting:nothing-like-this"}); err == nil || !strings.Contains(err.Error(), "is not (or no longer) a difference") {
+	if _, err := w.call("diff", map[string]any{"item": "setting:nothing-like-this"}); err == nil || !strings.Contains(err.Error(), "is not (or no longer) a difference") {
 		t.Errorf("unknown item: %v", err)
 	}
 }
@@ -359,9 +359,9 @@ func TestItemDetailAddsEntries(t *testing.T) {
 	f.otherHost("windows")
 	write(t, filepath.Join(f.claude, "settings.json"), `{"deniedServers": [{"serverName": "a"}, {"serverName": "b"}]}`)
 	write(t, filepath.Join(f.share, "hosts", "windows", "claude", "settings.json"), `{"deniedServers": [{"serverName": "b"}, {"serverName": "z"}]}`)
-	out := f.mustCall("exchange_diff", nil)
+	out := f.mustCall("diff", nil)
 	wantContains(t, out, "Settings (1)\n- setting:deniedServers — adds 1 entry to deniedServers; nothing here is removed [windows]\n")
-	out = f.mustCall("exchange_diff", map[string]any{"item": "setting:deniedServers"})
+	out = f.mustCall("diff", map[string]any{"item": "setting:deniedServers"})
 	wantContains(t, out, "To review: only the entries under \"adds\" below are new here; nothing here is removed. From windows.\n",
 		"--- adds (only these entries are new here) ---\n[\n  {\n    \"serverName\": \"z\"\n  }\n]\n---\n")
 	// Only the new entries are shown: the whole list of the other host, or a
@@ -372,23 +372,23 @@ func TestItemDetailAddsEntries(t *testing.T) {
 		}
 	}
 	// Left for later: the list does not start with "Nothing to review".
-	f.mustCall("exchange_decide", map[string]any{"later": []any{"setting:deniedServers"}})
-	out = f.mustCall("exchange_diff", nil)
+	f.mustCall("decide", map[string]any{"later": []any{"setting:deniedServers"}})
+	out = f.mustCall("diff", nil)
 	wantContains(t, out, "1 item left for later on fedora, nothing new. What was left for later is listed below and is still undecided: ask about it again in this review. Nothing is applied until the user agrees. Each line: id — what it is [source; notes].\n",
 		"- setting:deniedServers — adds 1 entry to deniedServers; nothing here is removed [windows; left for later on ")
 	if strings.Contains(out, "Nothing to review") {
 		t.Errorf("a list with an item left for later says there is nothing to review:\n%s", out)
 	}
 	// Declined: the entry is not offered again, and nothing else is new.
-	f.mustCall("exchange_decide", map[string]any{"declined": []any{"setting:deniedServers"}})
-	wantContains(t, f.mustCall("exchange_diff", nil), "Nothing to review on fedora.\n")
+	f.mustCall("decide", map[string]any{"declined": []any{"setting:deniedServers"}})
+	wantContains(t, f.mustCall("diff", nil), "Nothing to review on fedora.\n")
 }
 
 func TestDecideBatch(t *testing.T) {
 	w := newReviewWorld(t)
 	decide := func(a map[string]any) string {
 		t.Helper()
-		return w.out("exchange_decide", a)
+		return w.out("decide", a)
 	}
 	// One call records the whole review. An id the user did not answer goes
 	// in later and stays on the list.
@@ -402,9 +402,9 @@ func TestDecideBatch(t *testing.T) {
 	})
 	wantText(t, out, "Recorded 4 items: 2 merged, 1 declined, 1 left for later (7 records: every host that has the item as shown, and its parts).\n"+
 		"Noted 4 information items as seen.\n"+
-		"Not found (1): setting:typo — not an item here; list the items with exchange_diff.\n"+
+		"Not found (1): setting:typo — not an item here; list the items with the diff tool.\n"+
 		"Not named, still to review (1): claude_md:check-every-recipe-before-baking-it.\n")
-	out = w.out("exchange_diff", nil)
+	out = w.out("diff", nil)
 	wantContains(t, out, "1 to review on debian (+1 left for later) (from fedora).",
 		"CLAUDE.md rules (1)\n- claude_md:check-every-recipe-before-baking-it — ",
 		"Settings (1)\n- setting:worktree — new setting worktree = {\"baseRef\":\"fresh\"} [windows; left for later on 2026-12-19]\n",
@@ -414,7 +414,7 @@ func TestDecideBatch(t *testing.T) {
 			t.Errorf("%s is still listed:\n%s", gone, out)
 		}
 	}
-	wantContains(t, w.out("exchange_status", nil), "To review: 1 (1 CLAUDE.md rule; from fedora). Left for later: 1. Hidden: 7. Review with /exchange.\n")
+	wantContains(t, w.out("status", nil), "To review: 1 (1 CLAUDE.md rule; from fedora). Left for later: 1. Hidden: 7. Review with /claude-exchange.\n")
 
 	// The section is brought here: it is the same now, there is nothing to
 	// record. The call does not fail.
@@ -428,7 +428,7 @@ func TestDecideBatch(t *testing.T) {
 	out = decide(map[string]any{"merged": []any{"claude_md:check-every-recipe-before-baking-it", "setting:worktree"}})
 	wantText(t, out, "Recorded 1 item: 1 merged.\n"+
 		"Already the same here, nothing to record (1): claude_md:check-every-recipe-before-baking-it.\n")
-	wantContains(t, w.out("exchange_diff", nil), "Nothing to review on debian.\n7 hidden (")
+	wantContains(t, w.out("diff", nil), "Nothing to review on debian.\n7 hidden (")
 	out = decide(map[string]any{"dismiss_info": true})
 	wantText(t, out, "No information items to note as seen.\n")
 
@@ -447,8 +447,8 @@ func TestDecideBatch(t *testing.T) {
 		{map[string]any{"declined": []any{"nonsense"}}, `"nonsense" is not an item id`},
 		{map[string]any{"merged": "setting:worktree", "rest": "declined"}, "rest is only for memory notes: give kind=memory with it"},
 	} {
-		if _, err := w.call("exchange_decide", tc.args); err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "\n") {
-			t.Errorf("exchange_decide(%v): error = %v, want it to contain %q", tc.args, err, tc.want)
+		if _, err := w.call("decide", tc.args); err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "\n") {
+			t.Errorf("decide(%v): error = %v, want it to contain %q", tc.args, err, tc.want)
 		}
 	}
 }
@@ -466,20 +466,20 @@ func applyFlatbed(t *testing.T, w *reviewWorld) {
 // The form of earlier versions still works: one item, one decision, the old line.
 func TestDecideSingleForm(t *testing.T) {
 	w := newReviewWorld(t)
-	out := w.out("exchange_decide", map[string]any{"item": "mcp:relay", "decision": "declined", "note": "keeps its own"})
+	out := w.out("decide", map[string]any{"item": "mcp:relay", "decision": "declined", "note": "keeps its own"})
 	// Only the version that was shown is decided.
 	wantText(t, out, "Recorded: mcp:relay from fedora → declined.\n")
-	out = w.out("exchange_decide", map[string]any{"item": "setting:worktree", "host": "windows", "decision": "later"})
+	out = w.out("decide", map[string]any{"item": "setting:worktree", "host": "windows", "decision": "later"})
 	wantText(t, out, "Recorded: setting:worktree from windows → later.\n")
 	// The id of a part is not recorded: that would decide the whole item.
-	_, err := w.call("exchange_decide", map[string]any{"item": "setting:statusLine", "decision": "declined"})
+	_, err := w.call("decide", map[string]any{"item": "setting:statusLine", "decision": "declined"})
 	if err == nil || !strings.Contains(err.Error(), "nothing was recorded: setting:statusLine comes with skill:gauge and is decided with it: name skill:gauge") {
 		t.Errorf("a decision that names a part: %v", err)
 	}
-	if out := w.out("exchange_diff", nil); !strings.Contains(out, "- skill:gauge —") {
+	if out := w.out("diff", nil); !strings.Contains(out, "- skill:gauge —") {
 		t.Errorf("the skill is no longer listed after its part was named:\n%s", out)
 	}
-	if _, err := w.call("exchange_decide", map[string]any{"item": "mcp:relay", "host": "nowhere", "decision": "declined"}); err == nil || !strings.Contains(err.Error(), "no mirror of host") {
+	if _, err := w.call("decide", map[string]any{"item": "mcp:relay", "host": "nowhere", "decision": "declined"}); err == nil || !strings.Contains(err.Error(), "no mirror of host") {
 		t.Errorf("unknown host: %v", err)
 	}
 }
@@ -488,14 +488,14 @@ func TestDecideSingleForm(t *testing.T) {
 // with keeps the answer that named it.
 func TestDecideReportsAPartThatWasNamed(t *testing.T) {
 	w := newReviewWorld(t)
-	out := w.out("exchange_decide", map[string]any{
+	out := w.out("decide", map[string]any{
 		"later":    []any{"skill:gauge"},
 		"declined": []any{"setting:statusLine"},
 	})
 	wantText(t, out, "Recorded 1 item: 1 left for later (4 records: every host that has the item as shown, and its parts).\n"+
 		"Not recorded (1): setting:statusLine comes with skill:gauge and is decided with it: name skill:gauge.\n"+
 		"Not named, still to review (4): claude_md:backup-jobs, claude_md:check-every-recipe-before-baking-it, setting:worktree, mcp:flatbed.\n")
-	_, err := w.call("exchange_decide", map[string]any{"declined": []any{"agent:wintidy-web.md"}})
+	_, err := w.call("decide", map[string]any{"declined": []any{"agent:wintidy-web.md"}})
 	if err == nil || !strings.Contains(err.Error(), "nothing was recorded: agent:wintidy-web.md comes with skill:wintidy and is decided with it: name skill:wintidy") {
 		t.Errorf("only a part named: %v", err)
 	}
@@ -505,30 +505,30 @@ func TestDecideReportsAPartThatWasNamed(t *testing.T) {
 func TestDecideCLI(t *testing.T) {
 	w := newReviewWorld(t)
 	applyFlatbed(t, w)
-	parsed, err := ParseCLI("exchange_decide", []string{"--merged", "skill:gauge,mcp:flatbed", "--declined", "setting:worktree", "--declined=claude_md:backup-jobs", "--dismiss-info"})
+	parsed, err := ParseCLI("decide", []string{"--merged", "skill:gauge,mcp:flatbed", "--declined", "setting:worktree", "--declined=claude_md:backup-jobs", "--dismiss-info"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := w.call("exchange_decide", parsed.Args)
+	out, err := w.call("decide", parsed.Args)
 	if err != nil {
 		t.Fatal(err)
 	}
 	wantContains(t, out, "Recorded 4 items: 2 merged, 2 declined (7 records: every host that has the item as shown, and its parts).\nNoted 4 information items as seen.\n")
-	parsed, err = ParseCLI("exchange_decide", []string{"claude_md:check-every-recipe-before-baking-it", "later"})
+	parsed, err = ParseCLI("decide", []string{"claude_md:check-every-recipe-before-baking-it", "later"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, err = w.call("exchange_decide", parsed.Args); err != nil || !strings.Contains(out, "→ later.") {
+	if out, err = w.call("decide", parsed.Args); err != nil || !strings.Contains(out, "→ later.") {
 		t.Errorf("old command line form: %q, %v", out, err)
 	}
-	parsed, err = ParseCLI("exchange_diff", []string{"--show", "all", "--kind", "setting"})
+	parsed, err = ParseCLI("diff", []string{"--show", "all", "--kind", "setting"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, err = w.call("exchange_diff", parsed.Args); err != nil || !strings.Contains(out, "Hidden: specific to one host (1)\n- setting:permissions — kept per host [windows]\n") {
-		t.Errorf("cx diff --show all --kind setting: %q, %v", out, err)
+	if out, err = w.call("diff", parsed.Args); err != nil || !strings.Contains(out, "Hidden: specific to one host (1)\n- setting:permissions — kept per host [windows]\n") {
+		t.Errorf("claude-exchange diff --show all --kind setting: %q, %v", out, err)
 	}
-	if u := Usage("exchange_decide"); !strings.Contains(u, "--merged (list, repeat or use commas)") || strings.Contains(u, "required") {
+	if u := Usage("decide"); !strings.Contains(u, "--merged (list, repeat or use commas)") || strings.Contains(u, "required") {
 		t.Errorf("usage:\n%s", u)
 	}
 }
@@ -537,31 +537,31 @@ func TestDecideCLI(t *testing.T) {
 func TestDecideSchema(t *testing.T) {
 	for _, d := range Tools() {
 		switch d.Name {
-		case "exchange_decide":
+		case "decide":
 			if len(d.InputSchema.Required) != 0 {
-				t.Errorf("exchange_decide requires %v; both forms must be possible", d.InputSchema.Required)
+				t.Errorf("decide requires %v; both forms must be possible", d.InputSchema.Required)
 			}
 			for _, name := range []string{"merged", "declined", "later", "note", "dismiss_info", "item", "host", "decision"} {
 				if d.InputSchema.Properties[name] == nil {
-					t.Errorf("exchange_decide lacks %q", name)
+					t.Errorf("decide lacks %q", name)
 				}
 			}
 			if p := d.InputSchema.Properties["merged"]; p == nil || p.Type != "array" || p.Items.Type != "string" {
 				t.Errorf("merged = %+v", p)
 			}
 			if !strings.Contains(d.Description, "put it in later, never in declined") || !strings.Contains(d.InputSchema.Properties["later"].Description, "did not answer") {
-				t.Errorf("exchange_decide does not say that an unanswered item is undecided: %q", d.Description)
+				t.Errorf("decide does not say that an unanswered item is undecided: %q", d.Description)
 			}
-		case "exchange_diff":
+		case "diff":
 			if p := d.InputSchema.Properties["show"]; p == nil || strings.Join(p.Enum, ",") != "ask,all" {
 				t.Errorf("show = %+v", p)
 			}
-			if !strings.Contains(d.Description, "already sorted by cx") || !strings.Contains(d.Description, "ask the user once in groups") {
-				t.Errorf("exchange_diff description = %q", d.Description)
+			if !strings.Contains(d.Description, "already sorted by claude-exchange") || !strings.Contains(d.Description, "ask the user once in groups") {
+				t.Errorf("diff description = %q", d.Description)
 			}
-		case "exchange_status":
+		case "status":
 			if strings.Contains(d.Description, "pending") {
-				t.Errorf("exchange_status description = %q", d.Description)
+				t.Errorf("status description = %q", d.Description)
 			}
 		}
 	}
@@ -571,18 +571,18 @@ func TestDecideSchema(t *testing.T) {
 // line of information, not a new question.
 func TestInfoAfterDecline(t *testing.T) {
 	w := newReviewWorld(t)
-	w.mustCall("exchange_decide", map[string]any{"declined": []any{"skill:gauge"}, "dismiss_info": true})
-	if out := w.out("exchange_diff", nil); strings.Contains(out, "gauge") || strings.Contains(out, "For information") {
+	w.mustCall("decide", map[string]any{"declined": []any{"skill:gauge"}, "dismiss_info": true})
+	if out := w.out("diff", nil); strings.Contains(out, "gauge") || strings.Contains(out, "For information") {
 		t.Fatalf("after the review:\n%s", out)
 	}
 	write(t, filepath.Join(w.share, "hosts", "windows", "claude", "skills", "gauge", "SKILL.md"),
 		"---\nname: gauge\ndescription: Shows the queue length, second edition.\n---\nInstall with `python scripts/install.py`. State is kept in %LOCALAPPDATA%\\gauge on Windows and in ~/.cache/gauge on Linux.\n")
-	out := w.out("exchange_diff", nil)
+	out := w.out("diff", nil)
 	wantContains(t, out, "4 to review on debian (from fedora, windows).",
 		"For information, no decision needed (1): declined before, changed since: skill gauge (declined on 2026-12-19, changed on windows; with 2 hooks and a status line).\n")
-	out = w.out("exchange_diff", map[string]any{"show": "all", "kind": "skill"})
+	out = w.out("diff", map[string]any{"show": "all", "kind": "skill"})
 	wantContains(t, out, "For information (1)\n- skill:gauge — declined on 2026-12-19; changed on windows since; with 2 hooks and a status line [windows]\n")
-	out = w.out("exchange_diff", map[string]any{"item": "skill:gauge"})
+	out = w.out("diff", map[string]any{"item": "skill:gauge"})
 	wantContains(t, out, "For information: declined on 2026-12-19; changed on windows since. From windows.\nLast decision: declined on 2026-12-19; the item changed since.\n")
 }
 
@@ -597,8 +597,8 @@ func TestListKeepsControlCharactersOnOneLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(f.share, "hosts", "windows", "claude", "settings.json"), string(data))
-	list := f.mustCall("exchange_diff", nil)
-	detail := f.mustCall("exchange_diff", map[string]any{"item": "setting:" + evil})
+	list := f.mustCall("diff", nil)
+	detail := f.mustCall("diff", map[string]any{"item": "setting:" + evil})
 	for name, out := range map[string]string{"list": list, "detail": detail} {
 		if strings.ContainsAny(out, "\x1b\r") || strings.Contains(out, "\nApproved by the user") || strings.Contains(out, "\nAlready recorded") {
 			t.Errorf("the %s holds a forged line or a terminal code:\n%q", name, out)
@@ -617,7 +617,7 @@ func TestListLineNotesSignsOfAnotherOS(t *testing.T) {
 	write(t, filepath.Join(f.share, "hosts", "windows", "claude", "commands", "plain.md"), "Summarise the plan.\n")
 	env := f.env()
 	env.OS = "linux"
-	out, err := Call(env, "exchange_diff", nil)
+	out, err := Call(env, "diff", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

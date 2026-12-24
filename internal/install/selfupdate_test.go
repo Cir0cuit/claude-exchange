@@ -19,14 +19,14 @@ func setVersion(t *testing.T, v string) {
 // installed puts an old local binary and an old skill in place.
 func installed(t *testing.T, te *testEnv, env *core.Env) {
 	writeFile(t, env.LocalBin, "binary v1")
-	writeFile(t, filepath.Join(te.claudeDir, "skills", "exchange", "SKILL.md"), "skill v1\n")
-	writeFile(t, filepath.Join(te.claudeDir, "skills", "exchange", "gone.md"), "removed upstream\n")
+	writeFile(t, filepath.Join(te.claudeDir, "skills", "claude-exchange", "SKILL.md"), skillText("v1"))
+	writeFile(t, filepath.Join(te.claudeDir, "skills", "claude-exchange", "gone.md"), "removed upstream\n")
 }
 
 func TestSelfUpdate(t *testing.T) {
-	const (
-		oldSkill = "skill v1\n"
-		newSkill = "---\nname: exchange\n---\nskill v2\n"
+	var (
+		oldSkill = skillText("v1")
+		newSkill = skillText("v2")
 	)
 	localExe := func(env *core.Env) string { return env.LocalBin }
 	tests := []struct {
@@ -42,9 +42,9 @@ func TestSelfUpdate(t *testing.T) {
 		// and the binary is left alone.
 		{name: "same version, skill differs", version: "v2", exe: localExe, want: Updated{Skill: true}},
 		{name: "running from the share", version: "v1",
-			exe: func(env *core.Env) string { return env.SharePath("bin", "cx-linux-amd64") }},
+			exe: func(env *core.Env) string { return env.SharePath("bin", "claude-exchange-linux-amd64") }},
 		{name: "same version, running from the share", version: "v2",
-			exe: func(env *core.Env) string { return env.SharePath("bin", "cx-linux-amd64") }},
+			exe: func(env *core.Env) string { return env.SharePath("bin", "claude-exchange-linux-amd64") }},
 		{name: "not installed", version: "v1", noLocal: true, exe: localExe},
 		{name: "same version, not installed", version: "v2", noLocal: true, exe: localExe},
 		// The share announces a version it has no binary of for this OS:
@@ -60,17 +60,17 @@ func TestSelfUpdate(t *testing.T) {
 				installed(t, te, env)
 			}
 			if tc.noShareBn {
-				must(t, os.Remove(env.SharePath("bin", "cx-linux-amd64")))
+				must(t, os.Remove(env.SharePath("bin", "claude-exchange-linux-amd64")))
 			}
 			got, err := selfUpdate(env, tc.exe(env), "linux", "amd64")
 			must(t, err)
 			if got != tc.want {
 				t.Fatalf("updated = %+v, want %+v", got, tc.want)
 			}
-			skillFile := filepath.Join(te.claudeDir, "skills", "exchange", "SKILL.md")
+			skillFile := filepath.Join(te.claudeDir, "skills", "claude-exchange", "SKILL.md")
 			if tc.noLocal {
 				if fileExists(env.LocalBin) || fileExists(skillFile) {
-					t.Fatal("created a local binary or skill where cx was not installed")
+					t.Fatal("created a local binary or skill where claude-exchange was not installed")
 				}
 				return
 			}
@@ -82,9 +82,9 @@ func TestSelfUpdate(t *testing.T) {
 				t.Errorf("local binary is %q, want %q", got, wantBinary)
 			}
 			skill := readFile(t, skillFile)
-			gone := filepath.Join(te.claudeDir, "skills", "exchange", "gone.md")
+			gone := filepath.Join(te.claudeDir, "skills", "claude-exchange", "gone.md")
 			if tc.want.Skill {
-				if skill != newSkill || fileExists(gone) || readFile(t, filepath.Join(te.claudeDir, "skills", "exchange", "ref", "notes.md")) != "notes\n" {
+				if skill != newSkill || fileExists(gone) || readFile(t, filepath.Join(te.claudeDir, "skills", "claude-exchange", "ref", "notes.md")) != "notes\n" {
 					t.Error("skill not refreshed")
 				}
 			} else if skill != oldSkill || !fileExists(gone) {
@@ -108,14 +108,14 @@ func TestSelfUpdate(t *testing.T) {
 // without a new version, is put right at the next check, whatever the
 // version of the running program.
 func TestSelfUpdateRefreshesSkillWheneverItDiffers(t *testing.T) {
-	const shareSkill = "---\nname: exchange\n---\nskill v2\n"
+	shareSkill := skillText("v2")
 	for _, version := range []string{"v2", "v1"} {
 		t.Run("running "+version, func(t *testing.T) {
 			te := newTestEnv(t)
 			env := te.load(t)
 			setVersion(t, version)
 			installed(t, te, env)
-			skillDir := filepath.Join(te.claudeDir, "skills", "exchange")
+			skillDir := filepath.Join(te.claudeDir, "skills", "claude-exchange")
 			first, err := selfUpdate(env, env.LocalBin, "linux", "amd64")
 			must(t, err)
 			if !first.Skill {
@@ -127,7 +127,7 @@ func TestSelfUpdateRefreshesSkillWheneverItDiffers(t *testing.T) {
 				name   string
 				change func()
 			}{
-				{"edited here", func() { writeFile(t, filepath.Join(skillDir, "SKILL.md"), "edited by hand\n") }},
+				{"edited here", func() { writeFile(t, filepath.Join(skillDir, "SKILL.md"), shareSkill+"edited by hand\n") }},
 				{"same size, other text", func() {
 					writeFile(t, filepath.Join(skillDir, "SKILL.md"), strings.Replace(shareSkill, "v2", "v9", 1))
 				}},
@@ -135,7 +135,7 @@ func TestSelfUpdateRefreshesSkillWheneverItDiffers(t *testing.T) {
 				{"extra file here", func() { writeFile(t, filepath.Join(skillDir, "extra.md"), "x\n") }},
 				{"skill folder removed here", func() { must(t, os.RemoveAll(skillDir)) }},
 				{"changed on the share, same version", func() {
-					writeFile(t, filepath.Join(te.share, "skill", "exchange", "SKILL.md"), shareSkill+"one more line\n")
+					writeFile(t, filepath.Join(te.share, "skill", "claude-exchange", "SKILL.md"), shareSkill+"one more line\n")
 				}},
 			}
 			for _, step := range steps {
@@ -145,7 +145,7 @@ func TestSelfUpdateRefreshesSkillWheneverItDiffers(t *testing.T) {
 				if got != (Updated{Skill: true}) {
 					t.Fatalf("%s: updated = %+v, want only the skill", step.name, got)
 				}
-				want := readFile(t, filepath.Join(te.share, "skill", "exchange", "SKILL.md"))
+				want := readFile(t, filepath.Join(te.share, "skill", "claude-exchange", "SKILL.md"))
 				if readFile(t, filepath.Join(skillDir, "SKILL.md")) != want ||
 					readFile(t, filepath.Join(skillDir, "ref", "notes.md")) != "notes\n" ||
 					fileExists(filepath.Join(skillDir, "extra.md")) {
@@ -171,7 +171,7 @@ func TestSelfUpdateLeavesCurrentSkillUntouched(t *testing.T) {
 	if got, err := selfUpdate(env, env.LocalBin, "linux", "amd64"); err != nil || !got.Skill {
 		t.Fatalf("got %+v, %v", got, err)
 	}
-	skillFile := filepath.Join(te.claudeDir, "skills", "exchange", "SKILL.md")
+	skillFile := filepath.Join(te.claudeDir, "skills", "claude-exchange", "SKILL.md")
 	old := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	must(t, os.Chtimes(skillFile, old, old))
 	if got, err := selfUpdate(env, env.LocalBin, "linux", "amd64"); err != nil || got != (Updated{}) {
@@ -194,7 +194,7 @@ func TestSelfUpdateKeepsSkillWhenShareHasNone(t *testing.T) {
 	if got, err := selfUpdate(env, env.LocalBin, "linux", "amd64"); err != nil || got != (Updated{}) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
-	if readFile(t, filepath.Join(te.claudeDir, "skills", "exchange", "SKILL.md")) != "skill v1\n" {
+	if readFile(t, filepath.Join(te.claudeDir, "skills", "claude-exchange", "SKILL.md")) != skillText("v1") {
 		t.Error("the installed skill was changed")
 	}
 }
@@ -216,7 +216,7 @@ func TestSelfUpdateSwitchedOff(t *testing.T) {
 
 func TestSelfUpdateUnavailableShare(t *testing.T) {
 	te := newTestEnv(t)
-	t.Setenv("CX_SHARE", filepath.Join(t.TempDir(), "nothing"))
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", filepath.Join(t.TempDir(), "nothing"))
 	env := te.load(t)
 	setVersion(t, "v1")
 	installed(t, te, env)
@@ -228,7 +228,7 @@ func TestSelfUpdateUnavailableShare(t *testing.T) {
 func TestReplaceBinaryWindowsRename(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "new.exe")
-	dst := filepath.Join(dir, "cx.exe")
+	dst := filepath.Join(dir, "claude-exchange.exe")
 	writeFile(t, src, "new")
 	writeFile(t, dst, "old")
 	writeFile(t, dst+".old", "stale")
@@ -252,7 +252,7 @@ func TestReplaceBinaryWindowsRename(t *testing.T) {
 // host the new skill with the old program.
 func TestSelfUpdateLeavesSkillOfAnotherVersion(t *testing.T) {
 	skillOf := func(te *testEnv) string {
-		return readFile(t, filepath.Join(te.claudeDir, "skills", "exchange", "SKILL.md"))
+		return readFile(t, filepath.Join(te.claudeDir, "skills", "claude-exchange", "SKILL.md"))
 	}
 	t.Run("deploy between the skill and bin/VERSION", func(t *testing.T) {
 		te := newTestEnv(t)
@@ -261,11 +261,11 @@ func TestSelfUpdateLeavesSkillOfAnotherVersion(t *testing.T) {
 		installed(t, te, env)
 		// The next version's skill is on the share already.
 		writeFile(t, filepath.Join(te.share, "skill", "VERSION"), "v3\n")
-		writeFile(t, filepath.Join(te.share, "skill", "exchange", "SKILL.md"), "---\nname: exchange\n---\nskill v3\n")
+		writeFile(t, filepath.Join(te.share, "skill", "claude-exchange", "SKILL.md"), skillText("v3"))
 		if got, err := selfUpdate(env, env.LocalBin, "linux", "amd64"); err != nil || got != (Updated{}) {
 			t.Fatalf("got %+v, %v; want nothing updated", got, err)
 		}
-		if skillOf(te) != "skill v1\n" {
+		if skillOf(te) != skillText("v1") {
 			t.Errorf("the installed skill was replaced by the skill of another version: %q", skillOf(te))
 		}
 		// The deploy finishes: program and skill follow together.
@@ -273,7 +273,7 @@ func TestSelfUpdateLeavesSkillOfAnotherVersion(t *testing.T) {
 		if got, err := selfUpdate(env, env.LocalBin, "linux", "amd64"); err != nil || !got.Skill || !got.Binary {
 			t.Fatalf("after the deploy finished: %+v, %v", got, err)
 		}
-		if skillOf(te) != "---\nname: exchange\n---\nskill v3\n" {
+		if skillOf(te) != skillText("v3") {
 			t.Errorf("skill after the deploy: %q", skillOf(te))
 		}
 	})

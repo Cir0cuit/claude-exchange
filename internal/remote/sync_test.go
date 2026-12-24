@@ -163,7 +163,7 @@ func (c *computer) sync(env *core.Env) Result {
 
 func (c *computer) try(env *core.Env) (Result, error) { return c.run(env, false) }
 
-// take is the sync of "cx install --host NAME".
+// take is the sync of "claude-exchange install --host NAME".
 func (c *computer) take(env *core.Env) (Result, error) { return c.run(env, true) }
 
 func (c *computer) run(env *core.Env, takeOver bool) (Result, error) {
@@ -283,12 +283,12 @@ func TestFirstSyncEmptyServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		write(t, filepath.Join(c.share, "tools", "INDEX.md"), "generated", 1)
-		write(t, filepath.Join(c.share, "bin", "cx-linux-amd64"), "program", 1)
+		write(t, filepath.Join(c.share, "bin", "claude-exchange-linux-amd64"), "program", 1)
 		write(t, filepath.Join(c.share, "bin", "VERSION"), "1.4.0\n", 1)
 		write(t, filepath.Join(c.share, "skill", "VERSION"), "1.4.0\n", 1)
-		write(t, filepath.Join(c.share, "skill", "exchange", "SKILL.md"), "skill", 1)
+		write(t, filepath.Join(c.share, "skill", "claude-exchange", "SKILL.md"), "skill", 1)
 		res := c.sync(a)
-		if res.Program != "sent cx 1.4.0" || !reflect.DeepEqual(res.Hosts, []string{"sent fedora"}) {
+		if res.Program != "sent claude-exchange 1.4.0" || !reflect.DeepEqual(res.Hosts, []string{"sent fedora"}) {
 			t.Errorf("result = %+v", res)
 		}
 		here := tree(t, c.share)
@@ -296,7 +296,7 @@ func TestFirstSyncEmptyServer(t *testing.T) {
 		wantGone(t, filepath.Join(s.root, "tools", "INDEX.md"))
 		for p, mode := range map[string]fs.FileMode{
 			"hosts/fedora": 0o700, "hosts/fedora/claude/CLAUDE.md": 0o600, "hosts/fedora/.mirror-id": 0o600, "hosts/fedora/host.json": 0o600,
-			"memory/note.md": 0o600, "tools/t o'ol/-run é.sh": 0o700, "tools/t o'ol": 0o700, "bin/cx-linux-amd64": 0o700, "bin/VERSION": 0o600,
+			"memory/note.md": 0o600, "tools/t o'ol/-run é.sh": 0o700, "tools/t o'ol": 0o700, "bin/claude-exchange-linux-amd64": 0o700, "bin/VERSION": 0o600,
 		} {
 			if st, err := os.Stat(filepath.Join(s.root, p)); err != nil || st.Mode().Perm() != mode {
 				t.Errorf("mode of %s = %v, %v; want %v", p, st.Mode(), err, mode)
@@ -968,10 +968,10 @@ func breakAt(t *testing.T, s *fakeServer, n int, after bool) int {
 	write(t, mem(two, "d.md"), "d from two", 14)
 	remove(t, mem(one, "del-one.md"))
 	remove(t, mem(two, "del-two.md"))
-	write(t, filepath.Join(one.share, "bin/cx-linux-amd64"), "program", 1)
+	write(t, filepath.Join(one.share, "bin/claude-exchange-linux-amd64"), "program", 1)
 	write(t, filepath.Join(one.share, "bin/VERSION"), "1.5.0", 1)
 	write(t, filepath.Join(one.share, "skill/VERSION"), "1.5.0", 1)
-	write(t, filepath.Join(one.share, "skill/exchange/SKILL.md"), "skill", 1)
+	write(t, filepath.Join(one.share, "skill/claude-exchange/SKILL.md"), "skill", 1)
 	remove(t, filepath.Join(a.ClaudeDir, "agents", "gone.md"))
 	for i := range 5 {
 		write(t, filepath.Join(a.ClaudeDir, "projects", "q", fmt.Sprint(i, ".jsonl")), "one\n", 1)
@@ -1007,7 +1007,7 @@ func breakAt(t *testing.T, s *fakeServer, n int, after bool) int {
 	want := map[string]string{
 		"memory/a.md": "a from one", "memory/b.md": "b from two", "memory/c.md": "c from two is newer", "memory/d.md": "d from one is newer",
 		".conflicts/memory/c.md.fedora.20260301-121200": "c from one", ".conflicts/memory/d.md.server.20260301-121400": "d from two",
-		"bin/VERSION": "1.5.0", "bin/cx-linux-amd64": "program", "skill/exchange/SKILL.md": "skill", "skill/VERSION": "1.5.0", ".cx-root": "1",
+		"bin/VERSION": "1.5.0", "bin/claude-exchange-linux-amd64": "program", "skill/claude-exchange/SKILL.md": "skill", "skill/VERSION": "1.5.0", ".cx-root": "1",
 	}
 	for i := range 5 {
 		want[fmt.Sprintf("hosts/fedora/claude/projects/q/%d.jsonl", i)] = "one\n"

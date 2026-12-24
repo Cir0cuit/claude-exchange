@@ -25,7 +25,7 @@ type memoryWorld struct {
 func newMemoryWorld(t *testing.T) *memoryWorld {
 	t.Helper()
 	f := newFixture(t, true)
-	t.Setenv("CX_HOST", "debian")
+	t.Setenv("CLAUDE_EXCHANGE_HOST", "debian")
 	home := filepath.Join(f.root, "home")
 	for _, h := range []core.HostInfo{
 		{Host: "fedora", OS: "linux", User: "u", Home: home},
@@ -84,9 +84,9 @@ func (w *memoryWorld) sixNotes() {
 	w.note("windows", w.win+"-dev", "build", "project", "The build needs 8 GB", "8 GB.")
 }
 
-const memoryHead = "Do not ask the user about them: save what holds on every host with exchange_remember, then record all of them in one call: exchange_decide kind=memory merged=[ids you saved] rest=declined.\n" + memoryEach
+const memoryHead = "Do not ask the user about them: save what holds on every host with the remember tool, then record all of them in one call: decide kind=memory merged=[ids you saved] rest=declined.\n" + memoryEach
 
-const memoryEach = "Each line: id [type] description. One note in full: exchange_diff item=<id>; its file is in the folder named above it.\n\n"
+const memoryEach = "Each line: id [type] description. One note in full: diff item=<id>; its file is in the folder named above it.\n\n"
 
 // The list is in tiers, each note under the folder its file is in, with its
 // type; a note of one project is counted and left out.
@@ -108,14 +108,14 @@ func TestMemoryList(t *testing.T) {
 		folder("windows", "C--Users-wu-dev") +
 		"- memory:C--Users-wu-dev/build [project] The build needs 8 GB\n"
 
-	wantText(t, w.out("exchange_diff", map[string]any{"kind": "memory"}),
+	wantText(t, w.out("diff", map[string]any{"kind": "memory"}),
 		"4 memory notes of other hosts to sort (1 more hidden: notes of one project; show=all lists them). "+memoryHead+likely+other+inBank)
-	wantText(t, w.out("exchange_diff", map[string]any{"kind": "memory", "show": "all"}),
+	wantText(t, w.out("diff", map[string]any{"kind": "memory", "show": "all"}),
 		"4 memory notes of other hosts to sort (1 hidden: notes of one project, listed last). "+memoryHead+likely+other+inBank+hidden)
 
 	// One host only: the rest of the notes is not this list's to record.
-	out := w.out("exchange_diff", map[string]any{"kind": "memory", "host": "fedora"})
-	wantText(t, out, "2 memory notes of fedora to sort. Do not ask the user about them: save what holds on every host with exchange_remember, then record them in one call: exchange_decide kind=memory merged=[ids you saved] declined=[the other ids]. Do not use rest for this list: rest also covers the notes of the hosts this list leaves out.\n"+
+	out := w.out("diff", map[string]any{"kind": "memory", "host": "fedora"})
+	wantText(t, out, "2 memory notes of fedora to sort. Do not ask the user about them: save what holds on every host with the remember tool, then record them in one call: decide kind=memory merged=[ids you saved] declined=[the other ids]. Do not use rest for this list: rest also covers the notes of the hosts this list leaves out.\n"+
 		memoryEach+
 		"Likely worth sharing: the user's preferences and feedback (1)\n"+folder("fedora", "<here>")+
 		"- memory:<here>/pref-short [feedback] The user wants short answers\n"+
@@ -123,36 +123,36 @@ func TestMemoryList(t *testing.T) {
 		"- memory:<here>-tool/habit [no type] Runs the tests before a commit\n")
 
 	// One note in full, by either of its names.
-	out = w.out("exchange_diff", map[string]any{"item": "memory:C--Users-wu/pref_short"})
+	out = w.out("diff", map[string]any{"item": "memory:C--Users-wu/pref_short"})
 	wantContains(t, out, "memory:<here>/pref-short — The user wants short answers\n",
 		"Memory note: a preference or feedback of the user; likely worth sharing. From fedora, windows.\n",
 		"--- theirs (fedora) ---\n", "Prefers short answers.",
-		"Do not ask the user about memory notes.", "exchange_decide kind=memory merged=[ids you saved] rest=declined.")
-	out = w.out("exchange_diff", map[string]any{"item": "memory:C--Users-wu/Tone_Rule"})
+		"Do not ask the user about memory notes.", "decide kind=memory merged=[ids you saved] rest=declined.")
+	out = w.out("diff", map[string]any{"item": "memory:C--Users-wu/Tone_Rule"})
 	wantContains(t, out, "Memory note: the shared bank has a note of this name with another text. From windows.\n", "--- diff (debian → windows) ---\n", "+Be direct and brief.")
 
 	// The memory list is never part of the review list, and page belongs to it.
-	if out := w.out("exchange_diff", nil); strings.Contains(out, "memory:") || !strings.Contains(out, "Memory notes of other hosts: kind=memory.") {
+	if out := w.out("diff", nil); strings.Contains(out, "memory:") || !strings.Contains(out, "Memory notes of other hosts: kind=memory.") {
 		t.Errorf("review list:\n%s", out)
 	}
-	if _, err := w.call("exchange_diff", map[string]any{"page": 2}); err == nil || !strings.Contains(err.Error(), "page is only for the list of memory notes (kind=memory)") {
+	if _, err := w.call("diff", map[string]any{"page": 2}); err == nil || !strings.Contains(err.Error(), "page is only for the list of memory notes (kind=memory)") {
 		t.Errorf("page without kind=memory: %v", err)
 	}
-	if _, err := w.call("exchange_diff", map[string]any{"kind": "memory", "page": 2}); err == nil || !strings.Contains(err.Error(), "there is no page 2: the list of memory notes has 1 page") {
+	if _, err := w.call("diff", map[string]any{"kind": "memory", "page": 2}); err == nil || !strings.Contains(err.Error(), "there is no page 2: the list of memory notes has 1 page") {
 		t.Errorf("page 2 of 1: %v", err)
 	}
-	if out := w.out("exchange_diff", map[string]any{"kind": "memory", "page": 1}); !strings.HasPrefix(out, "4 memory notes of other hosts to sort") || strings.Contains(out, "[page") {
+	if out := w.out("diff", map[string]any{"kind": "memory", "page": 1}); !strings.HasPrefix(out, "4 memory notes of other hosts to sort") || strings.Contains(out, "[page") {
 		t.Errorf("page 1 of a short list:\n%s", out)
 	}
 }
 
 func TestMemoryListEmpty(t *testing.T) {
 	w := newMemoryWorld(t)
-	wantText(t, w.out("exchange_diff", map[string]any{"kind": "memory"}), "No memory notes of other hosts to sort.\n")
+	wantText(t, w.out("diff", map[string]any{"kind": "memory"}), "No memory notes of other hosts to sort.\n")
 	w.note("windows", w.win+"-dev", "build", "project", "The build needs 8 GB", "8 GB.")
-	wantText(t, w.out("exchange_diff", map[string]any{"kind": "memory"}),
+	wantText(t, w.out("diff", map[string]any{"kind": "memory"}),
 		"No memory notes of other hosts to sort (1 more hidden: notes of one project; show=all lists them).\n")
-	if _, err := w.call("exchange_decide", map[string]any{"kind": "memory", "rest": "declined"}); err != nil {
+	if _, err := w.call("decide", map[string]any{"kind": "memory", "rest": "declined"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := w.decisions(); len(got) != 0 {
@@ -198,12 +198,12 @@ func (w *memoryWorld) pagesOf(a map[string]any) (pages []string, ids []string) {
 		for k, v := range a {
 			args[k] = v
 		}
-		out := w.out("exchange_diff", args)
+		out := w.out("diff", args)
 		pages = append(pages, out)
 		for _, m := range memoryIDLine.FindAllStringSubmatch(out, -1) {
 			ids = append(ids, m[1])
 		}
-		if !strings.Contains(out, "; next: exchange_diff kind=memory") {
+		if !strings.Contains(out, "; next: diff kind=memory") {
 			return pages, ids
 		}
 		if page > 50 {
@@ -247,33 +247,33 @@ func TestMemoryPages(t *testing.T) {
 	// under a heading that says the section goes on, then 70 facts.
 	wantContains(t, pages[0], "\n\nLikely worth sharing: the user's preferences and feedback (130)\n"+folder("windows", "C--Users-wu")+"- memory:C--Users-wu/pref-000 [feedback] Preference 0\n",
 		"- memory:C--Users-wu/pref-099 [feedback] Preference 99\n"+
-			"[page 1 of 3; next: exchange_diff kind=memory page=2. Read every page before you record anything: rest covers the notes of every page.]\n")
+			"[page 1 of 3; next: diff kind=memory page=2. Read every page before you record anything: rest covers the notes of every page.]\n")
 	wantContains(t, pages[1], "\n\nLikely worth sharing: the user's preferences and feedback (130, continued)\n"+folder("windows", "C--Users-wu")+"- memory:C--Users-wu/pref-100 [feedback] Preference 100\n",
 		"- memory:C--Users-wu/pref-129 [feedback] Preference 129\nOther notes (95)\n"+folder("fedora", "<here>-tool")+"- memory:<here>-tool/fact-000 [no type] Fact 0\n",
-		"[page 2 of 3; next: exchange_diff kind=memory page=3. Read")
+		"[page 2 of 3; next: diff kind=memory page=3. Read")
 	wantContains(t, pages[2], "\n\nOther notes (95, continued)\n"+folder("fedora", "<here>-tool")+"- memory:<here>-tool/fact-070 [no type] Fact 70\n",
 		"- memory:<here>-tool/fact-094 [no type] Fact 94\n[page 3 of 3; this is the last page]\n")
 	if strings.Contains(pages[0], "Other notes") || strings.Contains(pages[2], "Likely worth sharing") {
 		t.Errorf("a heading without notes under it")
 	}
-	if _, err := w.call("exchange_diff", map[string]any{"kind": "memory", "page": 4}); err == nil || !strings.Contains(err.Error(), "there is no page 4: the list of memory notes has 3 pages") {
+	if _, err := w.call("diff", map[string]any{"kind": "memory", "page": 4}); err == nil || !strings.Contains(err.Error(), "there is no page 4: the list of memory notes has 3 pages") {
 		t.Errorf("page 4 of 3: %v", err)
 	}
 
 	// The filters travel with the page: the hidden note is the last line of
 	// the last page.
 	pages, ids = w.pagesOf(map[string]any{"show": "all"})
-	if len(pages) != 3 || len(ids) != 226 || !strings.Contains(pages[0], "next: exchange_diff kind=memory show=all page=2.") ||
+	if len(pages) != 3 || len(ids) != 226 || !strings.Contains(pages[0], "next: diff kind=memory show=all page=2.") ||
 		!strings.Contains(pages[2], "Hidden: notes of one project (1)\n"+folder("windows", "C--Users-wu-dev")+"- memory:C--Users-wu-dev/build [project] The build needs 8 GB\n[page 3 of 3;") {
 		t.Errorf("show=all: %d pages, %d notes; last page:\n%s", len(pages), len(ids), pages[len(pages)-1])
 	}
 	pages, ids = w.pagesOf(map[string]any{"host": "windows"})
-	if len(pages) != 2 || len(ids) != 130 || !strings.Contains(pages[0], "next: exchange_diff kind=memory host=windows page=2.") {
+	if len(pages) != 2 || len(ids) != 130 || !strings.Contains(pages[0], "next: diff kind=memory host=windows page=2.") {
 		t.Errorf("host=windows: %d pages, %d notes", len(pages), len(ids))
 	}
 
 	// One call records them all; the hidden note is not recorded.
-	out := w.out("exchange_decide", map[string]any{"kind": "memory", "merged": []any{"memory:C--Users-wu/pref-000", "memory:" + w.here + "-tool/fact-094"}, "rest": "declined"})
+	out := w.out("decide", map[string]any{"kind": "memory", "merged": []any{"memory:C--Users-wu/pref-000", "memory:" + w.here + "-tool/fact-094"}, "rest": "declined"})
 	wantText(t, out, "Recorded 225 memory notes: 2 merged, 223 declined. All new memory files of fedora and windows are reviewed; they no longer show as news.\n")
 	if got := w.decisions(); len(got) != 0 {
 		t.Errorf("still listed after the review: %d notes", len(got))
@@ -323,8 +323,8 @@ func TestMemoryDecide(t *testing.T) {
 		{map[string]any{"kind": "skill", "rest": "declined"}, `unknown kind "skill"; use one of: memory`},
 		{map[string]any{"kind": "memory", "item": "memory:C--Users-wu/locker", "decision": "merged", "rest": "declined"}, "not both"},
 	} {
-		if _, err := w.call("exchange_decide", tc.args); err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "\n") {
-			t.Errorf("exchange_decide(%v): error = %v, want it to contain %q", tc.args, err, tc.want)
+		if _, err := w.call("decide", tc.args); err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "\n") {
+			t.Errorf("decide(%v): error = %v, want it to contain %q", tc.args, err, tc.want)
 		}
 	}
 	if got := w.decisions(); len(got) != 0 {
@@ -333,11 +333,11 @@ func TestMemoryDecide(t *testing.T) {
 
 	// Not sorted yet: the rest is left for later. It stays on the list, and
 	// is no longer counted as to sort.
-	out := w.out("exchange_decide", map[string]any{"kind": "memory", "merged": []any{"memory:C--Users-wu/pref_short"}, "rest": "later"})
+	out := w.out("decide", map[string]any{"kind": "memory", "merged": []any{"memory:C--Users-wu/pref_short"}, "rest": "later"})
 	wantText(t, out, "Recorded 4 memory notes: 1 merged, 3 left for later.\n")
-	out = w.out("exchange_diff", map[string]any{"kind": "memory"})
+	out = w.out("diff", map[string]any{"kind": "memory"})
 	wantText(t, out, "No memory notes of other hosts to sort (+3 left for later; 1 more hidden: notes of one project; show=all lists them). "+
-		"The ones left for later are listed here: when you have sorted them, record them with exchange_decide kind=memory, as before.\n"+memoryEach+
+		"The ones left for later are listed here: when you have sorted them, record them with decide kind=memory, as before.\n"+memoryEach+
 		"Other notes (2)\n"+
 		folder("fedora", "<here>-tool")+
 		"- memory:<here>-tool/habit [no type] Runs the tests before a commit (left for later on 2026-12-19)\n"+
@@ -346,37 +346,37 @@ func TestMemoryDecide(t *testing.T) {
 		"Already in the shared bank under the same name, text differs: read the bank's note first; saving replaces it, so save again only what adds something, merged into the bank's text (1)\n"+
 		folder("windows", "C--Users-wu")+
 		"- memory:C--Users-wu/Tone_Rule [user] How to talk (left for later on 2026-12-19)\n")
-	wantContains(t, w.out("exchange_diff", map[string]any{"kind": "memory", "include_decided": true}),
+	wantContains(t, w.out("diff", map[string]any{"kind": "memory", "include_decided": true}),
 		"- memory:<here>/pref-short [feedback] The user wants short answers (also on windows; decided merged 2026-12-19)\n")
 
 	// The model saved one more and declines the rest, from the command line.
-	parsed, err := ParseCLI("exchange_decide", []string{"--kind", "memory", "--merged", "memory:C--Users-wu/locker,memory:C--Users-wu/gone", "--rest", "declined"})
+	parsed, err := ParseCLI("decide", []string{"--kind", "memory", "--merged", "memory:C--Users-wu/locker,memory:C--Users-wu/gone", "--rest", "declined"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err = w.call("exchange_decide", parsed.Args)
+	out, err = w.call("decide", parsed.Args)
 	if err != nil {
 		t.Fatal(err)
 	}
 	wantText(t, out, "Recorded 3 memory notes: 1 merged, 2 declined. All new memory files of fedora and windows are reviewed; they no longer show as news.\n"+
-		"Not found (1): memory:C--Users-wu/gone — not an item here; list the items with exchange_diff.\n")
-	wantText(t, w.out("exchange_diff", map[string]any{"kind": "memory"}), "No memory notes of other hosts to sort.\n")
-	wantText(t, w.out("exchange_decide", map[string]any{"kind": "memory", "rest": "declined"}), "No memory notes were left to record.\n")
+		"Not found (1): memory:C--Users-wu/gone — not an item here; list the items with the diff tool.\n")
+	wantText(t, w.out("diff", map[string]any{"kind": "memory"}), "No memory notes of other hosts to sort.\n")
+	wantText(t, w.out("decide", map[string]any{"kind": "memory", "rest": "declined"}), "No memory notes were left to record.\n")
 
 	// A new note that is saved to the bank word for word is no difference
 	// any more: there is nothing to record for it.
 	w.note("windows", w.win, "new-one", "feedback", "Likes tables", "Likes tables.")
 	newer(t, filepath.Join(w.share, "hosts", "windows", "claude", "projects", w.win, "memory", "new-one.md"))
-	wantContains(t, w.out("exchange_diff", map[string]any{"kind": "memory"}), "1 memory note of other hosts to sort. ", "- memory:C--Users-wu/new-one [feedback] Likes tables\n")
+	wantContains(t, w.out("diff", map[string]any{"kind": "memory"}), "1 memory note of other hosts to sort. ", "- memory:C--Users-wu/new-one [feedback] Likes tables\n")
 	w.bank("new-one", "Likes tables.")
-	wantText(t, w.out("exchange_decide", map[string]any{"kind": "memory", "merged": []any{"memory:C--Users-wu/new-one"}, "rest": "declined"}),
+	wantText(t, w.out("decide", map[string]any{"kind": "memory", "merged": []any{"memory:C--Users-wu/new-one"}, "rest": "declined"}),
 		"No memory notes were left to record.\nAlready in the shared bank with the same text, nothing to record (1): memory:C--Users-wu/new-one.\n")
 
-	parsed, err = ParseCLI("exchange_diff", []string{"--kind", "memory", "--page", "1", "--show", "all"})
+	parsed, err = ParseCLI("diff", []string{"--kind", "memory", "--page", "1", "--show", "all"})
 	if err != nil || parsed.Args["page"] != 1 {
-		t.Fatalf("cx diff --kind memory --page 1: %v, %v", parsed.Args, err)
+		t.Fatalf("claude-exchange diff --kind memory --page 1: %v, %v", parsed.Args, err)
 	}
-	if _, err := w.call("exchange_diff", parsed.Args); err != nil {
+	if _, err := w.call("diff", parsed.Args); err != nil {
 		t.Error(err)
 	}
 }
@@ -385,7 +385,7 @@ func TestMemoryDecide(t *testing.T) {
 func TestMemorySchema(t *testing.T) {
 	for _, d := range Tools() {
 		switch d.Name {
-		case "exchange_decide":
+		case "decide":
 			if p := d.InputSchema.Properties["kind"]; p == nil || strings.Join(p.Enum, ",") != "memory" {
 				t.Errorf("kind = %+v", p)
 			}
@@ -393,9 +393,9 @@ func TestMemorySchema(t *testing.T) {
 				t.Errorf("rest = %+v", p)
 			}
 			if !strings.Contains(d.Description, "kind=memory") || !strings.Contains(d.Description, "rest=declined") {
-				t.Errorf("exchange_decide description = %q", d.Description)
+				t.Errorf("decide description = %q", d.Description)
 			}
-		case "exchange_diff":
+		case "diff":
 			if p := d.InputSchema.Properties["page"]; p == nil || p.Type != "integer" || *p.Minimum != 1 || *p.Maximum != 1000 {
 				t.Errorf("page = %+v", p)
 			}
@@ -407,5 +407,5 @@ func TestMemorySchema(t *testing.T) {
 func TestMemoryListOddType(t *testing.T) {
 	w := newMemoryWorld(t)
 	w.note("windows", w.win, "odd", "a very long type that goes on", "An odd note", "Odd.")
-	wantContains(t, w.out("exchange_diff", map[string]any{"kind": "memory"}), "- memory:C--Users-wu/odd [a very long type th…] An odd note\n")
+	wantContains(t, w.out("diff", map[string]any{"kind": "memory"}), "- memory:C--Users-wu/odd [a very long type th…] An odd note\n")
 }

@@ -63,7 +63,7 @@ func (ExecRunner) Run(ctx context.Context, c Command) (Output, error) {
 	// The messages go to a file, not a pipe: a connection that ssh shares in
 	// the background (ControlPersist) keeps a pipe open and would be waited
 	// for.
-	errFile, err := os.CreateTemp("", "cx-ssh-*.tmp")
+	errFile, err := os.CreateTemp("", "claude-exchange-ssh-*.tmp")
 	if err != nil {
 		return out, fmt.Errorf("cannot create a temporary file: %w", err)
 	}

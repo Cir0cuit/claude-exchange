@@ -1,4 +1,4 @@
-// Command cx is the claude-exchange CLI, hook handler and MCP server.
+// Command claude-exchange is the claude-exchange CLI, hook handler and MCP server.
 package main
 
 import (
@@ -23,12 +23,12 @@ func main() {
 }
 
 func usage() string {
-	return `cx — exchange Claude Code data between the hosts of one person: computers
+	return `claude-exchange — exchange Claude Code data between the hosts of one person: computers
 and the operating systems on them
 
-Usage: cx <command> [--key value]… [--flag]
+Usage: claude-exchange <command> [--key value]… [--flag]
 
-Exchange commands (the same as the exchange_* MCP tools):
+Exchange commands (the same as the tools of the MCP server):
   ` + strings.Join(app.Commands(), ", ") + `
 Setup and plumbing:
   init --share PATH | --remote SERVER:PATH [--share PATH]
@@ -51,7 +51,7 @@ Setup and plumbing:
              for the user's answer there (60 minutes at most) and print it
   version
 
-"cx help <command>" or "cx <command> --help" describes a command's options.
+"claude-exchange help <command>" or "claude-exchange <command> --help" describes a command's options.
 `
 }
 
@@ -60,7 +60,7 @@ var setupHelp = map[string]string{
 	"init":      "create a new exchange, in a folder or on a server, and set up this host",
 	"install":   "join an exchange that exists, or change the setup of this host",
 	"deploy":    "put a release on the exchange; every host then updates itself",
-	"uninstall": "remove cx from this host; the exchange stays",
+	"uninstall": "remove claude-exchange from this host; the exchange stays",
 	"doctor":    "check the setup of this host and say how to repair it; it has no options",
 	"mcp":       "run the MCP server on stdin and stdout; Claude Code starts it",
 	"hook":      "run a session hook, session-start or session-end; Claude Code starts it",
@@ -77,7 +77,7 @@ func run(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	cmd, rest := argv[0], argv[1:]
 	if text, ok := setupHelp[cmd]; ok && len(rest) > 0 && isHelp(rest[0]) {
-		fmt.Fprintf(stdout, "cx %s: %s\n", cmd, text)
+		fmt.Fprintf(stdout, "claude-exchange %s: %s\n", cmd, text)
 		stderr = stdout // where the list of options goes
 		switch cmd {
 		case "doctor", "mcp", "hook", "version":
@@ -98,7 +98,7 @@ func run(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, usage())
 		return 0
 	case "version", "--version":
-		fmt.Fprintf(stdout, "cx %s (%s/%s)\n", core.Version, runtime.GOOS, runtime.GOARCH)
+		fmt.Fprintf(stdout, "claude-exchange %s (%s/%s)\n", core.Version, runtime.GOOS, runtime.GOARCH)
 		return 0
 	case "hook":
 		return runHook(rest, stdin, stdout, stderr)
@@ -140,7 +140,7 @@ func run(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	tool, ok := app.ToolForCommand(cmd)
 	if !ok {
-		fmt.Fprintf(stderr, "cx: unknown command %q\n\n%s", cmd, usage())
+		fmt.Fprintf(stderr, "claude-exchange: unknown command %q\n\n%s", cmd, usage())
 		return 1
 	}
 	return runTool(tool, rest, stdout, stderr)
@@ -160,7 +160,7 @@ func runTool(tool string, argv []string, stdout, stderr io.Writer) int {
 		return fail(stderr, err)
 	}
 	var out string
-	if tool == "exchange_sync" {
+	if tool == "sync" {
 		var progress func(string)
 		if !parsed.Quiet {
 			progress = func(line string) { fmt.Fprintln(stderr, line) }
@@ -173,7 +173,7 @@ func runTool(tool string, argv []string, stdout, stderr io.Writer) int {
 		// A quiet sync (timer, logout) without the share is normal when
 		// another host left the exchange unmountable: say so, but succeed.
 		if parsed.Quiet && errors.Is(err, core.ErrShareUnavailable) {
-			fmt.Fprintf(stderr, "cx: %v\n", err)
+			fmt.Fprintf(stderr, "claude-exchange: %v\n", err)
 			return 0
 		}
 		return fail(stderr, err)
@@ -196,12 +196,12 @@ func runHook(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "session-end":
 		install.HookSessionEnd(stdin)
 	default:
-		fmt.Fprintf(stderr, "cx: unknown hook %q; use session-start or session-end\n", which)
+		fmt.Fprintf(stderr, "claude-exchange: unknown hook %q; use session-start or session-end\n", which)
 	}
 	return 0
 }
 
-// runReview is `cx review`: one local page for a whole review. It waits in
+// runReview is `claude-exchange review`: one local page for a whole review. It waits in
 // the foreground for the user's answer or its deadline; it is not an MCP
 // tool, and no hook or timer starts it.
 func runReview(argv []string, stdout, stderr io.Writer) int {
@@ -216,7 +216,7 @@ func runReview(argv []string, stdout, stderr io.Writer) int {
 		return review.ExitError
 	}
 	if opt.Timeout <= 0 {
-		fmt.Fprintln(stderr, "cx review: --timeout must be a time such as 30m, 60m at most")
+		fmt.Fprintln(stderr, "claude-exchange review: --timeout must be a time such as 30m, 60m at most")
 		return review.ExitError
 	}
 	env, err := core.Load()
@@ -226,7 +226,7 @@ func runReview(argv []string, stdout, stderr io.Writer) int {
 	return review.Run(env, opt, stdout)
 }
 
-// runSetup is cx init and cx install: the same options, another first step.
+// runSetup is `init` and `install`: the same options, another first step.
 func runSetup(name string, setUp func(install.Options, io.Writer) error, argv []string, stdout, stderr io.Writer) int {
 	fs := newFlags(name, stderr)
 	opts := install.Options{}
@@ -246,7 +246,7 @@ func runSetup(name string, setUp func(install.Options, io.Writer) error, argv []
 		return 1
 	}
 	opts.Status = func(env *core.Env) string {
-		out, err := app.Call(env, "exchange_status", nil)
+		out, err := app.Call(env, "status", nil)
 		if err != nil {
 			return err.Error()
 		}
@@ -277,7 +277,7 @@ func runDeploy(argv []string, stdout, stderr io.Writer) int {
 }
 
 func newFlags(name string, stderr io.Writer) *flag.FlagSet {
-	fs := flag.NewFlagSet("cx "+name, flag.ContinueOnError)
+	fs := flag.NewFlagSet("claude-exchange "+name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	return fs
 }
@@ -294,6 +294,6 @@ func parseFlags(fs *flag.FlagSet, argv []string, stderr io.Writer) error {
 }
 
 func fail(stderr io.Writer, err error) int {
-	fmt.Fprintf(stderr, "cx: %v\n", err)
+	fmt.Fprintf(stderr, "claude-exchange: %v\n", err)
 	return 1
 }

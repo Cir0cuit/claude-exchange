@@ -168,7 +168,7 @@ func randomID() (string, error) {
 }
 
 // Status is <state dir>/remote-status.json: the outcome of the last sync with
-// the server, for doctor, exchange_status and the session start, which do not
+// the server, for doctor, status and the session start, which do not
 // use the network themselves.
 type Status struct {
 	Target      string    `json:"target"`
@@ -273,7 +273,7 @@ func Summary(env *core.Env) string {
 		text += " " + plural(s.Waiting, "change waits", "changes wait") + " for the next sync."
 	}
 	if n := len(s.Conflicts); n > 0 {
-		text += fmt.Sprintf(" %s on two hosts at once; the other version is in %s; the skill /exchange settles that.",
+		text += fmt.Sprintf(" %s on two hosts at once; the other version is in %s; the skill /claude-exchange settles that.",
 			plural(n, "file was changed", "files were changed"), filepath.Join(env.ShareRoot, conflictDir))
 	}
 	return text

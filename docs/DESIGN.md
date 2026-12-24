@@ -1,31 +1,31 @@
 # claude-exchange — design contract
 
-`cx` connects the Claude Code installs of one person through an *exchange*: a
-folder that every install can reach, for example a partition that all
-operating systems of a multiboot computer mount, or a mounted network folder.
-It can also be a folder on a server that is reached over SSH (§12): each install
-then works on a copy, or on a folder of its computer, that `cx sync` brings
-together with the server.
-Each install is a *host*: an operating system on a multiboot computer, or
-another computer. Every host mirrors its Claude data to the exchange, and a
-session on any host can search the others' transcripts, review config
-differences in one grouped prompt, use shared tools and a shared memory bank,
-leave handoffs and drop files in an inbox. Nothing ever writes to another
-operating system's own partition.
+`claude-exchange` connects the Claude Code installs of one person through an
+*exchange*: a folder that every install can reach, for example a partition that
+all operating systems of a multiboot computer mount, or a mounted network
+folder. It can also be a folder on a server that is reached over SSH (§12):
+each install then works on a copy, or on a folder of its computer, that
+`claude-exchange sync` brings together with the server. Each install is a
+*host*: an operating system on a multiboot computer, or another computer. Every
+host mirrors its Claude data to the exchange, and a session on any host can
+search the others' transcripts, review config differences in one grouped
+prompt, use shared tools and a shared memory bank, leave handoffs and drop
+files in an inbox. Nothing ever writes to another operating system's own
+partition.
 
 Program text says "host" for one install and "exchange" for the shared
 folder. "OS" stands only where the operating system itself is meant (made for
 Windows). In this document and in the code the folder is also called the
 *share*, and its top the *share root*.
 
-`cx` is ONE static Go binary (stdlib only, no cgo, no third-party modules),
-built for `linux/amd64`, `linux/arm64` and `windows/amd64`. It is a CLI, a hook handler and a
-stdio MCP server. There is no daemon: every invocation is short-lived, except
-`cx mcp`, which blocks on stdin and uses no CPU while idle (no tickers, no
-polling goroutines, no background work). `cx review` is the one other
-command that waits: in the foreground, for one answer from a local page or
-its deadline (60 minutes by default and at most), then it exits. No hook,
-timer or MCP tool starts it.
+`claude-exchange` is ONE static Go binary (stdlib only, no cgo, no third-party
+modules), built for `linux/amd64`, `linux/arm64` and `windows/amd64`. It is a
+CLI, a hook handler and a stdio MCP server. There is no daemon: every
+invocation is short-lived, except `claude-exchange mcp`, which blocks on stdin
+and uses no CPU while idle (no tickers, no polling goroutines, no background
+work). `claude-exchange review` is the one other command that waits: in the
+foreground, for one answer from a local page or its deadline (60 minutes by
+default and at most), then it exits. No hook, timer or MCP tool starts it.
 
 All text meant for the user is plain language: short sentences, no word the
 user has not used, no rule code without its sentence.
@@ -33,7 +33,7 @@ user has not used, no rule code without its sentence.
 Module path: `github.com/Cir0cuit/claude-exchange`. Go 1.27. Layout:
 
 ```
-cmd/cx/main.go          CLI dispatch only
+cmd/claude-exchange     CLI dispatch only
 internal/core           config, paths, share discovery, lock, ordered JSON, fs helpers, frontmatter, detached spawn
 internal/mirror         one-way mirror of this host's Claude data to the share
 internal/derived        recognises build folders, caches, environments and compiled files
@@ -42,8 +42,9 @@ internal/search         search over mirrored/live data, session list, transcript
 internal/bank           shared memory, tools registry, handoffs, inbox
 internal/digest         session-start context (shared memory index + "what is new" line)
 internal/install        init / install / deploy / uninstall / self-update, settings.json hooks, MCP registration, scheduler
+internal/ours           tells what our installs made from other things with the same names
 internal/app            the tool handlers: one function per tool, shared by CLI and MCP
-internal/review         `cx review`: one local page to answer a whole review
+internal/review         `claude-exchange review`: one local page to answer a whole review
 internal/mcp            JSON-RPC stdio server
 internal/remote         sync of the exchange with a folder on a server over SSH
 skill                   the exchange skill, embedded in the program
@@ -56,15 +57,15 @@ user, when it is not the main user), named
 `[a-z0-9-]+`: `fedora`, `windows`, `debian`, `debian-root`.
 
 The default name is the operating system: `ID` from `/etc/os-release`, plus
-`-root` for uid 0, or `windows`. `cx init` and `cx install` give a host that
-has no name yet the first of `<system>`, `<system>-<computer name>`,
-`<computer name>`, `<system>-2`, `<system>-3` … that has no folder on the
-exchange. A candidate whose mirror id is in the local manifest is this install's
-own and wins. A folder that only looks the same (system, user, computer name)
-counts as taken: it can be another computer. The installer says which name it
-took and why, and for such a folder how a computer that was installed again takes
-its entry back: `cx install --host NAME`. A name in the config is never changed
-without `--host`.
+`-root` for uid 0, or `windows`. `claude-exchange init` and `claude-exchange
+install` give a host that has no name yet the first of `<system>`,
+`<system>-<computer name>`, `<computer name>`, `<system>-2`, `<system>-3` …
+that has no folder on the exchange. A candidate whose mirror id is in the local
+manifest is this install's own and wins. A folder that only looks the same
+(system, user, computer name) counts as taken: it can be another computer. The
+installer says which name it took and why, and for such a folder how a computer
+that was installed again takes its entry back: `claude-exchange install --host
+NAME`. A name in the config is never changed without `--host`.
 
 Local config file `config.json`:
 
@@ -73,48 +74,49 @@ Local config file `config.json`:
  "claude_dir": "", "claude_json": "", "scratch_dirs": []}
 ```
 
-A host with a server also has `remote` in it (§12). Without that, `cx` never
-starts ssh. `"self_update": false` keeps the program and the skill of this host
-as they are (§10).
+A host with a server also has `remote` in it (§12). Without that,
+`claude-exchange` never starts ssh. `"self_update": false` keeps the program
+and the skill of this host as they are (§10).
 
 Empty `claude_dir` / `claude_json` / `scratch_dirs` mean the defaults:
 `$CLAUDE_CONFIG_DIR` or `~/.claude`; `~/.claude.json` (or
-`$CLAUDE_CONFIG_DIR/.claude.json` when that variable is set); scratch:
-Linux `/tmp/claude-<uid>`, Windows `<os.TempDir()>/claude`. Because timers
-and scheduled tasks do not see `CLAUDE_CONFIG_DIR`, `cx install` writes the
-paths it resolved from that variable into `claude_dir` / `claude_json`, so
-every invoker mirrors the same Claude dir.
+`$CLAUDE_CONFIG_DIR/.claude.json` when that variable is set); scratch: Linux
+`/tmp/claude-<uid>`, Windows `<os.TempDir()>/claude`. Because timers and
+scheduled tasks do not see `CLAUDE_CONFIG_DIR`, `claude-exchange install`
+writes the paths it resolved from that variable into `claude_dir` /
+`claude_json`, so every invoker mirrors the same Claude dir.
 
 | | Linux | Windows |
 |---|---|---|
 | config dir | `${XDG_CONFIG_HOME:-~/.config}/claude-exchange` | `%APPDATA%\claude-exchange` |
 | state dir | `${XDG_STATE_HOME:-~/.local/state}/claude-exchange` | `%LOCALAPPDATA%\claude-exchange\state` |
-| local bin | `~/.local/share/claude-exchange/cx` | `%LOCALAPPDATA%\claude-exchange\cx.exe` (+ `cxw.exe`, same code built with `-H=windowsgui`, used only by the scheduled task so no console window flashes) |
+| local bin | `~/.local/share/claude-exchange/claude-exchange` | `%LOCALAPPDATA%\claude-exchange\claude-exchange.exe` (+ `claude-exchangew.exe`, same code built with `-H=windowsgui`, used only by the scheduled task so no console window flashes) |
 
-Environment overrides, honoured everywhere (they exist so tests never touch
-the real home): `CX_HOME` (replaces the user's home directory for every
-default path), `CX_CONFIG_DIR`, `CX_STATE_DIR`, `CX_SHARE` (share root),
-`CX_HOST`, `CX_CLAUDE_DIR`, `CX_CLAUDE_JSON`, `CX_SCRATCH` (list separated by
-the OS path-list separator), `CX_NOW` (RFC3339, fixed clock for tests).
+Environment overrides, honoured everywhere (they exist so tests never touch the
+real home): `CLAUDE_EXCHANGE_HOME` (replaces the user's home directory for
+every default path), `CLAUDE_EXCHANGE_CONFIG_DIR`, `CLAUDE_EXCHANGE_STATE_DIR`,
+`CLAUDE_EXCHANGE_SHARE` (share root), `CLAUDE_EXCHANGE_HOST`,
+`CLAUDE_EXCHANGE_CLAUDE_DIR`, `CLAUDE_EXCHANGE_CLAUDE_JSON`,
+`CLAUDE_EXCHANGE_SCRATCH` (list separated by the OS path-list separator),
+`CLAUDE_EXCHANGE_NOW` (RFC3339, fixed clock for tests).
 
-**Share root** = the directory containing the marker file `.cx-root`
-(normally `<mount>/claude-exchange`). Discovery order: `CX_SHARE`; config
-`share_root`; Windows: `<L>:\claude-exchange` for L in D..Z; Linux: every
-mount point in `/proc/self/mounts` + `/claude-exchange`. A candidate counts
-only if `.cx-root` exists in it. Not found → `core.ErrShareUnavailable`.
-An exchange that was found by looking at the mounts and is not the configured
-one can be on any drive that somebody plugged in. A host that is set up uses it
-only when `hosts/<host>/.mirror-id` there is in its own manifest: the same
-exchange in another place.
-Discovery skips network mounts; one is used only when it is configured. A look
-at a share root runs with a limit of 2 s (1 s in the session hooks), because a
-network mount whose server is gone can hang for minutes. After that the root
-"does not answer", and no other place is searched: an exchange found elsewhere
-would be another one. Looks at the same root share one attempt, so a program
-that runs for long never collects stuck ones.
-Every command must degrade gracefully when the share is unavailable or
-read-only: hooks print at most one short line and exit 0; tools return a
-clear one-line explanation; nothing hangs or panics.
+**Share root** = the directory containing the marker file `.cx-root` (normally
+`<mount>/claude-exchange`). Discovery order: `CLAUDE_EXCHANGE_SHARE`; config
+`share_root`; Windows: `<L>:\claude-exchange` for L in D..Z; Linux: every mount
+point in `/proc/self/mounts` + `/claude-exchange`. A candidate counts only if
+`.cx-root` exists in it. Not found → `core.ErrShareUnavailable`. An exchange
+that was found by looking at the mounts and is not the configured one can be on
+any drive that somebody plugged in. A host that is set up uses it only when
+`hosts/<host>/.mirror-id` there is in its own manifest: the same exchange in
+another place. Discovery skips network mounts; one is used only when it is
+configured. A look at a share root runs with a limit of 2 s (1 s in the session
+hooks), because a network mount whose server is gone can hang for minutes.
+After that the root "does not answer", and no other place is searched: an
+exchange found elsewhere would be another one. Looks at the same root share one
+attempt, so a program that runs for long never collects stuck ones. Every
+command must degrade gracefully when the share is unavailable or read-only:
+hooks print at most one short line and exit 0; tools return a clear one-line
+explanation; nothing hangs or panics.
 
 ## 2. Share layout
 
@@ -122,9 +124,10 @@ clear one-line explanation; nothing hangs or panics.
 <share root>/
   .cx-root                    marker; content "1" (layout version)
   INSTALL.md README.md LICENSE
-  bin/cx-linux-amd64  bin/cx-linux-arm64  bin/cx-windows-amd64.exe
-  bin/cxw-windows-amd64.exe  bin/VERSION
-  skill/exchange/SKILL.md     canonical copy of the skill; skill/VERSION beside it
+  bin/claude-exchange-linux-amd64  bin/claude-exchange-linux-arm64
+  bin/claude-exchange-windows-amd64.exe  bin/claude-exchangew-windows-amd64.exe
+  bin/VERSION
+  skill/claude-exchange/SKILL.md   canonical copy of the skill; skill/VERSION beside it
   src/                        source snapshot
   .conflicts/  .remote/  .remote-trash/   only with a server, see §12
   exchange.json               optional settings for every host, see below
@@ -146,43 +149,45 @@ A host writes only under `hosts/<its own name>/`, plus the shared areas
 `memory/ tools/ handoffs/ inbox/`. It never modifies another host's mirror:
 before writing, `mirror.Run` checks that the folder is its own.
 
-**Whose mirror it is.** The mirror id (§3) in the local manifest proves it, as long
-as only one install has that state dir. The manifest also keeps the ids of the mirrors
-this install wrote earlier or took over (`earlier_ids`). A folder with another
-id is refused, pointing to `cx install --host NAME`, unless
-`Options.TakeOver` is set (explicit `cx install --host`). An install without a
-manifest, because its state was lost, may go on with a folder whose `host.json`
-describes it (`core.SameInstall`: os, user, first word of os_pretty, hostname;
-empty fields are not compared); two computers can look the same, so that is no
-proof. Whoever goes on with a mirror that is not proven gives it a new id before
-anything else is written. A former owner that still runs is refused from then on
-and does not take the name back.
+**Whose mirror it is.** The mirror id (§3) in the local manifest proves it, as
+long as only one install has that state dir. The manifest also keeps the ids of
+the mirrors this install wrote earlier or took over (`earlier_ids`). A folder
+with another id is refused, pointing to `claude-exchange install --host NAME`,
+unless `Options.TakeOver` is set (explicit `claude-exchange install --host`).
+An install without a manifest, because its state was lost, may go on with a
+folder whose `host.json` describes it (`core.SameInstall`: os, user, first word
+of os_pretty, hostname; empty fields are not compared); two computers can look
+the same, so that is no proof. Whoever goes on with a mirror that is not proven
+gives it a new id before anything else is written. A former owner that still
+runs is refused from then on and does not take the name back.
 
-**Copied computers.** After a copied home folder or a cloned disk two computers have
-one state dir, so the ids prove nothing. The manifest therefore also keeps the
-`last_sync` times this install wrote into `host.json` (`written`, the last 2000). A
-folder, here or on a server, that has an id of this install but a higher
-generation than the manifest, or a `last_sync` that is not in the list and later
-than its first entry, was written by the other computer: it is refused with
-`core.CopiedMirror`, which says to give the copy its own name with `cx install
---host NAME`. An install whose state dir came back from an older backup looks the
-same and takes its mirror back with `cx install --host <name>`. For this the
-manifest is written before `host.json`, and that before `.mirror-id`: whatever
-stops a run, the manifest knows what is on the exchange. Manifests without the
-list, from versions before 1.4.0, are trusted until the first run adds it.
+**Copied computers.** After a copied home folder or a cloned disk two computers
+have one state dir, so the ids prove nothing. The manifest therefore also keeps
+the `last_sync` times this install wrote into `host.json` (`written`, the last
+2000). A folder, here or on a server, that has an id of this install but a
+higher generation than the manifest, or a `last_sync` that is not in the list
+and later than its first entry, was written by the other computer: it is
+refused with `core.CopiedMirror`, which says to give the copy its own name with
+`claude-exchange install --host NAME`. An install whose state dir came back
+from an older backup looks the same and takes its mirror back with
+`claude-exchange install --host <name>`. For this the manifest is written
+before `host.json`, and that before `.mirror-id`: whatever stops a run, the
+manifest knows what is on the exchange. Manifests without the list, from
+versions before 1.4.0, are trusted until the first run adds it.
 
-**Locks for every host: `.locks/`.** Two computers can write to one exchange
-at the same moment. Every writer of a shared area (`memory/ tools/ handoffs/
-inbox/`) holds `core.ShareLock(env, "bank")` meanwhile; `cx deploy` holds
-`deploy`. The lock is a file `.locks/<name>`, created with `O_EXCL`, with the
-host, the pid and the time on three lines. A writer waits up to 5 s for it,
-then fails with a sentence that names the holder. The holder writes the file
-again every 30 s, which gives it a new time. A lock older than 2 minutes was
-left behind and is taken over; its age is measured with a file created now on
-the same share, never with the local clock. Whoever takes it over first creates
-`.locks/.<name>.break` with `O_EXCL`, so two hosts never do that at once.
-Versions before 1.4.0 do not know these locks. A host mirror has one writer and
-needs none. `.locks` and `exchange.json` are never listed as content.
+**Locks for every host: `.locks/`.** Two computers can write to one exchange at
+the same moment. Every writer of a shared area (`memory/ tools/ handoffs/
+inbox/`) holds `core.ShareLock(env, "bank")` meanwhile; `claude-exchange
+deploy` holds `deploy`. The lock is a file `.locks/<name>`, created with
+`O_EXCL`, with the host, the pid and the time on three lines. A writer waits up
+to 5 s for it, then fails with a sentence that names the holder. The holder
+writes the file again every 30 s, which gives it a new time. A lock older than
+2 minutes was left behind and is taken over; its age is measured with a file
+created now on the same share, never with the local clock. Whoever takes it
+over first creates `.locks/.<name>.break` with `O_EXCL`, so two hosts never do
+that at once. Versions before 1.4.0 do not know these locks. A host mirror has
+one writer and needs none. `.locks` and `exchange.json` are never listed as
+content.
 
 **Settings for every host: `exchange.json`.**
 
@@ -190,12 +195,12 @@ needs none. `.locks` and `exchange.json` are never listed as content.
 {"blocked": [], "skip": [], "tool_sections": []}
 ```
 
-The file is optional and written by hand; `cx` only reads it, once per run or
-tool call, through `Env.Shared()` in `core`. Unknown keys are ignored and stay.
-A missing file means empty lists. A file that is not a JSON object means empty
-lists too; a list of the wrong type, an empty entry and a path that is not
-allowed are left out one by one. `cx sync`, `cx status` and `cx doctor` name
-the problem.
+The file is optional and written by hand; `claude-exchange` only reads it, once
+per run or tool call, through `Env.Shared()` in `core`. Unknown keys are
+ignored and stay. A missing file means empty lists. A file that is not a JSON
+object means empty lists too; a list of the wrong type, an empty entry and a
+path that is not allowed are left out one by one. `claude-exchange sync`,
+`claude-exchange status` and `claude-exchange doctor` name the problem.
 
 - `blocked`: words. A plugin, marketplace, skill or setting whose id or name
   contains one, case ignored, has Class `banned` (rule 1, §4).
@@ -206,21 +211,22 @@ the problem.
 - `tool_sections`: headings of CLAUDE.md sections that a tool writes itself
   (Class `tool_injected`), compared as in §4, with or without the `#` signs.
 
-Version 1.4.0 is the first published one. Earlier versions of cx were not
-published, but their files stay readable. They do not read `exchange.json` and
-keep the lists that were built into them; both kinds of host can use the same
-exchange.
+Version 1.4.0 is the first published one. Earlier versions of claude-exchange
+were not published, but their files stay readable. They do not read
+`exchange.json` and keep the lists that were built into them; both kinds of
+host can use the same exchange.
 
 **Permissions.** Transcripts and API keys are on the exchange, and every host
-runs the program that is there. `cx init` gives the folder mode 0700, and what
-`cx` creates in it follows the mode of the folder it is in: open to every user
-only where that is, 0600 / 0700 otherwise. Root gives its files to the owner of
-the folder. So for an exchange that several accounts use, open the folder
-itself (`chmod 777`). On NTFS, exFAT, FAT, FUSE and network mounts everything
-gets, best effort, mode `0666` / `0777`, as in every version before 1.4.0:
-`ntfs3` stores unix owner and mode per file, and another uid or another OS must
-still be able to manage it. `cx doctor` warns when others can write to the
-folder or to `bin/` on any other file system.
+runs the program that is there. `claude-exchange init` gives the folder mode
+0700, and what `claude-exchange` creates in it follows the mode of the folder
+it is in: open to every user only where that is, 0600 / 0700 otherwise. Root
+gives its files to the owner of the folder. So for an exchange that several
+accounts use, open the folder itself (`chmod 777`). On NTFS, exFAT, FAT, FUSE
+and network mounts everything gets, best effort, mode `0666` / `0777`, as in
+every version before 1.4.0: `ntfs3` stores unix owner and mode per file, and
+another uid or another OS must still be able to manage it. `claude-exchange
+doctor` warns when others can write to the folder or to `bin/` on any other
+file system.
 
 **NTFS notes.** File names that NTFS/Windows
 reject are escaped component-wise by `core.ShareSafeName`: each of
@@ -311,8 +317,8 @@ Sources → destinations under `hosts/<host>/`:
    - Reserve: scratch is copied only while more than 1 GB stays free on the
      exchange. Transcripts, memory and settings are not held back.
    - `<state dir>/scratch-left-out.json` lists what the last run left out and
-     why; it is copied to `state/`. `cx sync` and `cx status` print one line.
-   Unreadable entries are skipped silently.
+     why; it is copied to `state/`. `claude-exchange sync` and `claude-exchange
+     status` print one line. Unreadable entries are skipped silently.
 5. **State**: `seen.json`, `decisions.json`, `scratch-left-out.json` → `state/`.
 6. **`host.json`**: `last_sync` is refreshed on every run that raises the
    generation or when the stored value is older than 6 hours; `last_change`
@@ -322,22 +328,22 @@ Sources → destinations under `hosts/<host>/`:
 `claude/file-history/`, `claude/history.jsonl`, `scratch/`. Elsewhere a file
 that was mirrored earlier (it is in the manifest) and no longer exists locally
 is deleted from the mirror, except when its key differs only in letter case
-from a key written this run and both names lead to the same file (a
-case-only rename on NTFS). In those archive zones a source that shrank does
-not silently replace the larger copy: the copy is first renamed to
-`<name>.cx-<its mtime, yyyymmdd-hhmmss>`, which is never deleted. `cx`
-otherwise never deletes a file it did not mirror itself, with two
-exceptions in this host's own folder, both done only in runs that compare
-against the share: temp files of an interrupted write
-(`.<name>.<digits>.tmp`, older than a minute) are removed; and on the first
-run into a folder without `.mirror-id` (it holds files that were there before the first run),
-and when the share went back to an earlier generation, files under `claude/` and `project-files/` that the built-in skip lists exclude
-(backups, account files, credentials, caches) are removed, also under a path
-in `skip`, and so are, when
-`host.json` describes this install, files there outside the archive zones
-that no source produced. Each removal is listed in the report.
-Where a file has become a folder, or the other way round, the old copy goes
-before the new one is written; in the archive zones it is renamed as above.
+from a key written this run and both names lead to the same file (a case-only
+rename on NTFS). In those archive zones a source that shrank does not silently
+replace the larger copy: the copy is first renamed to `<name>.cx-<its mtime,
+yyyymmdd-hhmmss>`, which is never deleted. `claude-exchange` otherwise never
+deletes a file it did not mirror itself, with two exceptions in this host's own
+folder, both done only in runs that compare against the share: temp files of an
+interrupted write (`.<name>.<digits>.tmp`, older than a minute) are removed;
+and on the first run into a folder without `.mirror-id` (it holds files that
+were there before the first run), and when the share went back to an earlier
+generation, files under `claude/` and `project-files/` that the built-in skip
+lists exclude (backups, account files, credentials, caches) are removed, also
+under a path in `skip`, and so are, when `host.json` describes this install,
+files there outside the archive zones that no source produced. Each removal is
+listed in the report. Where a file has become a folder, or the other way round,
+the old copy goes before the new one is written; in the archive zones it is
+renamed as above.
 
 **Paths that are skipped later.** A path in `skip` of `exchange.json` may have
 been mirrored before. Before anything is copied, so that a full exchange gets
@@ -380,14 +386,14 @@ copy equal the same ranges of the source, only the tail is appended;
 otherwise full copy. (An edit in the middle of a file that then grows is
 not detected; transcripts are append-only.)
 
-**Locking.** `core.Lock(stateDir, "sync")`: lock file created with
-`O_EXCL`, containing pid and start time; stale when the pid is gone or the
-file is older than 30 minutes. A run renews the file's mtime
-(`core.RefreshLock`) every 30 s of work and at each manifest checkpoint, so
-only dead or reused pids hit the age rule. If the lock is held, `Run`
-returns `mirror.ErrBusy` at once (callers treat it as success; `cx sync
---wait` waits for it first). SIGINT / SIGTERM stop a run between files
-(`mirror.ErrInterrupted`), saving the partial manifest.
+**Locking.** `core.Lock(stateDir, "sync")`: lock file created with `O_EXCL`,
+containing pid and start time; stale when the pid is gone or the file is older
+than 30 minutes. A run renews the file's mtime (`core.RefreshLock`) every 30 s
+of work and at each manifest checkpoint, so only dead or reused pids hit the
+age rule. If the lock is held, `Run` returns `mirror.ErrBusy` at once (callers
+treat it as success; `claude-exchange sync --wait` waits for it first). SIGINT
+/ SIGTERM stop a run between files (`mirror.ErrInterrupted`), saving the
+partial manifest.
 
 Performance target: a no-change run over ~10 000 source files finishes in
 well under 300 ms and performs zero writes on the share.
@@ -403,9 +409,9 @@ difference gets exactly one **disposition**:
 - `info` — worth one line, no decision. Never counted as to review.
 - `hidden` — not shown unless asked for (`show=all`).
 
-`cx` never applies a merge itself; the session edits files with its normal
-tools after the user agrees, then records the decisions. An item the user
-leaves unanswered is undecided: it is recorded as `later`, never as
+`claude-exchange` never applies a merge itself; the session edits files with
+its normal tools after the user agrees, then records the decisions. An item the
+user leaves unanswered is undecided: it is recorded as `later`, never as
 `declined`.
 
 ```go
@@ -475,8 +481,8 @@ type Summary struct {
 }
 ```
 
-Ids and hashes are the same as in earlier versions of cx: a decisions file
-written by one of them stays valid, and no decision is orphaned.
+Ids and hashes are the same as in earlier versions of claude-exchange: a
+decisions file written by one of them stays valid, and no decision is orphaned.
 
 ### Collecting
 
@@ -553,7 +559,7 @@ only `banned` and `tool_injected` feed a rule (1 and 2).
   contains a word of `blocked` in `exchange.json`; for a skill also the name
   in its frontmatter.
 - `tool_injected`: a CLAUDE.md section headed `graphify` or as in
-  `tool_sections` of `exchange.json`; and what `cx
+  `tool_sections` of `exchange.json`; and what `claude-exchange
   install` itself creates: the skill `exchange`, the two `claude-exchange`
   hook entries, the MCP server `exchange`.
 - `os_specific`: settings `hooks.*`, `statusLine`, `permissions`,
@@ -763,18 +769,16 @@ such an item is then `exists_here`, hidden. It is never mirrored.
 
 ### Decisions
 
-`<state dir>/decisions.json`:
-`{"<item id>@<source host>": {decision, hash, at, note, elems?, hook?, only?, seen?, seen_hash?, seen_at?}}`.
-Keys, the first four fields and the three decision values are those of
-earlier versions of cx; the other fields are optional and those versions
-ignore them: `hook` names what a
-hook entry does (the hash of its hook key), `only` marks a decision made
-for one host's copy, and `seen`, `seen_hash`, `seen_at` mark information
-that was noted as seen (the reason code, the content hash, the time). A
-file that holds `null` is empty, and a record whose value is `null` is no
-record. All writes
-go through one function: lock `decisions` (retried every 25 ms for up to
-3 s), one load, one atomic write.
+`<state dir>/decisions.json`: `{"<item id>@<source host>": {decision, hash, at,
+note, elems?, hook?, only?, seen?, seen_hash?, seen_at?}}`. Keys, the first
+four fields and the three decision values are those of earlier versions of
+claude-exchange; the other fields are optional and those versions ignore them:
+`hook` names what a hook entry does (the hash of its hook key), `only` marks a
+decision made for one host's copy, and `seen`, `seen_hash`, `seen_at` mark
+information that was noted as seen (the reason code, the content hash, the
+time). A file that holds `null` is empty, and a record whose value is `null` is
+no record. All writes go through one function: lock `decisions` (retried every
+25 ms for up to 3 s), one load, one atomic write.
 
 - A `merged` or `declined` decision with the hash of the current content
   settles the item, for the same content on any host (rule P1). `later`
@@ -823,7 +827,7 @@ returns their keys.
 Only `seen.json` and `decisions.json` are mirrored. The one cross-host read
 is `hosts/<h>/state/decisions.json` (rule 3), whose shape did not change;
 every rule works without it. Hosts with
-different versions of cx share no new format.
+different versions of claude-exchange share no new format.
 
 **Redaction.** `Redact` hides token-like values (runs of 24 or more
 characters of `[A-Za-z0-9+/_=-]` with letters and digits, and long hex
@@ -844,7 +848,7 @@ readable. `RedactDetail` does the same for the text shown on the review
 page, line by line: JSON members, `NAME=value`, program arguments,
 `X-…-Key:` headers and `name = "value"`. `Printable` replaces control
 characters in ids and summaries by visible escapes wherever they are
-printed. Lists, summaries and the page are redacted; `exchange_diff item=`
+printed. Lists, summaries and the page are redacted; `diff item=`
 prints an MCP definition in full, because the apply command needs it.
 
 ## 5. Search (`internal/search`)
@@ -881,7 +885,7 @@ prints an MCP definition in full, because the apply command needs it.
   context either side; it matches the full entry (whole texts, tool inputs,
   tool results even without IncludeResults), and a part whose shortened
   form hides the match is shown as the ~300 characters around it. Default
-  MaxChars 12000, max 40000 (the `exchange_transcript` tool lowers larger
+  MaxChars 12000, max 40000 (the `transcript` tool lowers larger
   values to 19000 so a page fits its 20 000-character output). Paths outside
   the host's mirror / live Claude dir are refused; Git Bash (`/c/…`) and WSL
   (`/mnt/c/…`) paths are translated on Windows (`core.NativePath`). An
@@ -969,10 +973,10 @@ SessionStart hook, at most 9000 chars, built without scanning transcripts.
 
 ```
 [claude-exchange] Exchange <share root> — this host: fedora. Other hosts: windows (synced 2026-12-18 19:48), debian (synced 2026-12-18 22:35).
-Shared memory bank (each note is <share root>/memory/<name>.md — read a file when it is relevant; save facts that hold on every host with exchange_remember):
+Shared memory bank (each note is <share root>/memory/<name>.md — read a file when it is relevant; save facts that hold on every host with the claude-exchange tool remember):
 - name: description
 …
-New from other hosts since this host last looked: 3 to review (2 CLAUDE.md rules, 1 setting; from fedora, windows); 12 memory notes to sort; 2 new shared tools (title-card, …); 1 open handoff for this host ("…"); 2 entries in the inbox. Mention this to the user once, in one line; /exchange handles it in one grouped prompt and applies nothing without the user's approval.
+New from other hosts since this host last looked: 3 to review (2 CLAUDE.md rules, 1 setting; from fedora, windows); 12 memory notes to sort; 2 new shared tools (title-card, …); 1 open handoff for this host ("…"); 2 entries in the inbox. Mention this to the user once, in one line; /claude-exchange handles it in one grouped prompt and applies nothing without the user's approval.
 ```
 
 - The first two blocks (header, memory index) are printed for every source.
@@ -1012,46 +1016,55 @@ New from other hosts since this host last looked: 3 to review (2 CLAUDE.md rules
   repeated at every startup regardless (they are tasks, not news), in a
   shorter line. Gathering the news is bounded to 150 ms; past that the line
   is skipped and `seen.json` left alone.
-- Share unavailable: for `startup` one line
-  `[claude-exchange] Exchange not available (<reason>); exchange tools will not work in this session.`
-  and nothing for other sources.
+- Share unavailable: for `startup` one line `[claude-exchange] Exchange not
+  available (<reason>); the claude-exchange tools will not work in this
+  session.` and nothing for other sources.
 
 `<state dir>/seen.json`: `{announced, announced_keys, tools_seen, memories_seen, memory: {host: time}}`.
 
 ## 8. Tools (`internal/app`) — same handlers for MCP and CLI
 
-`app.Tools() []ToolDef` (name, description, JSON schema) and
+`app.Tools() []ToolDef` (name, title, description, JSON schema, hints) and
 `app.Call(env, name string, args map[string]any) (string, error)`. Results
 are compact plain text meant for a model (no JSON dumps, no decoration),
 at most ~20 000 chars; longer output is cut with a line saying how to narrow.
 Error texts are cut the same way and never echo long argument values.
 
+The names are short, because Claude Code shows the name of the server in front
+of them. A mail server or a crypto exchange can be connected to the same
+session, so every description says in its first words that it is about the
+Claude Code hosts of this user. Before 1.4.0 the names began with `exchange_`.
+`app.Call` still takes those, for sessions that were open during the update;
+they are not listed.
+
 | MCP tool | CLI | arguments |
 |---|---|---|
-| `exchange_status` | `cx status` | — : hosts, last sync, share free space (warn < 1 GB), the server and its last sync, conflict copies, what is to review, open handoffs, inbox, mirror exclusions, versions |
-| `exchange_sync` | `cx sync` | `verify` bool, `local` bool (leave the server out); CLI only: `quiet` (no output; a missing share then exits 0 with one line on stderr), `wait` (for logout: wait up to 40 s for a running sync, then sync; see §12 for the server part) |
-| `exchange_diff` | `cx diff` | `kind` (one kind, or `all` = everything but memory; `memory` = the memory notes), `host`, `show` (`ask`, `all`), `include_decided` bool (implies `show=all`), `page` (1 to 1000, with `kind=memory`), `item` (one id in full) — see "Output of exchange_diff" |
-| `exchange_decide` | `cx decide` | `merged`, `declined`, `later` (lists of ids), `note`, `dismiss_info` bool, `kind` (`memory`), `rest` (`declined`, `later`; with `kind=memory`); or the older form `item`, `host`, `decision` (merged/declined/later) — see "Output of exchange_decide" |
-| `exchange_search` | `cx search` | `query`, `regex`, `in` (array), `hosts` (array), `project`, `since` (YYYY-MM-DD), `limit` |
-| `exchange_sessions` | `cx sessions` | `host`, `project`, `since`, `limit` |
-| `exchange_transcript` | `cx transcript` | `host`, `session`, `from_line`, `max_chars`, `grep`, `results` bool; without `host`, an id not found here is looked up in the other hosts' mirrors |
-| `exchange_remember` | `cx remember` | `name`, `description`, `type`, `body`, or `forget` (name) |
-| `exchange_tools` | `cx tools` | `query` |
-| `exchange_tool_save` | `cx tool-save` | manifest fields + `files` (array of `{src, dest}`), `tested` bool |
-| `exchange_handoff` | `cx handoff` | `action` create/list/close/show, `title`, `to`, `body`, `id`, `note`, `status` |
-| `exchange_inbox` | `cx inbox` | `action` list/put/remove, `to`, `paths` (array), `note`, `name`, `overwrite` |
+| `status` | `claude-exchange status` | — : hosts, last sync, share free space (warn < 1 GB), the server and its last sync, conflict copies, what is to review, open handoffs, inbox, mirror exclusions, versions |
+| `sync` | `claude-exchange sync` | `verify` bool, `local` bool (leave the server out); CLI only: `quiet` (no output; a missing share then exits 0 with one line on stderr), `wait` (for logout: wait up to 40 s for a running sync, then sync; see §12 for the server part) |
+| `diff` | `claude-exchange diff` | `kind` (one kind, or `all` = everything but memory; `memory` = the memory notes), `host`, `show` (`ask`, `all`), `include_decided` bool (implies `show=all`), `page` (1 to 1000, with `kind=memory`), `item` (one id in full) — see "Output of diff" |
+| `decide` | `claude-exchange decide` | `merged`, `declined`, `later` (lists of ids), `note`, `dismiss_info` bool, `kind` (`memory`), `rest` (`declined`, `later`; with `kind=memory`); or the older form `item`, `host`, `decision` (merged/declined/later) — see "Output of decide" |
+| `search` | `claude-exchange search` | `query`, `regex`, `in` (array), `hosts` (array), `project`, `since` (YYYY-MM-DD), `limit` |
+| `sessions` | `claude-exchange sessions` | `host`, `project`, `since`, `limit` |
+| `transcript` | `claude-exchange transcript` | `host`, `session`, `from_line`, `max_chars`, `grep`, `results` bool; without `host`, an id not found here is looked up in the other hosts' mirrors |
+| `remember` | `claude-exchange remember` | `name`, `description`, `type`, `body`, or `forget` (name) |
+| `tools` | `claude-exchange tools` | `query` |
+| `tool_save` | `claude-exchange tool-save` | manifest fields + `files` (array of `{src, dest}`), `tested` bool |
+| `handoff` | `claude-exchange handoff` | `action` create/list/close/show, `title`, `to`, `body`, `id`, `note`, `status` |
+| `inbox` | `claude-exchange inbox` | `action` list/put/remove, `to`, `paths` (array), `note`, `name`, `overwrite` |
 
-CLI argument convention: `cx <command> [--key value]… [--flag]`; array
-arguments repeat the key or use commas; `--json '<object>'` passes the whole
-argument object. The CLI resolves relative `inbox` paths and `tool-save`
-sources against the working folder (MCP callers must pass absolute paths). Other commands: `cx hook session-start|session-end` (reads
-the hook JSON on stdin), `cx mcp`, `cx init`, `cx install`, `cx deploy`,
-`cx uninstall`, `cx version`,
-`cx doctor` (checks config, share, server, hooks, MCP registration, scheduler and
-prints what is wrong and how to fix it), and `cx review` (below). There are
-12 tools; `cx review` is not one of them.
+CLI argument convention: `claude-exchange <command> [--key value]… [--flag]`;
+array arguments repeat the key or use commas; `--json '<object>'` passes the
+whole argument object. The CLI resolves relative `inbox` paths and `tool-save`
+sources against the working folder (MCP callers must pass absolute paths).
+Other commands: `claude-exchange hook session-start|session-end` (reads the
+hook JSON on stdin), `claude-exchange mcp`, `claude-exchange init`,
+`claude-exchange install`, `claude-exchange deploy`, `claude-exchange
+uninstall`, `claude-exchange version`, `claude-exchange doctor` (checks config,
+share, server, hooks, MCP registration, scheduler and prints what is wrong and
+how to fix it), and `claude-exchange review` (below). There are 12 tools;
+`claude-exchange review` is not one of them.
 
-### Output of `exchange_diff`
+### Output of `diff`
 
 The default list holds only the items to review, grouped by kind (not by
 host), then one line of information, one line counting what is hidden, and
@@ -1068,7 +1081,7 @@ Settings (1)
 
 For information, no decision needed (2): made for another OS only: skill registry-tidy (with 1 agent); need folders that are not on this host: skill tide-table (~/harbour).
 12 hidden (6 other versions of things that already work here, 4 specific to one host, 2 nothing to merge): show with show=all.
-One item in full: exchange_diff item=<id>. Ask the user once, in groups (skill /exchange), then record every choice in one exchange_decide call. An item the user leaves unanswered stays undecided: record it as later, never as declined. Memory notes of other hosts: kind=memory.
+One item in full: diff item=<id>. Ask the user once, in groups (skill /claude-exchange), then record every choice in one decide call. An item the user leaves unanswered stays undecided: record it as later, never as declined. Memory notes of other hosts: kind=memory.
 ```
 
 - Other first lines: `3 to review on debian (from windows; kind setting).`,
@@ -1110,14 +1123,14 @@ One item in full: exchange_diff item=<id>. Ask the user once, in groups (skill /
   line of a page names the next one. The first line counts the hidden
   notes and says that the user is not asked about them.
 
-### Output of `exchange_decide`
+### Output of `decide`
 
 ```
 Recorded 5 items: 4 merged, 1 declined (9 records: every host that has the item as shown, and its parts).
 Noted 2 information items as seen.
 Already the same here, nothing to record (1): claude_md:code-comments.
 Not recorded (1): setting:statusLine comes with skill:gauge and is decided with it: name skill:gauge.
-Not found (1): setting:typo — not an item here; list the items with exchange_diff.
+Not found (1): setting:typo — not an item here; list the items with the diff tool.
 Not named, still to review (2): setting:a, setting:b.
 ```
 
@@ -1136,28 +1149,27 @@ Not named, still to review (2): setting:a, setting:b.
   of fedora and windows are reviewed; they no longer show as news.` The
   hosts in `MemoryDone` are marked as seen for the digest.
 
-### `cx review` (`internal/review`)
+### `claude-exchange review` (`internal/review`)
 
-`cx review [--notes FILE] [--timeout 60m] [--no-open]` shows the items to
-review on one local page and waits for one answer. It is a foreground
+`claude-exchange review [--notes FILE] [--timeout 60m] [--no-open]` shows the
+items to review on one local page and waits for one answer. It is a foreground
 command of the CLI, not an MCP tool: AskUserQuestion carries at most four
-questions of four options, and a page is the form that works for a long
-list.
+questions of four options, and a page is the form that works for a long list.
 
 - **Page.** One card per item to review, grouped by kind: summary, sources,
-  cx's notes, the session's note and suggestion, and under "Details" what
-  comes with it, the new entries, the full text or diff (through
-  `RedactDetail`). Answers: Merge, Decline, Later, and Adapt on a card
-  whose notes hold an adapted text; per group "Set all". The suggestion
-  from the notes file is shown as text ("Claude recommends: …") and is
-  never selected: an answer counts only after a click on it, or on an "As
-  recommended" button (one per group, one for the whole page). An item
-  without an answer stays undecided. The page shows its closing time next
-  to Send and warns five minutes before. When Send fails or the time is
-  over, the page stays visible and shows the chosen answers as one text
-  block ("Review answers for <host> …", one line `<answer> "<id>"` per
-  item) to paste into the session, which takes it as the answer. Memory notes, information and hidden items are
-  not on the page (one closing line counts them). The page is one embedded
+  claude-exchange's notes, the session's note and suggestion, and under
+  "Details" what comes with it, the new entries, the full text or diff (through
+  `RedactDetail`). Answers: Merge, Decline, Later, and Adapt on a card whose
+  notes hold an adapted text; per group "Set all". The suggestion from the
+  notes file is shown as text ("Claude recommends: …") and is never selected:
+  an answer counts only after a click on it, or on an "As recommended" button
+  (one per group, one for the whole page). An item without an answer stays
+  undecided. The page shows its closing time next to Send and warns five
+  minutes before. When Send fails or the time is over, the page stays visible
+  and shows the chosen answers as one text block ("Review answers for <host>
+  …", one line `<answer> "<id>"` per item) to paste into the session, which
+  takes it as the answer. Memory notes, information and hidden items are not on
+  the page (one closing line counts them). The page is one embedded
   `html/template` with no outside resources.
 - **Notes file**: `{"<id>": {"note": "…", "suggest":
   "merge|adapt|decline|later", "adapted": "…"}}`; ids that are not on the
@@ -1201,54 +1213,55 @@ list.
 Newline-delimited JSON-RPC 2.0 on stdin/stdout, UTF-8; logs only to stderr.
 Methods: `initialize` (server info `claude-exchange`, capabilities
 `{"tools":{}}`, an `instructions` string under 4000 chars), `ping`,
-`tools/list`, `tools/call` (result `{"content":[{"type":"text","text":…}],
-"isError":bool}`), notifications accepted and ignored, any other request →
-error -32601. JSON-RPC batches (an array on one line) are answered with an
-array (an empty batch: -32600). Protocol version: answer with the version
-the client asked for when it is one of the known revisions, otherwise with
-the newest revision we know. Revision 2026-07-28 and later (no initialize,
-`server/discover`) are not supported yet; dual-era clients fall back to
-initialize. Requests are handled sequentially. Lines of any length are accepted.
-With a server the instructions also hold the line of `remote.Summary` (§7).
-The process exits when stdin reaches EOF. Idle = blocked in a read: no
-timers, no goroutines doing work.
+`tools/list` (§8: with `title` and `annotations`), `tools/call` (result
+`{"content":[{"type":"text","text":…}], "isError":bool}`), notifications
+accepted and ignored, any other request → error -32601. JSON-RPC batches (an
+array on one line) are answered with an array (an empty batch: -32600).
+Protocol version: answer with the version the client asked for when it is one
+of the known revisions, otherwise with the newest revision we know. Revision
+2026-07-28 and later (no initialize, `server/discover`) are not supported yet;
+dual-era clients fall back to initialize. Requests are handled sequentially.
+Lines of any length are accepted. With a server the instructions also hold the
+line of `remote.Summary` (§7). The process exits when stdin reaches EOF. Idle =
+blocked in a read: no timers, no goroutines doing work.
 
 ## 10. Hooks, install, scheduler (`internal/install`)
 
-`cx hook session-start`: read stdin JSON (`source`, `cwd`), print
-`digest.SessionStart`, then
-start a detached `cx sync --quiet` (unless any sync finished in the last 2
-minutes (`mirror.LastRun`), a hook started one then, or the lock is held;
-the 2 minutes do not count when the digest ran out of its time budget and
-left `<state dir>/news-late`, as on the first start after an update: that
-sync fills the cache), run the self-update check, exit. Must return in well
-under 200 ms. `cx hook session-end`: start a detached sync and exit at once.
-Detached = new session (Linux `Setsid`) / `DETACHED_PROCESS |
-CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW` (Windows), stdio closed, not
-waited for. Hooks never fail the session: every error → exit 0. When the local
-copy of a server is missing, both hooks start the sync that fetches it.
+`claude-exchange hook session-start`: read stdin JSON (`source`, `cwd`), print
+`digest.SessionStart`, then start a detached `claude-exchange sync --quiet`
+(unless any sync finished in the last 2 minutes (`mirror.LastRun`), a hook
+started one then, or the lock is held; the 2 minutes do not count when the
+digest ran out of its time budget and left `<state dir>/news-late`, as on the
+first start after an update: that sync fills the cache), run the self-update
+check, exit. Must return in well under 200 ms. `claude-exchange hook
+session-end`: start a detached sync and exit at once. Detached = new session
+(Linux `Setsid`) / `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP |
+CREATE_NO_WINDOW` (Windows), stdio closed, not waited for. Hooks never fail the
+session: every error → exit 0. When the local copy of a server is missing, both
+hooks start the sync that fetches it.
 
-`cx init --share PATH [--host NAME] [--no-scheduler] [--dry-run]` creates an
-exchange, run from an unpacked release: it writes `.cx-root` into PATH, puts
-the release there (see Deploy) and runs the install steps below from the host
-name on. The options are checked before anything is created, and a PATH that looks
-like `server:folder` is refused with a word about `--remote`. PATH must be empty, or missing while the folder above it exists; a
-missing parent usually means a drive that is not mounted. A folder that is an
-exchange already is joined and not changed, except that one without
-`bin/VERSION` (an init that stopped half way) gets the release.
+`claude-exchange init --share PATH [--host NAME] [--no-scheduler] [--dry-run]`
+creates an exchange, run from an unpacked release: it writes `.cx-root` into
+PATH, puts the release there (see Deploy) and runs the install steps below from
+the host name on. The options are checked before anything is created, and a
+PATH that looks like `server:folder` is refused with a word about `--remote`.
+PATH must be empty, or missing while the folder above it exists; a missing
+parent usually means a drive that is not mounted. A folder that is an exchange
+already is joined and not changed, except that one without `bin/VERSION` (an
+init that stopped half way) gets the release.
 
-`cx init --remote TARGET [--share PATH] [--method M] …` creates it on a server.
-The folder on this side is PATH, else the exchange this program runs from, else
-the configured one, else the local copy (§12). The folder on the server must be
-empty, or missing while the folder above it exists; it becomes 0700. An exchange
-that is there is joined. The release goes into the folder on this side, unless that has a program;
-the first sync sends everything. So this also gives an exchange that exists in a
-folder a server.
+`claude-exchange init --remote TARGET [--share PATH] [--method M] …` creates it
+on a server. The folder on this side is PATH, else the exchange this program
+runs from, else the configured one, else the local copy (§12). The folder on
+the server must be empty, or missing while the folder above it exists; it
+becomes 0700. An exchange that is there is joined. The release goes into the
+folder on this side, unless that has a program; the first sync sends
+everything. So this also gives an exchange that exists in a folder a server.
 
-`cx install [--share PATH] [--remote TARGET] [--method M] [--host NAME]
-[--no-scheduler] [--dry-run]` joins an
-exchange, without options when run from it (`<share>/bin/cx-…`). Steps, each
-idempotent, each printed with its result:
+`claude-exchange install [--share PATH] [--remote TARGET] [--method M] [--host
+NAME] [--no-scheduler] [--dry-run]` joins an exchange, without options when run
+from it (`<share>/bin/claude-exchange-…`). Steps, each idempotent, each printed
+with its result:
 
 1. Resolve the share root (walk up from the executable to `.cx-root`, or
    `--share`); pick the host name (`--host`, else existing config, else the
@@ -1270,98 +1283,124 @@ idempotent, each printed with its result:
    path becomes `share_root`), and nothing is deleted anywhere. When
    another host syncs the folder with a server, the install names the command
    for that.
-2. Write config; copy the binary to the local bin (Windows: also `cxw.exe`);
-   copy `skill/exchange` to `<claude dir>/skills/exchange`. The skill is also
-   embedded in the program, for an exchange that has none.
+2. Write config; copy the binary to the local bin (Windows: also
+   `claude-exchangew.exe`); copy `skill/claude-exchange` to `<claude
+   dir>/skills/claude-exchange`. The skill is also embedded in the program, for
+   an exchange that has none.
 3. `settings.json` in the Claude dir: back it up once per day as
    `settings.json.bak-exchange-YYYYMMDD`, then add two hook entries without
-   disturbing anything else, **preserving key order and formatting of the
-   rest of the file** (ordered JSON, 2-space indent as Claude Code writes
-   it):
-   `hooks.SessionStart += {"hooks":[{"type":"command","command":"<local cx> hook session-start","timeout":15}]}`
-   `hooks.SessionEnd  += {"hooks":[{"type":"command","command":"<local cx> hook session-end","timeout":15}]}`
-   Our entries are recognised by a command containing `claude-exchange` and
-   ` hook session-`; an existing one is replaced, never duplicated. On
-   Windows the path is written with forward slashes
-   (`C:/Users/…/cx.exe hook session-start`). The path is written bare, which
-   bash, cmd.exe and PowerShell all run; only a path with spaces or shell
-   characters is put in double quotes (bash and cmd.exe only: PowerShell
+   disturbing anything else, **preserving key order and formatting of the rest
+   of the file** (ordered JSON, 2-space indent as Claude Code writes it):
+   `hooks.SessionStart += {"hooks":[{"type":"command","command":"<local
+   claude-exchange> hook session-start","timeout":15}]}` `hooks.SessionEnd +=
+   {"hooks":[{"type":"command","command":"<local claude-exchange> hook
+   session-end","timeout":15}]}` An existing entry of ours is replaced, never
+   duplicated. On Windows the path is written with forward slashes
+   (`C:/Users/…/claude-exchange.exe hook session-start`). The path is written
+   bare, which bash, cmd.exe and PowerShell all run; only a path with spaces or
+   shell characters is put in double quotes (bash and cmd.exe only: PowerShell
    would need `&`). A `settings.json` that is a symlink is edited where it
    points; the backup stays next to the link.
 4. Register the MCP server at user scope through the Claude CLI (never by
-   editing `.claude.json`, which a running Claude Code rewrites):
-   `claude mcp remove --scope user exchange` (ignore failure), then
-   `claude mcp add-json --scope user exchange '{"type":"stdio","command":"<local cx>","args":["mcp"]}'`.
-   When the Claude dir is not `~/.claude`, the CLI runs with
-   `CLAUDE_CONFIG_DIR=<claude dir>` so it registers in the `.claude.json`
-   cx reads. The CLI is looked up in PATH, then `~/.local/bin/claude[.exe]`.
-   Not found → print the exact command for the user/session to run (on
-   Windows in double quotes with `\"`, which cmd.exe and Git Bash read
-   alike, plus a hint to type `claude --%` in PowerShell).
-5. Scheduler (skipped with `--no-scheduler`):
-   Linux, when `systemctl --user` works: write
-   `~/.config/systemd/user/claude-exchange-sync.service` (oneshot,
-   `ExecStart=<local cx> sync --quiet`, `Nice=10`, `IOSchedulingClass=idle`),
-   `claude-exchange-sync.timer` (`OnStartupSec=2min`,
-   `OnUnitActiveSec=15min`, `AccuracySec=1min`), and
+   editing `.claude.json`, which a running Claude Code rewrites): `claude mcp
+   add-json --scope user claude-exchange '{"type":"stdio","command":"<local
+   claude-exchange>","args":["mcp"]}'`. `add-json` replaces nothing, so an
+   entry of ours with another path of the program is removed first. When the
+   Claude dir is not `~/.claude`, the CLI runs with `CLAUDE_CONFIG_DIR=<claude
+   dir>` so it registers in the `.claude.json` claude-exchange reads. The CLI
+   is looked up in PATH, then `~/.local/bin/claude[.exe]`. Not found → print
+   the exact command for the user/session to run (on Windows in double quotes
+   with `\"`, which cmd.exe and Git Bash read alike, plus a hint to type
+   `claude --%` in PowerShell).
+5. Scheduler (skipped with `--no-scheduler`): Linux, when `systemctl --user`
+   works: write `~/.config/systemd/user/claude-exchange-sync.service` (oneshot,
+   `ExecStart=<local claude-exchange> sync --quiet`, `Nice=10`,
+   `IOSchedulingClass=idle`), `claude-exchange-sync.timer`
+   (`OnStartupSec=2min`, `OnUnitActiveSec=15min`, `AccuracySec=1min`), and
    `claude-exchange-final.service` (oneshot, `RemainAfterExit=yes`,
-   `ExecStart=/bin/true`, `ExecStop=<local cx> sync --quiet --wait`,
-   `TimeoutStopSec=60`, `WantedBy=default.target`) so a last sync runs at
-   logout/shutdown, after a SessionEnd sync that still holds the lock;
-   `daemon-reload`; `enable --now` the timer and the final service.
-   Windows: `schtasks /Create /F /TN ClaudeExchangeSync /XML <state
-   dir>/schtask.xml` with a task definition (UTF-16) that repeats every
-   15 minutes, also on battery (`DisallowStartIfOnBatteries` and
-   `StopIfGoingOnBatteries` false; `/SC MINUTE` cannot set that),
-   `ExecutionTimeLimit` 10 minutes (6 hours with a server, for a slow line),
-   `MultipleInstancesPolicy` IgnoreNew,
-   action `<cxw.exe> sync --quiet`; the XML file is deleted afterwards.
+   `ExecStart=/bin/true`, `ExecStop=<local claude-exchange> sync --quiet
+   --wait`, `TimeoutStopSec=60`, `WantedBy=default.target`) so a last sync runs
+   at logout/shutdown, after a SessionEnd sync that still holds the lock;
+   `daemon-reload`; `enable --now` the timer and the final service. Windows:
+   `schtasks /Create /F /TN ClaudeExchangeSync /XML <state dir>/schtask.xml`
+   with a task definition (UTF-16) that repeats every 15 minutes, also on
+   battery (`DisallowStartIfOnBatteries` and `StopIfGoingOnBatteries` false;
+   `/SC MINUTE` cannot set that), `ExecutionTimeLimit` 10 minutes (6 hours with
+   a server, for a slow line), `MultipleInstancesPolicy` IgnoreNew, action
+   `<claude-exchangew.exe> sync --quiet`; the XML file is deleted afterwards.
 6. Linux only, and only for a local partition (its device is a path below
    `/dev`), not for the local copy of a server: when the share's mount point is not in `/etc/fstab`, print the
    fstab line and say that the session sets the mount up now, after asking
    the user once (never run sudo, never edit system files itself).
 7. Run a first sync, with the server too, and print `status`. A server that does
    not answer then is a problem of the install, and the next sync goes on.
-8. Say what is left for the user: restart Claude Code, after `cx init` how the
-   other hosts join, and the path of the program when `cx` is not on PATH.
+8. Say what is left for the user: restart Claude Code, after `claude-exchange
+   init` how the other hosts join, and the path of the program when
+   `claude-exchange` is not on PATH.
 
-On a host without a config and without an exchange, every command, the MCP server
-and the hooks give the same reason: cx is not set up yet, with the four commands
-that do it. `cx doctor` says only that.
+On a host without a config and without an exchange, every command, the MCP
+server and the hooks give the same reason: claude-exchange is not set up yet,
+with the four commands that do it. `claude-exchange doctor` says only that.
 
-`cx uninstall` removes the hooks, the MCP registration, the scheduler units
-(and the `.wants` links `enable` made, also when `systemctl --user` cannot
-run; a failed `disable` is reported), the local binary copy (with any
-`.old` copies) and the skill; it leaves the share and the local
+`claude-exchange uninstall` removes the hooks, the MCP registration, the
+scheduler units (and the `.wants` links `enable` made, also when `systemctl
+--user` cannot run; a failed `disable` is reported), the local binary copy
+(with any `.old` copies) and the skill; it leaves the share and the local
 config/state alone and says so, and where the host's folder is that the other
 hosts go on listing.
 
-`cx doctor` treats a missing scheduler (no unit files at all, or no systemd
-user session) as a warning; partial or outdated units, units not enabled, or
-a Windows task that runs only on mains power or another program are
+`claude-exchange doctor` treats a missing scheduler (no unit files at all, or
+no systemd user session) as a warning; partial or outdated units, units not
+enabled, or a Windows task that runs only on mains power or another program are
 problems. It warns when `CLAUDE_CONFIG_DIR` and the configured Claude dir
 disagree. With a server it runs one `remote.Probe`, at most 30 s. A server that
 cannot be reached is a warning, a refused key, an unknown host key or a missing
-exchange a problem with its fix. It also warns about little space there, a clock
-that differs by more than 2 minutes, a folder that other accounts of the server
-can write to, and conflict copies.
+exchange a problem with its fix. It also warns about little space there, a
+clock that differs by more than 2 minutes, a folder that other accounts of the
+server can write to, and conflict copies.
+
+**What is ours** (`internal/ours`, `install/owner.go`). Something else can have
+one of our names: several mail servers for MCP are called `exchange`, and
+another tool can be called `claude-exchange`. A name alone proves nothing. Ours
+is
+
+- a program at the path where this host installs it, or at the end of a path
+  `.local/share/claude-exchange/` or `AppData/Local/claude-exchange/`, under
+  the present name or the one before 1.4.0 (`cx`, `cxw`);
+- a hook whose command is that program with `hook session-start` or
+  `hook session-end`;
+- an MCP entry that starts that program with the one argument `mcp`;
+- a skill whose frontmatter has one of our names and whose text names the path
+  of that program;
+- a service that runs that program with `sync --quiet`, a timer with our
+  description, and a scheduled task that runs nothing but that program.
+
+Install, uninstall, self-update and doctor replace or remove only that. For the
+MCP entry the proof is read from the `.claude.json` that the CLI changes; when
+that file cannot be read, nothing is removed. Anything else under one of our
+names is left alone: install reports a problem and says how the name gets free,
+uninstall says that it left it, doctor names it. An entry `exchange` of another
+program is in nobody's way. After the new MCP entry and skill are in place,
+install removes ours under the former name (`exchange`). The former program
+file stays until uninstall: open sessions run it. The rules of §4 use the same
+proof, so a skill or MCP server of another program is listed like any other.
 
 **Self-update** (`install.SelfUpdate(env) (Updated{Binary, Skill}, error)`,
-called from the session-start hook and from `sync`): when
-`<share>/bin/VERSION` differs from the running version and the share binary
-for this OS exists, copy it over the local binary (Windows: rename the
-running file to `cx.exe.old` first, or `cx.exe.<pid>.old` while that one
-still runs; delete every stale `<bin>.old` / `<bin>.*.old` best-effort).
-Then, whenever the installed program has the share's version (just
-replaced, replaced by an earlier run, or already current) and
-`<share>/skill/VERSION` names that same version, make the
-installed skill an exact copy of `<share>/skill/exchange` if it differs: a
-read-only comparison first, a write only when something differs. So a skill
-that changed on the share without a new version, or was edited or damaged
-here, is put right at the next session start or sync. Nothing is done
-while running from the share itself, when cx is not installed locally, or
-when the share announces a version it has no binary of for this OS, or with
-`"self_update": false` in the config.
+called from the session-start hook and from `sync`): when `<share>/bin/VERSION`
+differs from the running version and the share binary for this OS exists, copy
+it over the local binary (Windows: rename the running file to
+`claude-exchange.exe.old` first, or `claude-exchange.exe.<pid>.old` while that
+one still runs; delete every stale `<bin>.old` / `<bin>.*.old` best-effort).
+Then, whenever the installed program has the share's version (just replaced,
+replaced by an earlier run, or already current) and `<share>/skill/VERSION`
+names that same version, make the installed skill an exact copy of
+`<share>/skill/claude-exchange` if it differs: a read-only comparison first, a
+write only when something differs. So a skill that changed on the share without
+a new version, or was edited or damaged here, is put right at the next session
+start or sync. A skill folder that is not ours is not touched. Nothing is done
+while running from the share itself, when claude-exchange is not installed
+locally, or when the share announces a version it has no binary of for this OS,
+or with `"self_update": false` in the config.
 
 **Trust.** Nothing on the exchange is signed. Whoever can write to it, on a host
 or on the server, runs programs as the user on every host, and the hosts trust each
@@ -1371,28 +1410,29 @@ paths are checked before anything is written or removed.
 
 A copy on the share with the same time counts as the same program only when its
 content is the same too: all files of a release have the time of its commit.
-`cx status` and `cx doctor` say when the share holds another version without a
-program for this platform.
+`claude-exchange status` and `claude-exchange doctor` say when the share holds
+another version without a program for this platform.
 
-**Deploy** (`cx deploy [--from DIR]`): puts the release in DIR (default: the
-folder of the running program) onto the exchange. It refuses a folder that
-lacks a program, the skill or `VERSION`, and one on the exchange itself. Under
-the share lock `deploy` it writes, each file through a temp name and a rename:
-the programs, `INSTALL.md`, `README.md` and `LICENSE` when the release has
-them, `skill/VERSION`, the skill, and `bin/VERSION` last. The other hosts
-update the program when `bin/VERSION` changes, so by then everything of that
-version is in place, and they take the skill only when `skill/VERSION` equals
-`bin/VERSION`: a deploy that fails, or is half way, leaves the old program with
-the old skill everywhere. This is how all hosts are updated: unpack a release
-once, `cx deploy`, and every host updates itself. With a server, `cx deploy` then
-sends the release there (a sync without a mirror run); the other computers fetch
-it with their next sync and update themselves in the same run. A server keeps
-the higher version, and the next sync would bring that back. So a deploy asks the
-server first and refuses an older release or a development build; older code goes
-out under a higher number.
+**Deploy** (`claude-exchange deploy [--from DIR]`): puts the release in DIR
+(default: the folder of the running program) onto the exchange. It refuses a
+folder that lacks a program, the skill or `VERSION`, and one on the exchange
+itself. Under the share lock `deploy` it writes, each file through a temp name
+and a rename: the programs, `INSTALL.md`, `README.md` and `LICENSE` when the
+release has them, `skill/VERSION`, the skill, and `bin/VERSION` last. The other
+hosts update the program when `bin/VERSION` changes, so by then everything of
+that version is in place, and they take the skill only when `skill/VERSION`
+equals `bin/VERSION`: a deploy that fails, or is half way, leaves the old
+program with the old skill everywhere. This is how all hosts are updated:
+unpack a release once, `claude-exchange deploy`, and every host updates itself.
+With a server, `claude-exchange deploy` then sends the release there (a sync
+without a mirror run); the other computers fetch it with their next sync and
+update themselves in the same run. A server keeps the higher version, and the
+next sync would bring that back. So a deploy asks the server first and refuses
+an older release or a development build; older code goes out under a higher
+number.
 
 **Release** (`build.sh [VERSION]`): builds the folder `dist/claude-exchange`
-with the four programs, `skill/exchange/`, `INSTALL.md`, `README.md`,
+with the four programs, `skill/claude-exchange/`, `INSTALL.md`, `README.md`,
 `LICENSE` and `VERSION`, written in that order so that an unfinished build
 cannot be deployed. A missing document is only a warning: documentation never
 fails a build. It packs the folder as `claude-exchange-<version>.tar.gz` and
@@ -1402,9 +1442,9 @@ the same source, toolchain and packers give the same bytes. The default version
 is `1.4.0-dev.<date and time>`. That is no dotted number, so such a build never
 counts as newer than a release. `go` comes from PATH, or from the environment
 variable `GO`. `build.sh deploy <share root>` puts a source snapshot into
-`src/` and calls `cx deploy` for the rest. A tag `v<dotted number>` makes the
-release workflow test and build the archives and create a draft of the release,
-which is published by hand.
+`src/` and calls `claude-exchange deploy` for the rest. A tag `v<dotted
+number>` makes the release workflow test and build the archives and create a
+draft of the release, which is published by hand.
 
 Version: `core.Version`, set at build time with
 `-ldflags "-X github.com/Cir0cuit/claude-exchange/internal/core.Version=<v>"`, default `dev`.
@@ -1414,12 +1454,12 @@ Version: `core.Version`, set at build time with
 - `go vet ./...` clean for linux/amd64, linux/arm64 and windows/amd64; CI runs
   the tests on all three. OS-specific code only in `_unix.go` / `_windows.go`
   files with build tags.
-- Unit tests per package using temp dirs and the `CX_*` overrides; an
-  end-to-end script that plays two hosts against one temp share; the server
+- Unit tests per package using temp dirs and the `CLAUDE_EXCHANGE_*` overrides;
+  an end-to-end script that plays two hosts against one temp share; the server
   exchange against SSH servers in containers (§12), in CI on Linux.
 - No command may write outside: the share root, the local config/state/bin
   dirs (the state dir includes `<state dir>/review`), the Claude dir
-  (install and self-update only: `skills/exchange`; install only:
+  (install and self-update only: `skills/claude-exchange`; install only:
   `settings.json` and its backup) and `~/.config/systemd/user` (install
   only).
 - Every sorting rule has a table-driven test, and one made-up world with
@@ -1435,8 +1475,8 @@ Version: `core.Version`, set at build time with
 A host can sync its exchange with a folder on a server that is reached over
 SSH. Several hosts can use one folder that each of them also syncs with the
 server: the operating systems of one computer share a partition, and other
-computers join through the server. The sessions only ever use the local side; `cx sync` brings both sides
-together.
+computers join through the server. The sessions only ever use the local side;
+`claude-exchange sync` brings both sides together.
 
 ```json
 "remote": {"target": "nas:/share/claude-exchange", "method": "auto", "skip_on_pull": []}
@@ -1448,21 +1488,22 @@ together.
   Windows, else scp), `rsync`, `scp`.
 - `skip_on_pull`: first-level folders of a host mirror that are not fetched
   from other hosts.
-- `CX_REMOTE` overrides `target`, `off` means none. `CX_SSH_CONFIG` is given to
-  ssh as `-F` (for tests).
+- `CLAUDE_EXCHANGE_REMOTE` overrides `target`, `off` means none.
+  `CLAUDE_EXCHANGE_SSH_CONFIG` is given to ssh as `-F` (for tests).
 - Without `share_root` the local side is `<state dir>/exchange` (0700), which is
   made again when it is missing. A configured `share_root` that is missing is
   an error, because its disk may not be mounted. A folder that the scan finds in
   its place is used only when it was synced with this server before.
 
 **API.** `Probe`, `Create`, `Fetch` (first sync of a host that joins),
-`Sync(ctx, env, Options{Mirror: …})`, `ReadStatus`. `Sync` returns an error only
-for problems of this host; what is wrong with the server is in `Result.Err`, an
-`*Error` with a `Kind`, a sentence and `Fix()`. A server that cannot be reached
-is therefore no error of `cx sync`: it exits 0 and says how many changes wait.
-The outcome is kept in `<state dir>/remote-status.json`. Only a sync whose
-transfer ran to its end counts as a success there. One that found a lock on the
-server, or whose mirror run ended early, leaves its reason and the old time.
+`Sync(ctx, env, Options{Mirror: …})`, `ReadStatus`. `Sync` returns an error
+only for problems of this host; what is wrong with the server is in
+`Result.Err`, an `*Error` with a `Kind`, a sentence and `Fix()`. A server that
+cannot be reached is therefore no error of `claude-exchange sync`: it exits 0
+and says how many changes wait. The outcome is kept in `<state
+dir>/remote-status.json`. Only a sync whose transfer ran to its end counts as a
+success there. One that found a lock on the server, or whose mirror run ended
+early, leaves its reason and the old time.
 
 **Order of a sync.** Probe; own mirror back when it is lost or older here; mirror
 run; plan; shared areas and program under the server lock; host mirrors, the own
@@ -1472,15 +1513,15 @@ the mirror run, so that the push fetches the archive first. The probe is one ssh
 it stays the only one.
 
 **Time.** The probe may take 60 s, so a server that accepts the connection and
-then says nothing never costs the mirror run. A script there may take 20 minutes,
-a transfer a second more for every 16 KB: a connection stays alive when the disk
-behind it hangs. Three signs of life in a row that fail end the sync, before
-another computer may take its lock.
-The timer, the hooks and `cx sync` have no limit for all of it. The MCP tool
-gives it 10 minutes and leaves the rest to the next sync. `cx sync --wait`, at
-logout, has 60 s from systemd: 46 s for everything, 40 s of them at most for the
-server part, a third of what is left for the probe; the rest is for giving the
-locks back.
+then says nothing never costs the mirror run. A script there may take 20
+minutes, a transfer a second more for every 16 KB: a connection stays alive
+when the disk behind it hangs. Three signs of life in a row that fail end the
+sync, before another computer may take its lock. The timer, the hooks and
+`claude-exchange sync` have no limit for all of it. The MCP tool gives it 10
+minutes and leaves the rest to the next sync. `claude-exchange sync --wait`, at
+logout, has 60 s from systemd: 46 s for everything, 40 s of them at most for
+the server part, a third of what is left for the probe; the rest is for giving
+the locks back.
 
 **When another sync of this folder has the server part**, the mirror run comes
 first. Then the sync waits for the other one (2 minutes with `--quiet`, 30 s
@@ -1584,15 +1625,16 @@ Never sent: `.cx-*`, `.*.tmp`, `.locks`, `.remote`, `.remote-trash`,
 `memory/MEMORY.md`, `tools/INDEX.md` (written again on every host).
 
 **Tests.** `plan_test.go`: tables. `model_test.go` and `mirrormodel_test.go`:
-worlds of random edits, breaks, kills, losses, restores of a whole side or of one
-shared folder, and two computers that take one host name from each other. After
-that nothing may be lost or come back, and only the last owner writes the name;
-`CX_MODEL_SECS` plays more of them. `sync_test.go`: whole syncs with real scripts,
-the server being a second folder, broken at every command. `server_unix_test.go`
-in `internal/install` and `sync_unix_test.go` in `internal/app`: setup and sync
-with an ssh and scp that run on the same computer. `test/remote/run.sh`: real SSH
-servers in rootless podman containers, two at a time, for the tests of this
-package and for `test/remote/story.sh`. That one plays whole computers with the
-built `cx`, once with rsync and once with scp: init, install, both ways,
-conflicts, two syncs at one moment, a server that is down, a lost local copy, an
-update, a folder with two hosts, and mistakes in the setup.
+worlds of random edits, breaks, kills, losses, restores of a whole side or of
+one shared folder, and two computers that take one host name from each other.
+After that nothing may be lost or come back, and only the last owner writes the
+name; `CLAUDE_EXCHANGE_MODEL_SECS` plays more of them. `sync_test.go`: whole
+syncs with real scripts, the server being a second folder, broken at every
+command. `server_unix_test.go` in `internal/install` and `sync_unix_test.go` in
+`internal/app`: setup and sync with an ssh and scp that run on the same
+computer. `test/remote/run.sh`: real SSH servers in rootless podman containers,
+two at a time, for the tests of this package and for `test/remote/story.sh`.
+That one plays whole computers with the built `claude-exchange`, once with
+rsync and once with scp: init, install, both ways, conflicts, two syncs at one
+moment, a server that is down, a lost local copy, an update, a folder with two
+hosts, and mistakes in the setup.

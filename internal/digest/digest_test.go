@@ -33,15 +33,15 @@ func newFixture(t *testing.T) *fixture {
 	state := filepath.Join(root, "state")
 	writeFile(t, filepath.Join(share, core.MarkerFile), "1")
 	writeFile(t, filepath.Join(claude, "CLAUDE.md"), "# Local\n\nlocal rule\n")
-	t.Setenv("CX_HOME", filepath.Join(root, "home"))
-	t.Setenv("CX_CONFIG_DIR", filepath.Join(root, "config"))
-	t.Setenv("CX_STATE_DIR", state)
-	t.Setenv("CX_SHARE", share)
-	t.Setenv("CX_HOST", "fedora")
-	t.Setenv("CX_CLAUDE_DIR", claude)
-	t.Setenv("CX_CLAUDE_JSON", filepath.Join(root, "home", ".claude.json"))
-	t.Setenv("CX_SCRATCH", filepath.Join(root, "scratch"))
-	t.Setenv("CX_NOW", "2026-12-19T10:00:00Z")
+	t.Setenv("CLAUDE_EXCHANGE_HOME", filepath.Join(root, "home"))
+	t.Setenv("CLAUDE_EXCHANGE_CONFIG_DIR", filepath.Join(root, "config"))
+	t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", state)
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", share)
+	t.Setenv("CLAUDE_EXCHANGE_HOST", "fedora")
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_DIR", claude)
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_JSON", filepath.Join(root, "home", ".claude.json"))
+	t.Setenv("CLAUDE_EXCHANGE_SCRATCH", filepath.Join(root, "scratch"))
+	t.Setenv("CLAUDE_EXCHANGE_NOW", "2026-12-19T10:00:00Z")
 	env, err := core.Load()
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +165,7 @@ func TestShareUnavailable(t *testing.T) {
 			t.Errorf("startup: want one line, got %q", got)
 		}
 		if !strings.HasPrefix(got, "[claude-exchange] Exchange not available (") ||
-			!strings.HasSuffix(got, "); exchange tools will not work in this session.") {
+			!strings.HasSuffix(got, "); the claude-exchange tools will not work in this session.") {
 			t.Errorf("startup: unexpected line %q", got)
 		}
 	}
@@ -193,7 +193,7 @@ func TestShapePerSource(t *testing.T) {
 				t.Errorf("header\n got %q\nwant %q", ls[0], wantHeader)
 			}
 			wantMem := "Shared memory bank (each note is " + filepath.Join(f.share, "memory", "<name>.md") +
-				" — read a file when it is relevant; save facts that hold on every host with exchange_remember):"
+				" — read a file when it is relevant; save facts that hold on every host with the claude-exchange tool remember):"
 			if ls[1] != wantMem {
 				t.Errorf("memory header\n got %q\nwant %q", ls[1], wantMem)
 			}
@@ -203,7 +203,7 @@ func TestShapePerSource(t *testing.T) {
 			news := newsOf(out)
 			if src == "startup" {
 				want := "New from other hosts since this host last looked: 1 to review (1 CLAUDE.md rule; from windows); 1 new shared memory (beta). " +
-					"Mention this to the user once, in one line; /exchange handles it in one grouped prompt and applies nothing without the user's approval."
+					"Mention this to the user once, in one line; /claude-exchange handles it in one grouped prompt and applies nothing without the user's approval."
 				if news != want {
 					t.Errorf("news\n got %q\nwant %q", news, want)
 				}
@@ -513,7 +513,7 @@ func TestHandoffAndInboxRepeatedEveryStartup(t *testing.T) {
 		t.Error("reminder printed next to the news line")
 	}
 	wantReminder := `Waiting for this host: 1 open handoff for this host ("Port the widget"); 1 entry in the inbox. ` +
-		"Mention this to the user; handle it with exchange_handoff / exchange_inbox."
+		"Mention this to the user; handle it with the claude-exchange tools handoff and inbox."
 	for i := range 2 {
 		out := startDigest(f.env, "startup")
 		if newsOf(out) != "" || reminderOf(out) != wantReminder {
@@ -605,7 +605,7 @@ func TestWording(t *testing.T) {
 	}
 	line := n.newsLine()
 	if !strings.HasPrefix(line, "New from other hosts since this host last looked: 8 to review (") ||
-		!strings.HasSuffix(line, "(m). Mention this to the user once, in one line; /exchange handles it in one grouped prompt and applies nothing without the user's approval.") {
+		!strings.HasSuffix(line, "(m). Mention this to the user once, in one line; /claude-exchange handles it in one grouped prompt and applies nothing without the user's approval.") {
 		t.Errorf("news line: %q", line)
 	}
 	tests := []struct {
@@ -619,7 +619,7 @@ func TestWording(t *testing.T) {
 	}
 }
 
-// Keys announced by earlier versions of cx name the host; the same item is the same news
+// Keys announced by earlier versions of claude-exchange name the host; the same item is the same news
 // after the upgrade.
 func TestCurrentKey(t *testing.T) {
 	for old, want := range map[string]string{

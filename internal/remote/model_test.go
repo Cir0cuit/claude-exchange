@@ -31,7 +31,7 @@ import (
 //
 // A normal test run plays one small world of each. To search:
 //
-//	CX_MODEL_SECS=600 CX_MODEL_SEED=1000 go test ./internal/remote -run Model -v -timeout 0
+//	CLAUDE_EXCHANGE_MODEL_SECS=600 CLAUDE_EXCHANGE_MODEL_SEED=1000 go test ./internal/remote -run Model -v -timeout 0
 //
 // A world that fails prints its seed and its story. Kills depend on the time,
 // so a seed does not always give the same world.
@@ -109,7 +109,7 @@ func menv(root, base, host, share string) *core.Env {
 
 // TestModelChild is one sync in a process of its own, to be killed.
 func TestModelChild(t *testing.T) {
-	v := os.Getenv("CX_MODEL_CHILD")
+	v := os.Getenv("CLAUDE_EXCHANGE_MODEL_CHILD")
 	if v == "" {
 		t.Skip("started by TestModel")
 	}
@@ -409,7 +409,7 @@ func (w *world) step() {
 	case k < 81: // kill -9
 		w.taintAll(c)
 		cmd := exec.Command(os.Args[0], "-test.run=^TestModelChild$")
-		cmd.Env = append(os.Environ(), "CX_MODEL_CHILD="+strings.Join([]string{w.root, c.base, c.hosts[0], c.share, fmt.Sprint(c.rsync), fmt.Sprint(batchFiles)}, "|"))
+		cmd.Env = append(os.Environ(), "CLAUDE_EXCHANGE_MODEL_CHILD="+strings.Join([]string{w.root, c.base, c.hosts[0], c.share, fmt.Sprint(c.rsync), fmt.Sprint(batchFiles)}, "|"))
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		cmd.Start()
 		pg := cmd.Process.Pid
@@ -623,7 +623,7 @@ func newWorld(t *testing.T, seed int64) *world {
 // computer adds a computer with one or two hosts.
 func (w *world) computer(i int, fat bool) *mcomp {
 	n := fmt.Sprintf("c%d", i)
-	c := &mcomp{name: n, base: w.dir + "/" + n, share: w.dir + "/" + n + "/exchange", hosts: []string{n},
+	c := &mcomp{name: n, base: w.dir + "/" + n, share: w.dir + "/" + n + "/claude-exchange", hosts: []string{n},
 		rsync: w.r.Intn(2) == 0, fat: fat, off: w.r.Int63n(36000) - 18000}
 	if _, err := exec.LookPath("rsync"); err != nil {
 		c.rsync = false
@@ -637,11 +637,11 @@ func (w *world) computer(i int, fat bool) *mcomp {
 	return c
 }
 
-// models plays worlds: one small one, or as many as fit into CX_MODEL_SECS.
+// models plays worlds: one small one, or as many as fit into CLAUDE_EXCHANGE_MODEL_SECS.
 func models(t *testing.T, play func(seed int64, steps int) *world) {
 	defer func(n int) { batchFiles = n }(batchFiles)
-	secs, _ := strconv.Atoi(os.Getenv("CX_MODEL_SECS"))
-	seed, _ := strconv.ParseInt(os.Getenv("CX_MODEL_SEED"), 10, 64)
+	secs, _ := strconv.Atoi(os.Getenv("CLAUDE_EXCHANGE_MODEL_SECS"))
+	seed, _ := strconv.ParseInt(os.Getenv("CLAUDE_EXCHANGE_MODEL_SEED"), 10, 64)
 	if secs == 0 && testing.Short() {
 		t.Skip("short")
 	}

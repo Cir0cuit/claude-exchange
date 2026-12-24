@@ -13,7 +13,7 @@ import (
 // layoutVersion is the content of the marker file.
 const layoutVersion = "1"
 
-// Init runs `cx init` (DESIGN §10): it creates a new exchange in the folder
+// Init runs `claude-exchange init` (DESIGN §10): it creates a new exchange in the folder
 // opts.Share or on the server opts.Remote, puts the program and the skill there and installs this host. A
 // folder that is an exchange already is joined and not changed.
 func Init(opts Options, w io.Writer) error {
@@ -22,10 +22,10 @@ func Init(opts Options, w io.Writer) error {
 		return err
 	}
 	if in.opts.Share == "" && in.opts.Remote == "" {
-		return errors.New("name the folder for the exchange: cx init --share PATH; every host must be able to reach it. For a folder on a server that is reached over SSH: cx init --remote SERVER:PATH")
+		return errors.New("name the folder for the exchange: claude-exchange init --share PATH; every host must be able to reach it. For a folder on a server that is reached over SSH: claude-exchange init --remote SERVER:PATH")
 	}
 	if in.opts.Remote == noServer {
-		return errors.New("cx init creates an exchange; to end the use of a server, run cx install --remote none")
+		return errors.New("claude-exchange init creates an exchange; to end the use of a server, run claude-exchange install --remote none")
 	}
 	in.begin()
 	in.created = true
@@ -73,7 +73,7 @@ func (in *installer) createExchange() error {
 		in.step("exchange", "%s %s", in.verb("created", "would create"), root)
 	}
 	if in.opts.DryRun {
-		in.step("version", "would put cx %s there", rel.version)
+		in.step("version", "would put claude-exchange %s there", rel.version)
 		return nil
 	}
 	return deploy(in.env, rel, in.w)

@@ -239,7 +239,7 @@ func (r *run) mirrorClaudeDir() {
 	w.tree(root, "claude")
 }
 
-// mirrorState copies cx's own seen.json and decisions.json for inspection,
+// mirrorState copies claude-exchange's own seen.json and decisions.json for inspection,
 // and the list of what the scratch archive leaves out.
 func (r *run) mirrorState() {
 	for _, name := range []string{"seen.json", "decisions.json", leftOutFile} {

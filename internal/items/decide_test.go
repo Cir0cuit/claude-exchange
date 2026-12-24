@@ -558,7 +558,7 @@ func TestDecideManyMemory(t *testing.T) {
 // TestDecideManyChild is the second process of TestDecideManyTwoProcesses;
 // alone it does nothing.
 func TestDecideManyChild(t *testing.T) {
-	list := os.Getenv("CX_TEST_DECIDE_CHILD")
+	list := os.Getenv("CLAUDE_EXCHANGE_TEST_DECIDE_CHILD")
 	if list == "" {
 		t.Skip("helper process of TestDecideManyTwoProcesses")
 	}
@@ -600,7 +600,7 @@ func TestDecideManyTwoProcesses(t *testing.T) {
 		go func(p int) {
 			defer wg.Done()
 			cmd := exec.Command(exe, "-test.run=^TestDecideManyChild$", "-test.count=1")
-			cmd.Env = append(os.Environ(), "CX_TEST_DECIDE_CHILD="+strings.Join(lists[p], ","))
+			cmd.Env = append(os.Environ(), "CLAUDE_EXCHANGE_TEST_DECIDE_CHILD="+strings.Join(lists[p], ","))
 			if out, err := cmd.CombinedOutput(); err != nil {
 				outs[p] = fmt.Sprintf("%v\n%s", err, out)
 			}

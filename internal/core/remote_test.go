@@ -41,10 +41,10 @@ func TestParseTarget(t *testing.T) {
 // loadIn loads an environment with everything below home.
 func loadIn(t *testing.T, home, config string) *Env {
 	t.Helper()
-	for _, v := range []string{"CX_CONFIG_DIR", "CX_STATE_DIR", "CX_SHARE", "CX_HOST"} {
+	for _, v := range []string{"CLAUDE_EXCHANGE_CONFIG_DIR", "CLAUDE_EXCHANGE_STATE_DIR", "CLAUDE_EXCHANGE_SHARE", "CLAUDE_EXCHANGE_HOST"} {
 		t.Setenv(v, "")
 	}
-	t.Setenv("CX_HOME", home)
+	t.Setenv("CLAUDE_EXCHANGE_HOME", home)
 	e, err := Load()
 	if err != nil {
 		t.Fatal(err)
@@ -59,8 +59,8 @@ func loadIn(t *testing.T, home, config string) *Env {
 }
 
 func TestLoadRemote(t *testing.T) {
-	t.Setenv("CX_REMOTE", "")
-	t.Setenv("CX_SSH_CONFIG", "")
+	t.Setenv("CLAUDE_EXCHANGE_REMOTE", "")
+	t.Setenv("CLAUDE_EXCHANGE_SSH_CONFIG", "")
 	home := t.TempDir()
 	e := loadIn(t, home, `{"host": "fedora"}`)
 	if e.HasRemote() || e.RemoteErr != nil || e.Config.Remote != nil {
@@ -85,16 +85,16 @@ func TestLoadRemote(t *testing.T) {
 	if e, _ = Load(); e.ShareRoot != e.LocalCopy() || e.Config.ShareRoot != "" || e.Config.Remote == nil {
 		t.Errorf("after SaveConfig: %q, %+v", e.ShareRoot, e.Config)
 	}
-	t.Setenv("CX_REMOTE", "off")
+	t.Setenv("CLAUDE_EXCHANGE_REMOTE", "off")
 	if e, _ = Load(); e.HasRemote() || e.ShareRoot != e.LocalCopy() {
-		t.Errorf("CX_REMOTE=off: %+v, %q", e.Remote, e.ShareRoot)
+		t.Errorf("CLAUDE_EXCHANGE_REMOTE=off: %+v, %q", e.Remote, e.ShareRoot)
 	}
-	t.Setenv("CX_REMOTE", "alex@other:y")
-	t.Setenv("CX_SSH_CONFIG", "/conf")
+	t.Setenv("CLAUDE_EXCHANGE_REMOTE", "alex@other:y")
+	t.Setenv("CLAUDE_EXCHANGE_SSH_CONFIG", "/conf")
 	if e, _ = Load(); e.Remote.Target.String() != "alex@other:y" || e.Remote.SSHConfig != "/conf" || e.Remote.SkipOnPull == nil {
-		t.Errorf("CX_REMOTE: %+v", e.Remote)
+		t.Errorf("CLAUDE_EXCHANGE_REMOTE: %+v", e.Remote)
 	}
-	t.Setenv("CX_REMOTE", "")
+	t.Setenv("CLAUDE_EXCHANGE_REMOTE", "")
 
 	for _, bad := range []string{`{"target": "nas"}`, `{"target": "nas:/x", "method": "ftp"}`, `{"target": "nas:/x", "skip_on_pull": ["a/b"]}`,
 		`{"target": "nas:/x", "skip_on_pull": ["../x"]}`} {
@@ -106,7 +106,7 @@ func TestLoadRemote(t *testing.T) {
 
 // A configured folder that is missing may only be a disk that is not mounted.
 func TestLocalCopyIsNotMadeElsewhere(t *testing.T) {
-	t.Setenv("CX_REMOTE", "")
+	t.Setenv("CLAUDE_EXCHANGE_REMOTE", "")
 	home := t.TempDir()
 	share := filepath.Join(home, "mnt", "claude-exchange")
 	e := loadIn(t, home, `{"host": "fedora", "share_root": "`+filepath.ToSlash(share)+`", "remote": {"target": "nas:/x"}}`)

@@ -92,7 +92,7 @@ func (s *server) call(ctx context.Context, body string, vals ...value) (answer, 
 	_, text, begun := bytes.Cut(out.Stdout, []byte(mark+" begin\n"))
 	if !begun {
 		if out.Code == 0 || (out.Code != 255 && out.Stderr == "") {
-			return a, &Error{Kind: KindServer, Target: s.target, Detail: "server " + s.target.Host + " did not run the command of cx; its login must allow the program sh"}
+			return a, &Error{Kind: KindServer, Target: s.target, Detail: "server " + s.target.Host + " did not run the command of claude-exchange; its login must allow the program sh"}
 		}
 		return a, failure(s.target, "ssh", out)
 	}

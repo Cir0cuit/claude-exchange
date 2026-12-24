@@ -6,7 +6,7 @@
 //	Probe       one look at the server: its hosts, version, free space
 //	Create      makes a folder on the server an exchange
 //	Fetch       the first sync of a host that joins, in the foreground
-//	Sync        one whole "cx sync": own copy back if lost, mirror run, transfer
+//	Sync        one whole "claude-exchange sync": own copy back if lost, mirror run, transfer
 //	ReadStatus  the outcome of the last sync, without the network
 //
 // plan.go decides and is pure; server.go and transfer.go do.
@@ -47,7 +47,7 @@ type Options struct {
 	Deadline time.Time
 	// Wait is how long Sync waits for another sync of this host to end.
 	Wait time.Duration
-	// TakeOver sends the own mirror over that of another install (cx
+	// TakeOver sends the own mirror over that of another install (claude-exchange
 	// install --host given by the user).
 	TakeOver bool
 	// Runner starts ssh, scp and rsync; nil means the real ones.
@@ -59,7 +59,7 @@ type Info struct {
 	Target string
 	// Method is what a sync would use: "rsync" or "scp".
 	Method string
-	// Version is the cx version on the server's exchange, "" for none.
+	// Version is the claude-exchange version on the server's exchange, "" for none.
 	Version string
 	Hosts   []core.HostInfo // sorted by name
 	Free    int64           // bytes, -1 when unknown
@@ -79,7 +79,7 @@ type Result struct {
 	// to it.
 	Busy bool
 	// Err is what went wrong with the server, nil when the server part
-	// worked. It is no reason for a failed "cx sync".
+	// worked. It is no reason for a failed "claude-exchange sync".
 	Err error
 
 	Sent, Fetched, Removed  int
@@ -91,8 +91,8 @@ type Result struct {
 	// computer has the lock on the server.
 	Held    string
 	Hosts   []string // "sent fedora", "fetched windows"
-	Program string   // "sent cx 1.4.0" or "fetched cx 1.4.0"
-	// Version is the cx version on the server after the sync, "" when it has
+	Program string   // "sent claude-exchange 1.4.0" or "fetched claude-exchange 1.4.0"
+	// Version is the claude-exchange version on the server after the sync, "" when it has
 	// none or did not answer.
 	Version   string
 	Conflicts []string // new copies in .conflicts/
@@ -240,7 +240,7 @@ func Fetch(ctx context.Context, env *core.Env, opts Options) (Result, error) {
 	return res, err
 }
 
-// Sync is one whole "cx sync" of a host with a server. The error is one of
+// Sync is one whole "claude-exchange sync" of a host with a server. The error is one of
 // this host: of the mirror run, of the local exchange, or
 // mirror.ErrInterrupted. Everything about the server is in Result.Err.
 // Without a server it only calls opts.Mirror.

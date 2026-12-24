@@ -12,9 +12,10 @@ import (
 
 	"github.com/Cir0cuit/claude-exchange/internal/core"
 	"github.com/Cir0cuit/claude-exchange/internal/core/ojson"
+	"github.com/Cir0cuit/claude-exchange/internal/ours"
 )
 
-// hookEvents maps the settings.json hook event to the cx hook argument.
+// hookEvents maps the settings.json hook event to the claude-exchange hook argument.
 var hookEvents = []struct{ event, arg string }{
 	{"SessionStart", "session-start"},
 	{"SessionEnd", "session-end"},
@@ -37,11 +38,6 @@ func hookCommand(localBin, goos, arg string) string {
 	return localBin + ` hook ` + arg
 }
 
-// isOurCommand recognises a hook command written by any cx install.
-func isOurCommand(cmd string) bool {
-	return strings.Contains(cmd, "claude-exchange") && strings.Contains(cmd, " hook session-")
-}
-
 func hookEntry(command string) *ojson.Object {
 	h := ojson.NewObject()
 	h.Set("type", "command")
@@ -52,10 +48,10 @@ func hookEntry(command string) *ojson.Object {
 	return entry
 }
 
-// stripOurs removes cx's hook commands from one event's entry list. An entry
+// stripOurs removes claude-exchange's hook commands from one event's entry list. An entry
 // left without hooks is dropped. It returns the new list and the position
 // (in the new list) of the first entry that held one of ours, or -1.
-func stripOurs(entries []any) ([]any, int) {
+func stripOurs(entries []any, known []string) ([]any, int) {
 	out := make([]any, 0, len(entries))
 	first := -1
 	for _, e := range entries {
@@ -73,7 +69,7 @@ func stripOurs(entries []any) ([]any, int) {
 		kept := make([]any, 0, len(list))
 		removed := false
 		for _, h := range list {
-			if ho, ok := h.(*ojson.Object); ok && isOurCommand(ho.String("command")) {
+			if ho, ok := h.(*ojson.Object); ok && ours.HookCommand(ho.String("command"), known...) {
 				removed = true
 				continue
 			}
@@ -94,19 +90,19 @@ func stripOurs(entries []any) ([]any, int) {
 	return out, first
 }
 
-// editHooks removes every cx hook from settings and, when localBin is not
+// editHooks removes every claude-exchange hook from settings and, when localBin is not
 // empty, adds the two entries for it. Our entry replaces the first old one
 // in place; otherwise it is appended. Event lists and the hooks object that
 // become empty only because ours were removed are deleted, so uninstall
 // restores what was there before install.
-func editHooks(settings *ojson.Object, localBin, goos string) error {
+func editHooks(settings *ojson.Object, localBin, goos string, known []string) error {
 	v, present := settings.Get("hooks")
 	if v == nil && localBin == "" {
 		return nil
 	}
 	if v != nil {
 		if _, ok := v.(*ojson.Object); !ok {
-			return errors.New(`"hooks" in settings.json is not an object; fix it by hand, then run cx install again`)
+			return errors.New(`"hooks" in settings.json is not an object; fix it by hand, then run claude-exchange install again`)
 		}
 	}
 	hooks, err := settings.Ensure("hooks")
@@ -121,7 +117,7 @@ func editHooks(settings *ojson.Object, localBin, goos string) error {
 		if !ok {
 			continue
 		}
-		stripped, first := stripOurs(list)
+		stripped, first := stripOurs(list, known)
 		positions[event] = first
 		if first >= 0 && len(stripped) == 0 {
 			hooks.Delete(event)
@@ -135,7 +131,7 @@ func editHooks(settings *ojson.Object, localBin, goos string) error {
 			val, ok := hooks.Get(he.event)
 			if ok && val != nil {
 				if _, isArr := val.([]any); !isArr {
-					return fmt.Errorf(`"hooks.%s" in settings.json is not a list; fix it by hand, then run cx install again`, he.event)
+					return fmt.Errorf(`"hooks.%s" in settings.json is not a list; fix it by hand, then run claude-exchange install again`, he.event)
 				}
 			}
 			list, _ := val.([]any)
@@ -161,9 +157,10 @@ type settingsResult struct {
 }
 
 // updateSettings applies editHooks to <claude dir>/settings.json. With
-// localBin == "" our hooks are removed. The file is written only when its
+// localBin == "" our hooks are removed. known are the paths of our program on
+// this host, besides localBin. The file is written only when its
 // content changes, after a once-per-day backup.
-func updateSettings(path, localBin, goos string, now time.Time, dryRun bool) (settingsResult, error) {
+func updateSettings(path, localBin, goos string, now time.Time, dryRun bool, known ...string) (settingsResult, error) {
 	var res settingsResult
 	// A settings.json that is a link (into a dotfiles repository) is edited
 	// where it points, so the link stays a link; the backup stays next to
@@ -184,14 +181,14 @@ func updateSettings(path, localBin, goos string, now time.Time, dryRun bool) (se
 	if exists && len(bytes.TrimSpace(orig)) > 0 {
 		settings, err = ojson.ParseObject(orig)
 		if err != nil {
-			return res, fmt.Errorf("%s cannot be read as JSON (%v); fix it by hand, then run cx install again", path, err)
+			return res, fmt.Errorf("%s cannot be read as JSON (%v); fix it by hand, then run claude-exchange install again", path, err)
 		}
 	}
 	before, err := ojson.ParseObject(mustMarshal(settings))
 	if err != nil {
 		return res, err
 	}
-	if err := editHooks(settings, localBin, goos); err != nil {
+	if err := editHooks(settings, localBin, goos, append([]string{localBin}, known...)); err != nil {
 		return res, fmt.Errorf("cannot edit %s: %w", path, err)
 	}
 	if exists && ojson.Equal(before, settings) {

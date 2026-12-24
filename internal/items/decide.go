@@ -269,7 +269,7 @@ func DecideMany(env *core.Env, choices []Choice, opt DecideOptions) (DecideResul
 			valid = true
 		default:
 			res.NotFound = append(res.NotFound, NotFound{ID: c.ID,
-				Why: fmt.Sprintf("%s is not (or no longer) a difference from %s; list the current items with exchange_diff", c.ID, from)})
+				Why: fmt.Sprintf("%s is not (or no longer) a difference from %s; list the current items with the diff tool", c.ID, from)})
 		}
 	}
 	if !valid {
@@ -415,5 +415,5 @@ func nothingValid(missing []NotFound) error {
 	if len(ids) > show {
 		list += fmt.Sprintf(" and %d more", len(ids)-show)
 	}
-	return fmt.Errorf("nothing was recorded: none of the %d ids is an item here (%s); list the current items with exchange_diff", len(ids), list)
+	return fmt.Errorf("nothing was recorded: none of the %d ids is an item here (%s); list the current items with the diff tool", len(ids), list)
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Whole-program tests of the server exchange: the built cx, several computers
+# Whole-program tests of the server exchange: the built claude-exchange, several computers
 # with Claude folders of their own, one SSH server. test/remote/run.sh starts
 # the server and calls this.
 #
@@ -8,7 +8,7 @@
 #   SSH_CONFIG  ssh config with the server as "nas"
 #   RELEASES    folder with two unpacked releases: old (9.1.0) and new (9.2.0)
 #   DIR         empty folder for the computers
-# Every command runs with CX_* paths below DIR; claude, systemctl and sudo are
+# Every command runs with CLAUDE_EXCHANGE_* paths below DIR; claude, systemctl and sudo are
 # stubs. The cases are independent and run side by side.
 # Conditions are passed to check() in single quotes and evaluated there.
 # shellcheck disable=SC2016
@@ -17,9 +17,9 @@ export LC_ALL=C
 
 METHOD=$1 SSH_CONFIG=$2 RELEASES=$3 DIR=$4
 case $(uname -m) in
-x86_64) NATIVE=cx-linux-amd64 ;;
-aarch64) NATIVE=cx-linux-arm64 ;;
-*) echo "FAIL cx is not built for $(uname -m)"; exit 1 ;;
+x86_64) NATIVE=claude-exchange-linux-amd64 ;;
+aarch64) NATIVE=claude-exchange-linux-arm64 ;;
+*) echo "FAIL claude-exchange is not built for $(uname -m)"; exit 1 ;;
 esac
 
 STUBS=$DIR/stubs
@@ -48,7 +48,7 @@ has() { grep -qF -- "$2" <<<"$1"; }
 lacks() { ! grep -qF -- "$2" <<<"$1"; }
 nas() { ssh -F "$SSH_CONFIG" -o BatchMode=yes nas "$@"; }
 
-# computer NAME: the folders of one install; its user is NAME too, so cx sees
+# computer NAME: the folders of one install; its user is NAME too, so claude-exchange sees
 # different computers.
 computer() {
 	local c=$DIR/$CASE/$1
@@ -63,13 +63,13 @@ computer() {
 # as NAME CMD...: runs a command as that computer.
 as() {
 	local n=$1 c=$DIR/$CASE/$1; shift
-	env -u CLAUDE_CONFIG_DIR -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u XDG_DATA_HOME -u CX_NOW -u CX_HOST -u CX_SHARE -u CX_REMOTE \
-		HOME="$c/home" USER="$n" CX_HOME="$c/home" CX_CONFIG_DIR="$c/config" CX_STATE_DIR="$c/state" \
-		CX_CLAUDE_DIR="$c/claude" CX_CLAUDE_JSON="$c/claude.json" CX_SCRATCH="$c/scratch" \
-		CX_SSH_CONFIG="${CONFIG:-$SSH_CONFIG}" "$@" 2>&1
+	env -u CLAUDE_CONFIG_DIR -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u XDG_DATA_HOME -u CLAUDE_EXCHANGE_NOW -u CLAUDE_EXCHANGE_HOST -u CLAUDE_EXCHANGE_SHARE -u CLAUDE_EXCHANGE_REMOTE \
+		HOME="$c/home" USER="$n" CLAUDE_EXCHANGE_HOME="$c/home" CLAUDE_EXCHANGE_CONFIG_DIR="$c/config" CLAUDE_EXCHANGE_STATE_DIR="$c/state" \
+		CLAUDE_EXCHANGE_CLAUDE_DIR="$c/claude" CLAUDE_EXCHANGE_CLAUDE_JSON="$c/claude.json" CLAUDE_EXCHANGE_SCRATCH="$c/scratch" \
+		CLAUDE_EXCHANGE_SSH_CONFIG="${CONFIG:-$SSH_CONFIG}" "$@" 2>&1
 }
-# cx NAME ARGS...: the installed program of that computer.
-cx() { local n=$1; shift; as "$n" "$DIR/$CASE/$n/home/.local/share/claude-exchange/cx" "$@"; }
+# prog NAME ARGS...: the installed program of that computer.
+prog() { local n=$1; shift; as "$n" "$DIR/$CASE/$n/home/.local/share/claude-exchange/claude-exchange" "$@"; }
 name_of() { sed -n 's/^  "host": "\(.*\)",$/\1/p' "$DIR/$CASE/$1/config/config.json"; }
 copy_of() { echo "$DIR/$CASE/$1/state/exchange"; }
 # shared FOLDER: what must be equal on every side.
@@ -96,7 +96,7 @@ two_computers() {
 	check "init on the server" "$out" eval 'test $rc -eq 0 && has "$out" "created an exchange in $T"'
 	a=$(name_of alex) A=$(copy_of alex)
 	check "the server has marker, program, skill and mirror" "$out" \
-		nas "cd story/$CASE && test -f .cx-root -a -x bin/$NATIVE -a -f skill/exchange/SKILL.md -a -f hosts/$a/.mirror-id && grep -q 9.1.0 bin/VERSION"
+		nas "cd story/$CASE && test -f .cx-root -a -x bin/$NATIVE -a -f skill/claude-exchange/SKILL.md -a -f hosts/$a/.mirror-id && grep -q 9.1.0 bin/VERSION"
 	check "nobody else can read the exchange on the server" "$(nas ls -la "story/$CASE")" \
 		nas "case \$(stat -c %a story/$CASE) in *700) ;; *) false ;; esac"
 	out=$(as alex "$RELEASES/old/$NATIVE" init --remote "nas:story/$CASE/hosts" --dry-run); rc=$?
@@ -108,94 +108,94 @@ two_computers() {
 		eval 'test $rc -eq 0 && test -n "$b" && test "$a" != "$b" && has "$out" "the name $a is taken on the exchange by"'
 	check "share_root stays empty for a local copy" "$(cat "$DIR/$CASE/sam/config/config.json")" \
 		grep -q '"share_root": ""' "$DIR/$CASE/sam/config/config.json"
-	out=$(cx sam search MARKER-alex-session); rc=$?
+	out=$(prog sam search MARKER-alex-session); rc=$?
 	check "the second computer finds a session of the first" "$out" eval 'test $rc -eq 0 && has "$out" "$a"'
-	out=$(cx alex sync); rc=$?
-	check "the first computer fetches the second" "$out" eval 'test $rc -eq 0 && has "$(cx alex status)" "$b"'
-	out=$(cx alex sync)
+	out=$(prog alex sync); rc=$?
+	check "the first computer fetches the second" "$out" eval 'test $rc -eq 0 && has "$(prog alex status)" "$b"'
+	out=$(prog alex sync)
 	check "a sync without changes does nothing" "$out" has "$out" "server nas: nothing to do"
-	out=$(cx alex diff)
+	out=$(prog alex diff)
 	check "the review lists the rule of the other computer" "$out" has "$out" "claude_md:rule-of-sam"
 
 	# Both ways: memory, tool, handoff, inbox.
-	cx alex remember --name from-alex --description "A note from alex" --type reference --body "one" >/dev/null
+	prog alex remember --name from-alex --description "A note from alex" --type reference --body "one" >/dev/null
 	printf '#!/bin/sh\necho hello\n' >"$tool" && chmod +x "$tool"
-	cx alex tool-save --name hello-tool --description "Says hello" --language sh --entry hello.sh --os linux --files "$tool" >/dev/null
-	cx alex handoff create --title "Look at the printer" --to "$b" --body "Goal: print." >/dev/null
+	prog alex tool-save --name hello-tool --description "Says hello" --language sh --entry hello.sh --os linux --files "$tool" >/dev/null
+	prog alex handoff create --title "Look at the printer" --to "$b" --body "Goal: print." >/dev/null
 	echo "for sam" >"$DIR/$CASE/a file.txt"
-	cx alex inbox put --to "$b" --paths "$DIR/$CASE/a file.txt" --note "please read" >/dev/null
-	cx sam remember --name from-sam --description "A note from sam" --type reference --body "two" >/dev/null
+	prog alex inbox put --to "$b" --paths "$DIR/$CASE/a file.txt" --note "please read" >/dev/null
+	prog sam remember --name from-sam --description "A note from sam" --type reference --body "two" >/dev/null
 	echo "for alex" >"$DIR/$CASE/b.txt"
-	cx sam inbox put --to "$a" --paths "$DIR/$CASE/b.txt" --note "back" >/dev/null
-	out=$(cx alex sync; cx sam sync; cx alex sync)
+	prog sam inbox put --to "$a" --paths "$DIR/$CASE/b.txt" --note "back" >/dev/null
+	out=$(prog alex sync; prog sam sync; prog alex sync)
 	check "memory, tool, handoff and inbox reach the second computer" "$out" \
-		eval 'has "$(cx sam tools)" hello-tool && test -x "$B/tools/hello-tool/hello.sh" && has "$(cx sam handoff list)" "Look at the printer" &&
-		has "$(cx sam inbox list)" "please read" && test -f "$B/memory/from-alex.md" && grep -q from-alex "$B/memory/MEMORY.md"'
-	check "and back" "$out" eval 'test -f "$A/memory/from-sam.md" && has "$(cx alex inbox list)" b.txt'
-	cx sam inbox remove "a file.txt" >/dev/null
-	cx sam handoff close "$(basename "$(find "$B/handoffs" -name '*printer*.md' | head -n 1)" .md)" --note "Done." >/dev/null
-	out=$(cx sam sync; cx alex sync)
+		eval 'has "$(prog sam tools)" hello-tool && test -x "$B/tools/hello-tool/hello.sh" && has "$(prog sam handoff list)" "Look at the printer" &&
+		has "$(prog sam inbox list)" "please read" && test -f "$B/memory/from-alex.md" && grep -q from-alex "$B/memory/MEMORY.md"'
+	check "and back" "$out" eval 'test -f "$A/memory/from-sam.md" && has "$(prog alex inbox list)" b.txt'
+	prog sam inbox remove "a file.txt" >/dev/null
+	prog sam handoff close "$(basename "$(find "$B/handoffs" -name '*printer*.md' | head -n 1)" .md)" --note "Done." >/dev/null
+	out=$(prog sam sync; prog alex sync)
 	check "a removed entry and a closed handoff go back" "$out" \
 		eval 'test ! -e "$A/inbox/$b/a file.txt" && grep -rq "status: done" "$A/handoffs"'
 
 	# The same memory changed on both between two syncs.
-	cx alex remember --name from-sam --description "A note from sam" --body "changed by alex" >/dev/null
+	prog alex remember --name from-sam --description "A note from sam" --body "changed by alex" >/dev/null
 	sleep 1
-	cx sam remember --name from-sam --description "A note from sam" --body "changed later by sam" >/dev/null
-	out=$(cx alex sync; cx sam sync; cx alex sync)
+	prog sam remember --name from-sam --description "A note from sam" --body "changed later by sam" >/dev/null
+	out=$(prog alex sync; prog sam sync; prog alex sync)
 	check "changed on both: the later one wins, the other is kept" "$out" \
 		eval 'grep -q "changed later by sam" "$A/memory/from-sam.md" && grep -rq "changed by alex" "$A/.conflicts" && grep -rq "changed by alex" "$B/.conflicts" &&
 		has "$out" "changed on both sides: memory/from-sam.md"'
-	out=$(cx alex status)
+	out=$(prog alex status)
 	check "the status names the conflict" "$out" has "$out" "changed on two hosts: memory/from-sam.md"
 	rm -r "$A/.conflicts/memory"
-	out=$(cx alex sync; cx sam sync; cx sam status)
+	out=$(prog alex sync; prog sam sync; prog sam status)
 	check "a settled conflict is settled everywhere" "$out" lacks "$out" "changed on two hosts"
 
 	# Both at the same moment.
 	local i
 	for i in 1 2 3; do
-		cx alex remember --name "same-$i-alex" --description x --type reference --body "$i" >/dev/null
-		cx sam remember --name "same-$i-sam" --description x --type reference --body "$i" >/dev/null
+		prog alex remember --name "same-$i-alex" --description x --type reference --body "$i" >/dev/null
+		prog sam remember --name "same-$i-sam" --description x --type reference --body "$i" >/dev/null
 	done
-	cx alex sync >"$DIR/$CASE/a.log" & cx sam sync >"$DIR/$CASE/b.log" & wait
-	out=$(cat "$DIR/$CASE/a.log" "$DIR/$CASE/b.log"; cx alex sync; cx sam sync)
+	prog alex sync >"$DIR/$CASE/a.log" & prog sam sync >"$DIR/$CASE/b.log" & wait
+	out=$(cat "$DIR/$CASE/a.log" "$DIR/$CASE/b.log"; prog alex sync; prog sam sync)
 	check "both at the same moment end up equal" "$out$(diff <(shared "$A") <(shared "$B"))" \
 		eval 'test "$(shared "$A")" = "$(shared "$B")" && test "$(ls "$A/memory" | grep -c same-)" -eq 6 && test ! -d "$A/.conflicts/memory"'
 
 	# The server is down.
-	cx alex remember --name offline --description x --type reference --body "written offline" >/dev/null
-	out=$(CONFIG=$DOWN cx alex sync); rc=$?
+	prog alex remember --name offline --description x --type reference --body "written offline" >/dev/null
+	out=$(CONFIG=$DOWN prog alex sync); rc=$?
 	check "without the server the sync works on, with a word about it" "$out" \
 		eval 'test $rc -eq 0 && has "$out" "Synced $a" && has "$out" "server nas not reachable" && has "$out" "wait"'
-	out=$(CONFIG=$DOWN cx alex sync --quiet); rc=$?
+	out=$(CONFIG=$DOWN prog alex sync --quiet); rc=$?
 	check "a quiet sync without the server says nothing" "$out" eval 'test $rc -eq 0 && test -z "$out"'
-	out=$(CONFIG=$DOWN cx alex status; echo '{"source":"startup"}' | CONFIG=$DOWN cx alex hook session-start)
+	out=$(CONFIG=$DOWN prog alex status; echo '{"source":"startup"}' | CONFIG=$DOWN prog alex hook session-start)
 	wait_syncs
 	check "status and session start say that the server does not answer" "$out" \
 		eval 'test "$(grep -c "Problem at the last try: server nas not reachable" <<<"$out")" -eq 2'
-	out=$(CONFIG=$DOWN cx alex search MARKER-sam-session)
+	out=$(CONFIG=$DOWN prog alex search MARKER-sam-session)
 	check "the other computer is readable offline" "$out" has "$out" "$b"
-	out=$(cx alex sync --wait --quiet; cx sam sync; cx alex status)
+	out=$(prog alex sync --wait --quiet; prog sam sync; prog alex status)
 	check "when it is back the sync catches up" "$out" eval 'test -f "$B/memory/offline.md" && lacks "$out" "Problem"'
-	out=$(cx alex sync --local)
+	out=$(prog alex sync --local)
 	check "sync --local leaves the server out" "$out" lacks "$out" "server nas"
 
 	# The MCP server.
-	cx sam remember --name for-mcp --description x --type reference --body y >/dev/null
-	cx sam sync >/dev/null
+	prog sam remember --name for-mcp --description x --type reference --body y >/dev/null
+	prog sam sync >/dev/null
 	out=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
-		'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"exchange_sync","arguments":{}}}' | cx alex mcp)
-	check "exchange_sync fetches from the server" "$out" \
+		'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sync","arguments":{}}}' | prog alex mcp)
+	check "sync fetches from the server" "$out" \
 		eval 'has "$out" "Server nas:story/$CASE" && has "$out" "fetched 1 file" && test -f "$A/memory/for-mcp.md"'
 
 	# The local copy is lost, and with it the only copy of an old session here.
 	rm "$DIR/$CASE/alex/claude/projects/-home-alex-work/"*.jsonl
-	cx alex sync >/dev/null
+	prog alex sync >/dev/null
 	rm -rf "$A"
-	out=$(cx alex status)
-	check "a lost local copy is named" "$out" has "$out" "cx sync fetches it from the server"
-	out=$(cx alex sync; cx sam sync)
+	out=$(prog alex status)
+	check "a lost local copy is named" "$out" has "$out" "claude-exchange sync fetches it from the server"
+	out=$(prog alex sync; prog sam sync)
 	check "a lost local copy comes back with its archive" "$out" \
 		eval 'test -n "$(find "$A/hosts/$a/claude/projects" -name "*.jsonl")" && test -n "$(find "$B/hosts/$a/claude/projects" -name "*.jsonl")" &&
 		test "$(shared "$A")" = "$(shared "$B")" && test ! -d "$A/.conflicts/memory"'
@@ -206,21 +206,21 @@ two_computers() {
 
 	# An update.
 	out=$(as alex "$RELEASES/new/$NATIVE" deploy); rc=$?
-	check "a deploy goes to the server" "$out" eval 'test $rc -eq 0 && has "$out" "sent cx 9.2.0" && nas grep -q 9.2.0 "story/$CASE/bin/VERSION"'
-	check "the second computer still has the old program" "$(cx sam version)" has "$(cx sam version)" 9.1.0
-	out=$(cx sam sync)
-	check "its next sync updates it" "$out" eval 'has "$(cx sam version)" 9.2.0 && has "$out" "Updated the local cx binary"'
+	check "a deploy goes to the server" "$out" eval 'test $rc -eq 0 && has "$out" "sent claude-exchange 9.2.0" && nas grep -q 9.2.0 "story/$CASE/bin/VERSION"'
+	check "the second computer still has the old program" "$(prog sam version)" has "$(prog sam version)" 9.1.0
+	out=$(prog sam sync)
+	check "its next sync updates it" "$out" eval 'has "$(prog sam version)" 9.2.0 && has "$out" "Updated the local claude-exchange binary"'
 	out=$(as sam "$RELEASES/old/$NATIVE" deploy); rc=$?
-	check "an older release does not replace it" "$out" eval 'test $rc -ne 0 && has "$out" "has cx 9.2.0" && grep -q 9.2.0 "$B/bin/VERSION" && nas grep -q 9.2.0 "story/$CASE/bin/VERSION"'
-	out=$(cx sam doctor)
-	check "doctor finds the server" "$out" eval 'has "$out" "ok       server nas:story/$CASE ($METHOD, cx 9.2.0, 2 hosts)"'
-	out=$(CONFIG=$DOWN cx sam doctor)
+	check "an older release does not replace it" "$out" eval 'test $rc -ne 0 && has "$out" "has claude-exchange 9.2.0" && grep -q 9.2.0 "$B/bin/VERSION" && nas grep -q 9.2.0 "story/$CASE/bin/VERSION"'
+	out=$(prog sam doctor)
+	check "doctor finds the server" "$out" eval 'has "$out" "ok       server nas:story/$CASE ($METHOD, claude-exchange 9.2.0, 2 hosts)"'
+	out=$(CONFIG=$DOWN prog sam doctor)
 	check "doctor without the server" "$out" has "$out" "warning  server nas not reachable"
 
 	# A folder that is lost on the server is not taken for a deletion, although
 	# the first computer that syncs makes it again.
 	nas rm -r "story/$CASE/memory"
-	out=$(cx alex sync; cx sam sync; cx alex sync)
+	out=$(prog alex sync; prog sam sync; prog alex sync)
 	check "a folder lost on the server comes back" "$out" \
 		eval 'test -f "$A/memory/from-sam.md" && test -f "$B/memory/from-sam.md" && nas test -f "story/$CASE/memory/from-sam.md"'
 
@@ -231,7 +231,7 @@ two_computers() {
 	out=$(CONFIG=$DOWN as sam "$RELEASES/new/$NATIVE" install --remote none --no-scheduler); rc=$?
 	check "a computer stops using the server" "$out" \
 		eval 'test $rc -eq 0 && ! grep -q nas: "$DIR/$CASE/sam/config/config.json" && test -f "$B/memory/from-alex.md" && nas test -d "story/$CASE/hosts/$b"'
-	out=$(cx sam sync; cx sam search MARKER-alex-session; cx sam status)
+	out=$(prog sam sync; prog sam search MARKER-alex-session; prog sam status)
 	check "and works on without it" "$out" eval 'has "$out" "Synced $b" && has "$out" "MARKER-alex-session" && lacks "$out" "nas"'
 }
 
@@ -248,12 +248,12 @@ partition() {
 	# First only the folder, then the server too.
 	out=$(as alex "$RELEASES/old/$NATIVE" init --share "$P" --no-scheduler --host one); rc=$?
 	check "init in a folder" "$out" eval 'test $rc -eq 0 && lacks "$out" "server:"'
-	cx alex remember --name before --description x --type reference --body "older than the server" >/dev/null
+	prog alex remember --name before --description x --type reference --body "older than the server" >/dev/null
 	out=$(as alex "$P/bin/$NATIVE" init --remote "$T" --method "$METHOD" --no-scheduler); rc=$?
 	check "init on the server from an exchange that is there" "$out" \
 		eval 'test $rc -eq 0 && nas test -f "story/$CASE/memory/before.md" -a -f "story/$CASE/bin/$NATIVE"'
 	out=$(as sam "$P/bin/$NATIVE" install --no-scheduler --host two); rc=$?
-	check "install from the folder names the server" "$out" eval 'test $rc -eq 0 && has "$out" "cx install --remote $T"'
+	check "install from the folder names the server" "$out" eval 'test $rc -eq 0 && has "$out" "claude-exchange install --remote $T"'
 	out=$(as sam "$P/bin/$NATIVE" install --no-scheduler --remote "$T" --method "$METHOD"); rc=$?
 	check "the second host of the folder syncs with the server too" "$out" test $rc -eq 0
 	out=$(as kim "$RELEASES/old/$NATIVE" install --remote "$T" --method "$METHOD" --no-scheduler --host three); rc=$?
@@ -261,22 +261,22 @@ partition() {
 	check "the third host gets both mirrors" "$out" \
 		eval 'test $rc -eq 0 && test "$(name_of alex) $(name_of sam) $(name_of kim)" = "one two three" && test -f "$C/hosts/one/.mirror-id" -a -f "$C/hosts/two/.mirror-id" -a -f "$C/memory/before.md"'
 
-	cx kim remember --name from-kim --description x --type reference --body "x" >/dev/null
-	cx sam remember --name from-sam --description x --type reference --body "x" >/dev/null
-	cx kim sync >/dev/null
-	cx alex sync >"$DIR/$CASE/a.log" & cx sam sync >"$DIR/$CASE/b.log" & wait
+	prog kim remember --name from-kim --description x --type reference --body "x" >/dev/null
+	prog sam remember --name from-sam --description x --type reference --body "x" >/dev/null
+	prog kim sync >/dev/null
+	prog alex sync >"$DIR/$CASE/a.log" & prog sam sync >"$DIR/$CASE/b.log" & wait
 	out=$(cat "$DIR/$CASE/a.log" "$DIR/$CASE/b.log")
 	check "both hosts of the folder at the same moment" "$out" \
 		eval 'test -f "$P/memory/from-kim.md" && test -f "$P/hosts/three/.mirror-id" && nas test -f "story/$CASE/memory/from-sam.md"'
-	out=$(cx kim sync)
+	out=$(prog kim sync)
 	check "the third host has it all, without conflicts" "$out" \
 		eval 'test "$(shared "$P")" = "$(shared "$C")" && test ! -d "$P/.conflicts" && test ! -d "$C/.conflicts"'
 	rm "$C/memory/from-sam.md"
-	out=$(cx kim sync; cx sam sync)
+	out=$(prog kim sync; prog sam sync)
 	check "a deletion reaches the folder" "$out" eval 'test ! -e "$P/memory/from-sam.md" && test -n "$(find "$P/.remote-trash" -name from-sam.md)"'
 
-	out=$(as kim "$RELEASES/new/$NATIVE" deploy; cx alex sync; cx sam sync)
-	check "an update reaches both hosts of the folder" "$out" eval 'has "$(cx alex version)" 9.2.0 && has "$(cx sam version)" 9.2.0'
+	out=$(as kim "$RELEASES/new/$NATIVE" deploy; prog alex sync; prog sam sync)
+	check "an update reaches both hosts of the folder" "$out" eval 'has "$(prog alex version)" 9.2.0 && has "$(prog sam version)" 9.2.0'
 
 	# Another exchange must not be merged by accident.
 	out=$(as alex "$RELEASES/new/$NATIVE" init --share "$DIR/$CASE/shared/other" --no-scheduler); rc=$?
@@ -290,7 +290,7 @@ mistakes() {
 	nas mkdir -p story/used '&&' touch story/used/a-file
 	computer alex 6f0e2d3c-4b5a-4968-8776-655443322110
 	out=$(as alex "$RELEASES/old/$NATIVE" install --remote nas:story/none --no-scheduler); rc=$?
-	check "install without an exchange there" "$out" eval 'test $rc -ne 0 && has "$out" "cx init --remote" && test ! -e "$DIR/$CASE/alex/config/config.json"'
+	check "install without an exchange there" "$out" eval 'test $rc -ne 0 && has "$out" "claude-exchange init --remote" && test ! -e "$DIR/$CASE/alex/config/config.json"'
 	out=$(as alex "$RELEASES/old/$NATIVE" init --remote nas:story/used --no-scheduler); rc=$?
 	check "init in a folder that is in use" "$out" eval 'test $rc -ne 0 && has "$out" "not empty"'
 	out=$(as alex "$RELEASES/old/$NATIVE" init --remote nas:no/such/folder --no-scheduler); rc=$?

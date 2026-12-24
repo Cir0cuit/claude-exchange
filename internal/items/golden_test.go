@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// goldenDecisions is a decisions file in the form earlier versions of cx wrote it: every
+// goldenDecisions is a decisions file in the form earlier versions of claude-exchange wrote it: every
 // difference of goldenWorld, declined, with the ids and content hashes of
 // those versions. Ids and hashes must never change, or the decisions of
 // existing installs are lost. Do not write this file again to make a failing

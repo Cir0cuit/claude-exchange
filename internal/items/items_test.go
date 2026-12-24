@@ -33,15 +33,15 @@ func newFixture(t *testing.T) *fixture {
 		}
 	}
 	writeFile(t, filepath.Join(share, core.MarkerFile), "1")
-	t.Setenv("CX_HOME", filepath.Join(root, "home"))
-	t.Setenv("CX_CONFIG_DIR", filepath.Join(root, "config"))
-	t.Setenv("CX_STATE_DIR", filepath.Join(root, "state"))
-	t.Setenv("CX_SHARE", share)
-	t.Setenv("CX_HOST", "fedora")
-	t.Setenv("CX_CLAUDE_DIR", claude)
-	t.Setenv("CX_CLAUDE_JSON", filepath.Join(root, "home", ".claude.json"))
-	t.Setenv("CX_SCRATCH", filepath.Join(root, "scratch"))
-	t.Setenv("CX_NOW", "2026-12-19T10:00:00Z")
+	t.Setenv("CLAUDE_EXCHANGE_HOME", filepath.Join(root, "home"))
+	t.Setenv("CLAUDE_EXCHANGE_CONFIG_DIR", filepath.Join(root, "config"))
+	t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", filepath.Join(root, "state"))
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", share)
+	t.Setenv("CLAUDE_EXCHANGE_HOST", "fedora")
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_DIR", claude)
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_JSON", filepath.Join(root, "home", ".claude.json"))
+	t.Setenv("CLAUDE_EXCHANGE_SCRATCH", filepath.Join(root, "scratch"))
+	t.Setenv("CLAUDE_EXCHANGE_NOW", "2026-12-19T10:00:00Z")
 	// The fixtures name blocked things "suspect…".
 	writeFile(t, filepath.Join(share, core.SharedFile), `{"blocked": ["Suspect"]}`)
 	env, err := core.Load()
@@ -73,7 +73,7 @@ func (f *fixture) mirror(host, rel, content string) {
 	writeFile(f.t, filepath.Join(f.share, "hosts", host, "claude", filepath.FromSlash(rel)), content)
 }
 
-// hostInfo writes host's host.json on the share: what cx knows about the
+// hostInfo writes host's host.json on the share: what claude-exchange knows about the
 // OS, user and home of another host.
 func (f *fixture) hostInfo(name, osName, user, home string) core.HostInfo {
 	f.t.Helper()
@@ -199,7 +199,7 @@ func TestSettings(t *testing.T) {
       {"matcher": "Bash", "hooks": [{"type": "command", "command": "true"}]},
       {"matcher": "*", "hooks": [{"type": "command", "command": "python gate.py", "timeout": 600}]}
     ],
-    "SessionStart": [{"hooks": [{"type": "command", "command": "\"C:/Users/u/AppData/Local/claude-exchange/cx.exe\" hook session-start", "timeout": 15}]}]
+    "SessionStart": [{"hooks": [{"type": "command", "command": "\"C:/Users/u/AppData/Local/claude-exchange/claude-exchange.exe\" hook session-start", "timeout": 15}]}]
   },
   "statusLine": {"type": "command", "command": "bash ~/.claude/statusline.sh"},
   "permissions": {"allow": ["Bash(ls:*)"]},
@@ -232,7 +232,7 @@ func TestSettings(t *testing.T) {
 			case strings.HasPrefix(it.ID, "setting:hooks.SessionStart."):
 				own++
 				if it.Class != ClassToolInjected || disp(it) != "hidden made_by_tool" {
-					t.Errorf("cx's own hook class = %s, %s", it.Class, disp(it))
+					t.Errorf("claude-exchange's own hook class = %s, %s", it.Class, disp(it))
 				}
 			}
 			continue
@@ -463,7 +463,7 @@ func TestMCP(t *testing.T) {
 	f := newFixture(t)
 	writeFile(t, f.env.ClaudeJSON, `{"oauthAccount": {"emailAddress": "fake@example.invalid"},
   "mcpServers": {"same": {"type": "stdio", "command": "npx", "args": ["a"]}, "changed": {"command": "npx", "args": ["v1"]},
-                 "exchange": {"type": "stdio", "command": "/home/u/.local/share/claude-exchange/cx", "args": ["mcp"]}}}`)
+                 "exchange": {"type": "stdio", "command": "/home/u/.local/share/claude-exchange/claude-exchange", "args": ["mcp"]}}}`)
 	writeFile(t, filepath.Join(f.share, "hosts", "windows", "claude.json"), `{
   "mcpServers": {
     "same": {"args": ["a"], "command": "npx", "type": "stdio"},

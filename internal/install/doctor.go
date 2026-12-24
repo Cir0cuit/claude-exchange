@@ -57,15 +57,15 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 	if core.Exists(env.ConfigPath()) {
 		c.ok("config %s (host %s)", env.ConfigPath(), env.Host)
 		if env.Config.Host != "" && env.Config.Host != env.Host {
-			c.warn("CX_HOST=%s overrides the configured host %s", env.Host, env.Config.Host)
+			c.warn("CLAUDE_EXCHANGE_HOST=%s overrides the configured host %s", env.Host, env.Config.Host)
 		}
 	} else {
-		c.bad("no config file at "+env.ConfigPath(), "run cx install from <exchange>/bin")
+		c.bad("no config file at "+env.ConfigPath(), "run claude-exchange install from <exchange>/bin")
 	}
 	if v := os.Getenv("CLAUDE_CONFIG_DIR"); v != "" && !env.Isolated && !samePath(v, env.ClaudeDir) {
-		c.warn("CLAUDE_CONFIG_DIR=%s, but cx uses the Claude dir %s; set claude_dir in %s to the one Claude Code uses", v, env.ClaudeDir, env.ConfigPath())
+		c.warn("CLAUDE_CONFIG_DIR=%s, but claude-exchange uses the Claude dir %s; set claude_dir in %s to the one Claude Code uses", v, env.ClaudeDir, env.ConfigPath())
 	} else if env.ClaudeFromVar {
-		c.warn("the Claude dir %s comes from CLAUDE_CONFIG_DIR, which scheduled syncs do not see; run cx install again to record it in %s", env.ClaudeDir, env.ConfigPath())
+		c.warn("the Claude dir %s comes from CLAUDE_CONFIG_DIR, which scheduled syncs do not see; run claude-exchange install again to record it in %s", env.ClaudeDir, env.ConfigPath())
 	}
 
 	// Share.
@@ -74,7 +74,7 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 		c.bad("exchange not available: "+core.ShareReason(err),
 			"check the network and the server; if the server is gone for good, unmount the network drive and set share_root in "+env.ConfigPath())
 	} else if env.LocalCopyMissing() {
-		c.bad("exchange not available: "+core.ShareReason(err), "run cx sync")
+		c.bad("exchange not available: "+core.ShareReason(err), "run claude-exchange sync")
 	} else if err != nil {
 		c.bad("exchange not available: "+core.ShareReason(err),
 			"mount the drive or network folder it is on, or set share_root in "+env.ConfigPath())
@@ -98,17 +98,17 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 	if core.Exists(env.LocalBin) {
 		c.ok("program %s (running version %s)", env.LocalBin, core.Version)
 	} else {
-		c.bad("the program is not installed at "+env.LocalBin, "run cx install from <exchange>/bin")
+		c.bad("the program is not installed at "+env.LocalBin, "run claude-exchange install from <exchange>/bin")
 	}
 	if goos == "windows" && env.LocalBinW != "" && !core.Exists(env.LocalBinW) {
-		c.bad("the windowless program is not installed at "+env.LocalBinW, "run cx install from <exchange>/bin")
+		c.bad("the windowless program is not installed at "+env.LocalBinW, "run claude-exchange install from <exchange>/bin")
 	}
 	if shareOK {
 		if data, err := os.ReadFile(env.SharePath("bin", "VERSION")); err == nil {
 			if v := strings.TrimSpace(string(data)); v != "" && v != core.Version && !HasProgram(env) {
 				c.warn("the exchange has version %s, but no program for %s/%s, so this host stays at %s; deploy a complete release", v, goos, runtime.GOARCH, core.Version)
 			} else if v != "" && v != core.Version && !env.Config.UpdatesItself() {
-				c.warn("the exchange has version %s, this program is %s and does not update itself (self_update in %s); to update it, run cx install from %s", v, core.Version, env.ConfigPath(), env.SharePath("bin"))
+				c.warn("the exchange has version %s, this program is %s and does not update itself (self_update in %s); to update it, run claude-exchange install from %s", v, core.Version, env.ConfigPath(), env.SharePath("bin"))
 			} else if v != "" && v != core.Version {
 				c.warn("the exchange has version %s, this program is %s; the next session start or sync updates it", v, core.Version)
 			}
@@ -116,10 +116,16 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 	}
 
 	// Skill.
-	if core.Exists(filepath.Join(skillDir(env), "SKILL.md")) {
+	switch skillState(skillDir(env)) {
+	case mine:
 		c.ok("skill %s", skillDir(env))
-	} else {
-		c.bad("the exchange skill is not installed in "+skillDir(env), "run cx install again")
+	case foreign:
+		c.bad(skillDir(env)+" is not the skill of claude-exchange", "rename or move that folder, then run claude-exchange install again")
+	default:
+		c.bad("the skill is not installed in "+skillDir(env), "run claude-exchange install again")
+	}
+	if skillState(formerSkillDir(env)) == mine {
+		c.warn("the skill is also installed under its former name in %s; run claude-exchange install again", formerSkillDir(env))
 	}
 
 	// Hooks.
@@ -127,26 +133,32 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 	found, err := hooksInstalled(env.ClaudeDir, env.LocalBin, goos)
 	switch {
 	case err != nil:
-		c.bad(fmt.Sprintf("cannot read the hooks in %s: %v", settings, err), "fix the file, then run cx install again")
+		c.bad(fmt.Sprintf("cannot read the hooks in %s: %v", settings, err), "fix the file, then run claude-exchange install again")
 	default:
 		for _, he := range hookEvents {
 			if found[he.event] {
 				c.ok("%s hook in %s", he.event, settings)
 			} else {
-				c.bad(fmt.Sprintf("no %s hook for %s in %s", he.event, env.LocalBin, settings), "run cx install again")
+				c.bad(fmt.Sprintf("no %s hook for %s in %s", he.event, env.LocalBin, settings), "run claude-exchange install again")
 			}
 		}
 	}
 
 	// MCP registration.
-	if ok, err := mcpRegistered(env.ClaudeJSON, env.LocalBin); ok {
+	servers, err := readServers(env.ClaudeJSON)
+	if state, current := serverState(servers, mcpName, env); current {
 		c.ok("MCP server %q registered at user scope", mcpName)
+	} else if state == foreign {
+		c.bad(fmt.Sprintf("another MCP server is registered as %q", mcpName), foreignMCPFix(env, goos))
 	} else {
 		what := fmt.Sprintf("MCP server %q is not registered at user scope with %s", mcpName, env.LocalBin)
 		if err != nil {
 			what += fmt.Sprintf(" (cannot read %s: %v)", env.ClaudeJSON, err)
 		}
-		c.bad(what, "run cx install again, or: "+manualMCPCommand(env, goos))
+		c.bad(what, "run claude-exchange install again, or: "+manualMCPCommand(env, goos))
+	}
+	if state, _ := serverState(servers, formerMCPName, env); state == mine {
+		c.warn("the MCP server is also registered under its former name %q; run claude-exchange install again", formerMCPName)
 	}
 	if note := claudeJSONMismatch(env); note != "" {
 		c.warn("%s", note)
@@ -158,7 +170,7 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 	// Last sync.
 	if shareOK {
 		if h, err := core.ReadHostInfo(filepath.Join(env.HostDir(env.Host), "host.json")); err != nil || h.LastSync.IsZero() {
-			c.bad("this host has never synced to the exchange", "run cx sync")
+			c.bad("this host has never synced to the exchange", "run claude-exchange sync")
 		} else if age := env.Now().Sub(h.LastSync); age > staleSync {
 			c.warn("last sync %s ago (%s)", age.Round(time.Minute), core.FormatTime(h.LastSync))
 		} else {
@@ -203,9 +215,9 @@ func doctorServer(env *core.Env, c *checker) {
 	case err != nil:
 		c.bad(err.Error(), "see the message; test the connection with: ssh "+target.Login())
 	default:
-		c.ok("server %s (%s, cx %s, %d hosts)", target, info.Method, orNone(info.Version), len(info.Hosts))
+		c.ok("server %s (%s, claude-exchange %s, %d hosts)", target, info.Method, orNone(info.Version), len(info.Hosts))
 		if synced && last.LastError != "" {
-			c.warn("the last sync with it failed: %s; run cx sync", last.Problem())
+			c.warn("the last sync with it failed: %s; run claude-exchange sync", last.Problem())
 		}
 		if info.Free >= 0 && info.Free < lowSpace {
 			c.warn("only %s free on the server %s", core.HumanSize(info.Free), target.Host)
@@ -219,14 +231,14 @@ func doctorServer(env *core.Env, c *checker) {
 	}
 	switch {
 	case !synced || last.LastSuccess.IsZero():
-		c.warn("this host was never synced with the server %s; run cx sync", target.Host)
+		c.warn("this host was never synced with the server %s; run claude-exchange sync", target.Host)
 	case env.Now().Sub(last.LastSuccess) > staleSync:
 		c.warn("last sync with the server %s: %s", target.Host, core.FormatTime(last.LastSuccess))
 	default:
 		c.ok("last sync with the server %s: %s", target.Host, core.FormatTime(last.LastSuccess))
 	}
 	if n := len(last.Conflicts); n > 0 {
-		c.warn("%s on two hosts at once; the other version is in %s; the skill /exchange settles that", plural(n, "file was changed", "files were changed"), env.SharePath(".conflicts"))
+		c.warn("%s on two hosts at once; the other version is in %s; the skill /claude-exchange settles that", plural(n, "file was changed", "files were changed"), env.SharePath(".conflicts"))
 	}
 	for _, n := range last.Notes {
 		c.warn("%s", n)
@@ -252,7 +264,7 @@ func doctorShared(env *core.Env, c *checker) {
 }
 
 // sameUnit compares two unit files without their descriptions, whose
-// wording differs between versions of cx.
+// wording differs between versions of claude-exchange.
 func sameUnit(a, b string) bool {
 	plain := func(s string) string {
 		var out []string
@@ -270,15 +282,17 @@ func doctorScheduler(env *core.Env, c *checker, run Runner, goos string) {
 	if goos == "windows" {
 		out, err := run("schtasks", schtasksQueryXMLArgs()...)
 		if err != nil {
-			c.warn("no scheduled task %s, so nothing syncs between sessions; run cx install again (the session hooks still sync)", taskName)
+			c.warn("no scheduled task %s, so nothing syncs between sessions; run claude-exchange install again (the session hooks still sync)", taskName)
 			return
 		}
 		onBattery, rightProgram := taskRunsOnBattery(out, env.LocalBinW)
 		switch {
+		case taskState(run, env) == foreign:
+			c.bad("the scheduled task "+taskName+" does not run claude-exchange", "rename or delete that task, then run claude-exchange install again")
 		case !rightProgram:
-			c.bad("the scheduled task "+taskName+" does not run "+env.LocalBinW, "run cx install again")
+			c.bad("the scheduled task "+taskName+" does not run "+env.LocalBinW, "run claude-exchange install again")
 		case !onBattery:
-			c.bad("the scheduled task "+taskName+" runs only on mains power", "run cx install again")
+			c.bad("the scheduled task "+taskName+" runs only on mains power", "run claude-exchange install again")
 		default:
 			c.ok("scheduled task %s (every 15 minutes, also on battery)", taskName)
 		}
@@ -289,6 +303,10 @@ func doctorScheduler(env *core.Env, c *checker, run Runner, goos string) {
 		return
 	}
 	dir := systemdUnitDir(env)
+	if other := foreignUnits(dir, env); len(other) > 0 {
+		c.bad(notOurUnits(other, dir), "rename or remove what is in the way, then run claude-exchange install again")
+		return
+	}
 	units := systemdUnits(env.LocalBin)
 	var missing, outdated []string
 	for _, name := range unitOrder {
@@ -302,13 +320,13 @@ func doctorScheduler(env *core.Env, c *checker, run Runner, goos string) {
 	}
 	switch {
 	case len(missing) == len(unitOrder):
-		c.warn("no periodic sync installed (installed with --no-scheduler?); the session hooks still sync. cx install adds it")
+		c.warn("no periodic sync installed (installed with --no-scheduler?); the session hooks still sync. claude-exchange install adds it")
 		return
 	case len(missing) > 0:
-		c.bad("missing "+strings.Join(missing, ", ")+" in "+dir, "run cx install again")
+		c.bad("missing "+strings.Join(missing, ", ")+" in "+dir, "run claude-exchange install again")
 		return
 	case len(outdated) > 0:
-		c.bad(strings.Join(outdated, ", ")+" in "+dir+" differ from what cx install writes", "run cx install again")
+		c.bad(strings.Join(outdated, ", ")+" in "+dir+" differ from what claude-exchange install writes", "run claude-exchange install again")
 		return
 	}
 	for _, unit := range []string{unitTimer, unitFinal} {

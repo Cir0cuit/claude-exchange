@@ -31,7 +31,7 @@ func TestToolSections(t *testing.T) {
 
 // Nothing is blocked without exchange.json or with a broken one, and what
 // was noted as seen while it was blocked is a choice again once it is not:
-// also when an earlier cx, with a list of its own, wrote that mark.
+// also when an earlier claude-exchange, with a list of its own, wrote that mark.
 func TestBlockedComesFromTheExchange(t *testing.T) {
 	w := newWorld(t)
 	w.skill("windows", "suspect-x", "Helps.", nil)

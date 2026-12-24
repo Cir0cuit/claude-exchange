@@ -52,7 +52,7 @@ func (in *installer) setServer() error {
 		return in.env.RemoteErr
 	}
 	if in.env.Remote.Target.String() != c.Target {
-		return fmt.Errorf("the variable CX_REMOTE is set to %q and overrides the server %s; unset it and try again", os.Getenv("CX_REMOTE"), c.Target)
+		return fmt.Errorf("the variable CLAUDE_EXCHANGE_REMOTE is set to %q and overrides the server %s; unset it and try again", os.Getenv("CLAUDE_EXCHANGE_REMOTE"), c.Target)
 	}
 	return nil
 }
@@ -80,7 +80,7 @@ func (in *installer) dropServer() error {
 	in.env.Config.Remote = nil
 	in.env.ResolveRemote()
 	if in.env.HasRemote() || in.env.RemoteErr != nil {
-		return fmt.Errorf("the variable CX_REMOTE is set to %q; unset it and try again", os.Getenv("CX_REMOTE"))
+		return fmt.Errorf("the variable CLAUDE_EXCHANGE_REMOTE is set to %q; unset it and try again", os.Getenv("CLAUDE_EXCHANGE_REMOTE"))
 	}
 	if was == nil {
 		in.step("server", "this host uses none")
@@ -148,7 +148,7 @@ func (in *installer) stepExchange() {
 		return
 	}
 	for _, t := range remote.KnownTargets(in.env.ShareRoot) {
-		in.step("server", "this exchange is synced with %s from another host, or was; to do that from this host too, run cx install --remote %s", t, core.ShellWord(t))
+		in.step("server", "this exchange is synced with %s from another host, or was; to do that from this host too, run claude-exchange install --remote %s", t, core.ShellWord(t))
 	}
 }
 
@@ -200,7 +200,7 @@ func withFix(err error) error {
 	return err
 }
 
-// createWithServer runs the first steps of "cx init --remote": an exchange on
+// createWithServer runs the first steps of "claude-exchange init --remote": an exchange on
 // the server and its folder on this side. One that exists on either side is
 // joined.
 func (in *installer) createWithServer() error {
@@ -318,7 +318,7 @@ func checkServerVersion(env *core.Env, version string) error {
 	if err != nil || !remote.Older(version, info.Version) {
 		return nil // a server that does not answer now is told by sendDeploy
 	}
-	return fmt.Errorf("the server %s has cx %s, and the next sync would bring that back, so cx %s was not deployed; to go back to an older program, build it under a higher version number",
+	return fmt.Errorf("the server %s has claude-exchange %s, and the next sync would bring that back, so claude-exchange %s was not deployed; to go back to an older program, build it under a higher version number",
 		env.Remote.Target.Host, info.Version, version)
 }
 
@@ -343,9 +343,9 @@ func sendDeploy(env *core.Env, version string, w io.Writer) bool {
 	case res.Version == version:
 		return true
 	case res.Err != nil || res.Busy || res.Held != "":
-		step("cx %s goes there with the next sync that works", version)
+		step("claude-exchange %s goes there with the next sync that works", version)
 	default:
-		step("%s keeps cx %s", env.Remote.Target.Host, res.Version)
+		step("%s keeps claude-exchange %s", env.Remote.Target.Host, res.Version)
 	}
 	return false
 }

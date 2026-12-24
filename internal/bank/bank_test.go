@@ -12,7 +12,7 @@ import (
 
 const testNow = "2026-12-19T10:00:00Z"
 
-// newShare isolates every CX_* path in temp dirs and returns a share root
+// newShare isolates every CLAUDE_EXCHANGE_* path in temp dirs and returns a share root
 // with its marker.
 func newShare(t *testing.T) string {
 	t.Helper()
@@ -28,13 +28,13 @@ func newShare(t *testing.T) string {
 		t.Fatal(err)
 	}
 	home := filepath.Join(base, "home")
-	t.Setenv("CX_HOME", home)
-	t.Setenv("CX_CONFIG_DIR", filepath.Join(home, "config"))
-	t.Setenv("CX_STATE_DIR", filepath.Join(home, "state"))
-	t.Setenv("CX_CLAUDE_DIR", filepath.Join(home, "claude"))
-	t.Setenv("CX_CLAUDE_JSON", filepath.Join(home, "claude.json"))
-	t.Setenv("CX_SCRATCH", filepath.Join(home, "scratch"))
-	t.Setenv("CX_SHARE", share)
+	t.Setenv("CLAUDE_EXCHANGE_HOME", home)
+	t.Setenv("CLAUDE_EXCHANGE_CONFIG_DIR", filepath.Join(home, "config"))
+	t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", filepath.Join(home, "state"))
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_DIR", filepath.Join(home, "claude"))
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_JSON", filepath.Join(home, "claude.json"))
+	t.Setenv("CLAUDE_EXCHANGE_SCRATCH", filepath.Join(home, "scratch"))
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", share)
 	return share
 }
 
@@ -42,8 +42,8 @@ func newShare(t *testing.T) string {
 // by newShare.
 func envAs(t *testing.T, host, now string) *core.Env {
 	t.Helper()
-	t.Setenv("CX_HOST", host)
-	t.Setenv("CX_NOW", now)
+	t.Setenv("CLAUDE_EXCHANGE_HOST", host)
+	t.Setenv("CLAUDE_EXCHANGE_NOW", now)
 	env, err := core.Load()
 	if err != nil {
 		t.Fatalf("core.Load: %v", err)
@@ -92,7 +92,7 @@ func wantErr(t *testing.T, err error, substr string) {
 func TestShareUnavailable(t *testing.T) {
 	newShare(t)
 	noMarker := t.TempDir()
-	t.Setenv("CX_SHARE", noMarker)
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", noMarker)
 	env := envAsAllowMissing(t)
 	src := filepath.Join(t.TempDir(), "f.txt")
 	writeFile(t, src, "x")
@@ -134,8 +134,8 @@ func TestShareUnavailable(t *testing.T) {
 
 func envAsAllowMissing(t *testing.T) *core.Env {
 	t.Helper()
-	t.Setenv("CX_HOST", "fedora")
-	t.Setenv("CX_NOW", testNow)
+	t.Setenv("CLAUDE_EXCHANGE_HOST", "fedora")
+	t.Setenv("CLAUDE_EXCHANGE_NOW", testNow)
 	env, err := core.Load()
 	if err != nil {
 		t.Fatalf("core.Load: %v", err)

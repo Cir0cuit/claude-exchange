@@ -26,7 +26,7 @@ func TestTakeOverShutsOutTheFormerOwner(t *testing.T) {
 
 	one, two := f.state, filepath.Join(f.root, "state-two")
 	mkdir(t, two)
-	t.Setenv("CX_STATE_DIR", two)
+	t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", two)
 	write(t, filepath.Join(f.claude, "CLAUDE.md"), "the rules of two")
 	f.run(t, Options{TakeOver: true})
 	second, _ := f.id(t)
@@ -38,9 +38,9 @@ func TestTakeOverShutsOutTheFormerOwner(t *testing.T) {
 	}
 	f.run(t, Options{})
 
-	t.Setenv("CX_STATE_DIR", one)
+	t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", one)
 	write(t, filepath.Join(f.claude, "CLAUDE.md"), "rules of one again")
-	if _, err := Run(f.env(t), Options{}); err == nil || !strings.Contains(err.Error(), "cx install --host NAME") {
+	if _, err := Run(f.env(t), Options{}); err == nil || !strings.Contains(err.Error(), "claude-exchange install --host NAME") {
 		t.Errorf("the former owner got %v, want a refusal", err)
 	}
 	if got := read(t, f.mirrored("claude/CLAUDE.md")); got != "the rules of two" {
@@ -55,16 +55,16 @@ func TestCopiedHome(t *testing.T) {
 	rules := filepath.Join(f.claude, "CLAUDE.md")
 	at := func(state, now, text string, opts Options) error {
 		t.Helper()
-		t.Setenv("CX_STATE_DIR", state)
-		t.Setenv("CX_NOW", "2026-12-19T"+now+":00Z")
+		t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", state)
+		t.Setenv("CLAUDE_EXCHANGE_NOW", "2026-12-19T"+now+":00Z")
 		write(t, rules, text)
 		_, err := Run(f.env(t), opts)
 		return err
 	}
 	refused := func(err error) {
 		t.Helper()
-		if err == nil || !strings.Contains(err.Error(), "copy") || !strings.Contains(err.Error(), "cx install --host NAME") ||
-			!strings.Contains(err.Error(), "cx install --host "+testHost) {
+		if err == nil || !strings.Contains(err.Error(), "copy") || !strings.Contains(err.Error(), "claude-exchange install --host NAME") ||
+			!strings.Contains(err.Error(), "claude-exchange install --host "+testHost) {
 			t.Errorf("got %v, want a refusal", err)
 		}
 	}
@@ -111,7 +111,7 @@ func TestStoppedWhileFinishing(t *testing.T) {
 	rules, manifestFile := filepath.Join(f.claude, "CLAUDE.md"), filepath.Join(f.state, "manifest.json")
 	run := func(now, text string) {
 		t.Helper()
-		t.Setenv("CX_NOW", "2026-12-19T"+now+":00Z")
+		t.Setenv("CLAUDE_EXCHANGE_NOW", "2026-12-19T"+now+":00Z")
 		write(t, rules, text)
 		f.run(t, Options{})
 	}

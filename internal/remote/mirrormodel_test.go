@@ -29,7 +29,7 @@ func mirrorOf(env *core.Env) func() error {
 }
 
 func TestMirrorChild(t *testing.T) {
-	v := os.Getenv("CX_MODEL_MIRROR_CHILD")
+	v := os.Getenv("CLAUDE_EXCHANGE_MODEL_MIRROR_CHILD")
 	if v == "" {
 		t.Skip("started by TestMirrorModel")
 	}
@@ -138,13 +138,13 @@ func (m *mworld) msync(c *mcomp, h string, hook func(int, bool) error) Result {
 	// A host that lost its state, and then meets a still older mirror of its
 	// own, cannot prove that it is its own. The user does what the message
 	// says.
-	if strings.Contains(told, "take the name over with cx install --host "+h) && !m.shared(h) {
+	if strings.Contains(told, "take the name over with claude-exchange install --host "+h) && !m.shared(h) {
 		res, _ = sync(true)
 	}
 	return res
 }
 
-// take is "cx install --host" by the user.
+// take is "claude-exchange install --host" by the user.
 func (m *mworld) take(c *mcomp, h string) {
 	env := menv(m.root, c.base, h, c.share)
 	c.run.hook, c.run.n = nil, 0
@@ -238,7 +238,7 @@ func (m *mworld) mstep() {
 		m.agelocks(c)
 	case k < 84:
 		cmd := exec.Command(os.Args[0], "-test.run=^TestMirrorChild$")
-		cmd.Env = append(os.Environ(), "CX_MODEL_MIRROR_CHILD="+strings.Join([]string{m.root, c.base, h, c.share, fmt.Sprint(c.rsync), fmt.Sprint(batchFiles)}, "|"))
+		cmd.Env = append(os.Environ(), "CLAUDE_EXCHANGE_MODEL_MIRROR_CHILD="+strings.Join([]string{m.root, c.base, h, c.share, fmt.Sprint(c.rsync), fmt.Sprint(batchFiles)}, "|"))
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		before := m.knows()
 		cmd.Start()

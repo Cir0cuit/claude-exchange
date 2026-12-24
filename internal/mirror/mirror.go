@@ -1,6 +1,6 @@
 // Package mirror copies this host's Claude data one way onto the share
 // (DESIGN §3): the Claude dir, a filtered .claude.json, project instruction
-// files, session scratch folders and cx's own state, under hosts/<host>/.
+// files, session scratch folders and claude-exchange's own state, under hosts/<host>/.
 package mirror
 
 import (
@@ -43,7 +43,7 @@ type Options struct {
 	// the share nor in the state dir.
 	DryRun bool
 	// TakeOver mirrors into hosts/<host>/ even when its host.json describes
-	// another install (cx install --host NAME given explicitly).
+	// another install (claude-exchange install --host NAME given explicitly).
 	TakeOver bool
 }
 
@@ -70,7 +70,7 @@ const (
 	maxEarlier      = 20
 	maxWritten      = 2000
 	// verifyEvery is how often a run compares against the share itself even
-	// when the manifest is trusted, to repair a share damaged behind cx's
+	// when the manifest is trusted, to repair a share damaged behind claude-exchange's
 	// back (chkdsk after an unclean shutdown).
 	verifyEvery = 24 * time.Hour
 	// renewWait is how long Renew waits for a mirror run to end.
@@ -121,7 +121,7 @@ type run struct {
 	behind bool
 	gen    int64 // generation on the share at the start of the run
 	// ownDir is true when hosts/<host>/host.json positively describes this
-	// install, so files there that cx does not mirror may be cleaned up.
+	// install, so files there that claude-exchange does not mirror may be cleaned up.
 	ownDir  bool
 	changed bool             // something on the share was written or deleted
 	old     map[string]entry // previous manifest, empty when not trusted as ours
@@ -251,7 +251,7 @@ func LastRun(stateDir string) time.Time {
 
 // checkOwner refuses to write into a host folder whose host.json describes
 // another install, unless the manifest proves the folder is ours or the
-// caller takes the name over. A wrong host name in config.json or CX_HOST
+// caller takes the name over. A wrong host name in config.json or CLAUDE_EXCHANGE_HOST
 // would otherwise overwrite another host's mirror. A folder that looks like
 // ours but has a mirror id that this install never used was taken over by
 // another computer of the same kind.
@@ -273,7 +273,7 @@ func (r *run) checkOwner() error {
 		reason = "it was set up again or taken over since this host last synced"
 	}
 	return fmt.Errorf("the exchange folder %s belongs to another install, %s (%s), so this host must not mirror into it; "+
-		"give this host its own name with cx install --host NAME, or take the name over with cx install --host %s",
+		"give this host its own name with claude-exchange install --host NAME, or take the name over with claude-exchange install --host %s",
 		r.hostDir, theirs.Describe(), reason, r.env.Host)
 }
 
@@ -729,9 +729,9 @@ func (r *run) deleteVanished() {
 }
 
 // sweep runs when the share itself is compared (verify, first run, share
-// changed behind cx's back). It removes temp files left by an interrupted
+// changed behind claude-exchange's back). It removes temp files left by an interrupted
 // copy and, on the first run into a folder or when the share went back in
-// time, files that cx would not mirror: files the skip list excludes (account
+// time, files that claude-exchange would not mirror: files the skip list excludes (account
 // data, backups, credentials) and, when host.json proves the folder is this
 // install's, files whose source is gone. Only this host's own folder is
 // touched.

@@ -20,7 +20,7 @@ func runInstall(t *testing.T, te *testEnv, f *fakeRunner, opts Options) (string,
 	t.Helper()
 	opts.run = f.run
 	if opts.exe == "" {
-		opts.exe = filepath.Join(te.share, "bin", "cx-linux-amd64")
+		opts.exe = filepath.Join(te.share, "bin", "claude-exchange-linux-amd64")
 	}
 	if opts.goos == "" {
 		opts.goos = "linux"
@@ -139,7 +139,7 @@ func TestDefaultHostNames(t *testing.T) {
 	for _, name := range names {
 		writeHostJSON(t, te, name, mine)
 	}
-	picks(names[0]+"-2 (", "take it back with: cx install --host "+names[0]+")")
+	picks(names[0]+"-2 (", "take it back with: claude-exchange install --host "+names[0]+")")
 	writeFile(t, filepath.Join(te.share, "hosts", names[0]+"-2", "claude", "x"), "of a broken transfer")
 	picks(names[0] + "-3 (")
 
@@ -155,13 +155,13 @@ func TestDefaultHostNames(t *testing.T) {
 }
 
 func TestSystemdUnits(t *testing.T) {
-	units := systemdUnits("/home/u/.local/share/claude-exchange/cx")
+	units := systemdUnits("/home/u/.local/share/claude-exchange/claude-exchange")
 	want := map[string][]string{
-		unitSync: {"Type=oneshot", "ExecStart=/home/u/.local/share/claude-exchange/cx sync --quiet",
+		unitSync: {"Type=oneshot", "ExecStart=/home/u/.local/share/claude-exchange/claude-exchange sync --quiet",
 			"Nice=10", "IOSchedulingClass=idle"},
 		unitTimer: {"OnStartupSec=2min", "OnUnitActiveSec=15min", "AccuracySec=1min", "WantedBy=timers.target"},
 		unitFinal: {"Type=oneshot", "RemainAfterExit=yes", "ExecStart=/bin/true",
-			"ExecStop=/home/u/.local/share/claude-exchange/cx sync --quiet --wait", "TimeoutStopSec=60", "WantedBy=default.target"},
+			"ExecStop=/home/u/.local/share/claude-exchange/claude-exchange sync --quiet --wait", "TimeoutStopSec=60", "WantedBy=default.target"},
 	}
 	for name, lines := range want {
 		got := strings.Split(units[name], "\n")
@@ -174,8 +174,8 @@ func TestSystemdUnits(t *testing.T) {
 	if len(units) != 3 {
 		t.Errorf("want 3 units, got %d", len(units))
 	}
-	spaced := systemdUnits("/home/a b/cx")[unitSync]
-	if !strings.Contains(spaced, `ExecStart="/home/a b/cx" sync --quiet`) {
+	spaced := systemdUnits("/home/a b/claude-exchange")[unitSync]
+	if !strings.Contains(spaced, `ExecStart="/home/a b/claude-exchange" sync --quiet`) {
 		t.Errorf("path with a space not quoted:\n%s", spaced)
 	}
 }
@@ -200,8 +200,8 @@ func TestSchtasksArgs(t *testing.T) {
 // The task must also run on battery: schtasks /SC MINUTE would create one
 // that runs only on mains power.
 func TestTaskXML(t *testing.T) {
-	cxw := `C:\Users\A & B\AppData\Local\claude-exchange\cxw.exe`
-	data := taskXML(cxw, testNow, false)
+	program := `C:\Users\A & B\AppData\Local\claude-exchange\claude-exchangew.exe`
+	data := taskXML(program, testNow, false)
 	if data[0] != 0xFF || data[1] != 0xFE || len(data)%2 != 0 {
 		t.Fatal("not UTF-16LE with a byte order mark")
 	}
@@ -228,40 +228,40 @@ func TestTaskXML(t *testing.T) {
 	must(t, xml.Unmarshal([]byte(body), &task))
 	if task.Settings.DisallowStartIfOnBatteries != "false" || task.Settings.StopIfGoingOnBatteries != "false" ||
 		task.Settings.ExecutionTimeLimit != "PT10M" || task.Triggers.TimeTrigger.Repetition.Interval != "PT15M" ||
-		task.Actions.Exec.Command != cxw || task.Actions.Exec.Arguments != "sync --quiet" {
+		task.Actions.Exec.Command != program || task.Actions.Exec.Arguments != "sync --quiet" {
 		t.Fatalf("task: %+v", task)
 	}
-	onBattery, right := taskRunsOnBattery(string(data), cxw)
+	onBattery, right := taskRunsOnBattery(string(data), program)
 	if !onBattery || !right {
 		t.Errorf("taskRunsOnBattery(own XML) = %v, %v", onBattery, right)
 	}
-	if server := strings.ReplaceAll(string(taskXML(cxw, testNow, true)), "\x00", ""); !strings.Contains(server, "<ExecutionTimeLimit>PT6H<") {
+	if server := strings.ReplaceAll(string(taskXML(program, testNow, true)), "\x00", ""); !strings.Contains(server, "<ExecutionTimeLimit>PT6H<") {
 		t.Error("with a server the task has too little time for a slow line")
 	}
-	if ob, _ := taskRunsOnBattery("<DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries>", cxw); ob {
+	if ob, _ := taskRunsOnBattery("<DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries>", program); ob {
 		t.Error("an AC-only task counts as running on battery")
 	}
 }
 
 func TestMCPArgs(t *testing.T) {
-	args := mcpAddArgs(`C:\x\cx.exe`)
-	if strings.Join(args[:5], " ") != "mcp add-json --scope user exchange" {
+	args := mcpAddArgs(`C:\x\claude-exchange.exe`)
+	if strings.Join(args[:5], " ") != "mcp add-json --scope user claude-exchange" {
 		t.Fatalf("args %q", args)
 	}
 	var def map[string]any
 	must(t, json.Unmarshal([]byte(args[5]), &def))
-	if def["type"] != "stdio" || def["command"] != `C:\x\cx.exe` || def["args"].([]any)[0] != "mcp" {
+	if def["type"] != "stdio" || def["command"] != `C:\x\claude-exchange.exe` || def["args"].([]any)[0] != "mcp" {
 		t.Fatalf("definition %s", args[5])
 	}
-	if got := manualCommand(mcpAddArgs("/a/cx")); got != `claude mcp add-json --scope user exchange '{"type":"stdio","command":"/a/cx","args":["mcp"]}'` {
+	if got := manualCommand(mcpAddArgs("/a/claude-exchange")); got != `claude mcp add-json --scope user claude-exchange '{"type":"stdio","command":"/a/claude-exchange","args":["mcp"]}'` {
 		t.Fatalf("manual command %s", got)
 	}
-	if got := manualCommand(mcpAddArgs("/home/o'brien/cx")); !strings.Contains(got, `/home/o'\''brien/cx`) {
+	if got := manualCommand(mcpAddArgs("/home/o'brien/claude-exchange")); !strings.Contains(got, `/home/o'\''brien/claude-exchange`) {
 		t.Errorf("manual command with an apostrophe: %s", got)
 	}
-	env := &core.Env{Home: `C:\Users\A B`, ClaudeDir: `C:\Users\A B\.claude`, LocalBin: `C:\Users\A B\AppData\Local\claude-exchange\cx.exe`}
+	env := &core.Env{Home: `C:\Users\A B`, ClaudeDir: `C:\Users\A B\.claude`, LocalBin: `C:\Users\A B\AppData\Local\claude-exchange\claude-exchange.exe`}
 	win := manualMCPCommand(env, "windows")
-	want := `claude mcp add-json --scope user exchange "{\"type\":\"stdio\",\"command\":\"C:/Users/A B/AppData/Local/claude-exchange/cx.exe\",\"args\":[\"mcp\"]}"`
+	want := `claude mcp add-json --scope user claude-exchange "{\"type\":\"stdio\",\"command\":\"C:/Users/A B/AppData/Local/claude-exchange/claude-exchange.exe\",\"args\":[\"mcp\"]}"`
 	if line, _, _ := strings.Cut(win, "\n"); line != want || !strings.Contains(win, "--%") {
 		t.Fatalf("windows manual command:\n%s\nwant first line\n%s", win, want)
 	}
@@ -271,7 +271,8 @@ func TestInstallAndUninstall(t *testing.T) {
 	te := newTestEnv(t)
 	te.fakeClaude(t)
 	writeFile(t, filepath.Join(te.claudeDir, "settings.json"), windowsSettings)
-	writeFile(t, filepath.Join(te.claudeDir, "skills", "exchange", "stale.md"), "old")
+	writeFile(t, filepath.Join(te.claudeDir, "skills", "claude-exchange", "SKILL.md"), skillText("v1"))
+	writeFile(t, filepath.Join(te.claudeDir, "skills", "claude-exchange", "stale.md"), "old")
 	f := newFakeRunner()
 	statusCalled := false
 	out, err := runInstall(t, te, f, Options{Status: func(env *core.Env) string {
@@ -295,8 +296,8 @@ func TestInstallAndUninstall(t *testing.T) {
 	if st, _ := os.Stat(env.LocalBin); runtime.GOOS != "windows" && st.Mode().Perm() != 0o755 {
 		t.Errorf("binary mode %v", st.Mode())
 	}
-	if readFile(t, filepath.Join(te.claudeDir, "skills", "exchange", "ref", "notes.md")) != "notes\n" ||
-		fileExists(filepath.Join(te.claudeDir, "skills", "exchange", "stale.md")) {
+	if readFile(t, filepath.Join(te.claudeDir, "skills", "claude-exchange", "ref", "notes.md")) != "notes\n" ||
+		fileExists(filepath.Join(te.claudeDir, "skills", "claude-exchange", "stale.md")) {
 		t.Error("skill not mirrored exactly")
 	}
 	// Hooks.
@@ -305,8 +306,9 @@ func TestInstallAndUninstall(t *testing.T) {
 	if !found["SessionStart"] || !found["SessionEnd"] {
 		t.Errorf("hooks: %v", found)
 	}
-	// MCP through the CLI, never by editing .claude.json.
-	if f.called("claude mcp remove --scope user exchange") != 1 || f.called("claude mcp add-json --scope user exchange") != 1 {
+	// MCP through the CLI, never by editing .claude.json. Nothing was
+	// registered, so nothing is removed.
+	if f.called("claude mcp remove") != 0 || f.called("claude mcp add-json --scope user claude-exchange") != 1 {
 		t.Errorf("claude calls: %q", f.calls)
 	}
 	if fileExists(te.claudeJSON) {
@@ -350,7 +352,7 @@ func TestInstallAndUninstall(t *testing.T) {
 	}
 
 	// Doctor is happy once .claude.json has the server (as the CLI would write it).
-	writeFile(t, te.claudeJSON, `{"mcpServers":{"exchange":{"type":"stdio","command":"`+filepath.ToSlash(env.LocalBin)+`","args":["mcp"]}}}`)
+	writeFile(t, te.claudeJSON, `{"mcpServers":{"claude-exchange":{"type":"stdio","command":"`+filepath.ToSlash(env.LocalBin)+`","args":["mcp"]}}}`)
 	var doc bytes.Buffer
 	if err := doctor(te.load(t), &doc, newFakeRunner().run, "linux"); err != nil {
 		t.Fatalf("doctor after install: %v\n%s", err, doc.String())
@@ -367,7 +369,7 @@ func TestInstallAndUninstall(t *testing.T) {
 	if readFile(t, filepath.Join(te.claudeDir, "settings.json")) != windowsSettings {
 		t.Error("uninstall did not restore settings.json")
 	}
-	for _, p := range []string{env.LocalBin, filepath.Join(te.claudeDir, "skills", "exchange"), filepath.Join(unitDir, unitTimer)} {
+	for _, p := range []string{env.LocalBin, filepath.Join(te.claudeDir, "skills", "claude-exchange"), filepath.Join(unitDir, unitTimer)} {
 		if fileExists(p) {
 			t.Errorf("%s still there", p)
 		}
@@ -375,7 +377,7 @@ func TestInstallAndUninstall(t *testing.T) {
 	if !fileExists(filepath.Join(te.configDir, "config.json")) || !fileExists(filepath.Join(te.share, core.MarkerFile)) {
 		t.Error("uninstall removed config or share")
 	}
-	if f3.called("claude mcp remove --scope user exchange") != 1 || f3.called("systemctl --user disable --now") != 1 {
+	if f3.called("claude mcp remove --scope user claude-exchange") != 1 || f3.called("systemctl --user disable --now") != 1 {
 		t.Errorf("uninstall calls: %q", f3.calls)
 	}
 
@@ -421,7 +423,7 @@ func TestInstallWithoutClaudeCLI(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "mcp") {
 		t.Fatalf("err = %v", err)
 	}
-	if !strings.Contains(out, "claude mcp add-json --scope user exchange '{") {
+	if !strings.Contains(out, "claude mcp add-json --scope user claude-exchange '{") {
 		t.Errorf("no manual command:\n%s", out)
 	}
 	if f.called("claude") != 0 || f.called("systemctl") != 0 {
@@ -447,14 +449,15 @@ func TestInstallWindowsScheduler(t *testing.T) {
 	te := newTestEnv(t)
 	te.fakeClaude(t)
 	f := newFakeRunner()
+	f.fail["schtasks /Query"] = true // no such task yet
 	env := te.load(t)
 	// On Linux core leaves LocalBinW empty; the Windows branch still builds
 	// its schtasks call from it.
 	in := &installer{opts: Options{}, w: &bytes.Buffer{}, env: env, run: f.run, goos: "windows"}
-	env.LocalBinW = `C:\L\claude-exchange\cxw.exe`
+	env.LocalBinW = `C:\L\claude-exchange\claude-exchangew.exe`
 	in.installScheduler()
 	xmlPath := filepath.Join(env.StateDir, "schtask.xml")
-	if len(f.calls) != 1 || f.calls[0] != "schtasks /Create /F /TN ClaudeExchangeSync /XML "+xmlPath {
+	if len(f.calls) != 2 || f.calls[0] != "schtasks /Query /TN ClaudeExchangeSync /XML" || f.calls[1] != "schtasks /Create /F /TN ClaudeExchangeSync /XML "+xmlPath {
 		t.Fatalf("calls %q", f.calls)
 	}
 	if fileExists(xmlPath) {
@@ -466,7 +469,7 @@ func TestInstallFromLocalCopyFindsShare(t *testing.T) {
 	te := newTestEnv(t)
 	te.fakeClaude(t)
 	// Not under the share: falls back to the share the environment found.
-	exe := filepath.Join(t.TempDir(), "cx")
+	exe := filepath.Join(t.TempDir(), "claude-exchange")
 	writeFile(t, exe, "local build")
 	out, err := runInstall(t, te, newFakeRunner(), Options{exe: exe, NoScheduler: true})
 	if err != nil {

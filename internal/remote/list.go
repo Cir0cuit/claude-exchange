@@ -93,7 +93,7 @@ func areaOf(p string) string {
 	return a
 }
 
-// generated are the indexes cx writes itself on every host.
+// generated are the indexes claude-exchange writes itself on every host.
 var generated = map[string]bool{"memory/MEMORY.md": true, "tools/INDEX.md": true}
 
 // neverSent reports whether a file or folder name stays on its side: files of

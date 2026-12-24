@@ -11,8 +11,9 @@ A *host* is one Claude Code install: an operating system on a computer. The
   one computer share, or a mounted network drive, or
 - a folder on a server that is reached over SSH, for example a NAS.
 
-Below, `cx` stands for the program of the release: `./cx-linux-amd64`,
-`./cx-linux-arm64` or `.\cx-windows-amd64.exe` in the unpacked folder.
+Below, `claude-exchange` stands for the program of the release:
+`./claude-exchange-linux-amd64`, `./claude-exchange-linux-arm64` or
+`.\claude-exchange-windows-amd64.exe` in the unpacked folder.
 
 ## 1. Prepare the place
 
@@ -27,8 +28,8 @@ Use a folder on a server either over SSH or as a network drive, not both.
 
 ## 2. Create the exchange, once, on the first host
 
-    cx init --share /mnt/data/claude-exchange
-    cx init --remote nas:/share/claude-exchange
+    claude-exchange init --share /mnt/data/claude-exchange
+    claude-exchange init --remote nas:/share/claude-exchange
 
 One of the two lines. The folder must be new or empty. With `--remote` this
 host keeps a local copy; add `--share FOLDER` to sync a folder exchange with
@@ -39,18 +40,18 @@ server.
 
 Unpack the release there too, then run the same form:
 
-    cx install --share /mnt/data/claude-exchange
-    cx install --remote nas:/share/claude-exchange
+    claude-exchange install --share /mnt/data/claude-exchange
+    claude-exchange install --remote nas:/share/claude-exchange
 
 ## 4. Check
 
 1. Run the doctor with the installed program: Linux
-   `~/.local/share/claude-exchange/cx doctor`, Windows
-   `%LOCALAPPDATA%\claude-exchange\cx.exe doctor`. Every `PROBLEM` comes with
-   its fix.
+   `~/.local/share/claude-exchange/claude-exchange doctor`, Windows
+   `%LOCALAPPDATA%\claude-exchange\claude-exchange.exe doctor`. Every `PROBLEM` comes
+   with its fix.
 2. Restart Claude Code: hooks and MCP servers load at session start. The new
    session starts with a `[claude-exchange]` block.
-3. Run `/exchange` in it for the first comparison.
+3. Run `/claude-exchange` in it for the first comparison.
 
 ## Options of init and install
 
@@ -63,16 +64,17 @@ Unpack the release there too, then run the same form:
 
 Both can be run again at any time; every step checks first.
 
-**After a new installation of a computer** its old entry is still on the
-exchange. `cx install --host NAME` with the old name takes it over. Do that only
+**After a new installation of a computer** its old entry is still on the exchange.
+`claude-exchange install --host NAME` with the old name takes it over. Do that only
 when no other computer uses that name.
 
 **A copied home folder or a cloned disk** brings the name of the first computer
-along. Run `cx install --host NAME` with a new name on the copy, before its first
-sync if possible. `cx` stops syncing a mirror that two computers write and says so.
+along. Run `claude-exchange install --host NAME` with a new name on the copy, before
+its first sync if possible. `claude-exchange` stops syncing a mirror that two
+computers write and says so.
 
-**To stop using a server** on one host: `cx install --remote none`. The exchange
-stays where it is on this side, and nothing is deleted.
+**To stop using a server** on one host: `claude-exchange install --remote none`. The
+exchange stays where it is on this side, and nothing is deleted.
 
 ## What the installer changes
 
@@ -80,21 +82,25 @@ stays where it is on this side, and nothing is deleted.
   `%APPDATA%\claude-exchange\`
 - the program in `~/.local/share/claude-exchange/`, on Windows
   `%LOCALAPPDATA%\claude-exchange\`
-- the skill in `~/.claude/skills/exchange`
+- the skill in `~/.claude/skills/claude-exchange`
 - two hooks in `settings.json` (SessionStart, SessionEnd), after a backup as
   `settings.json.bak-exchange-YYYYMMDD`
-- the MCP server `exchange` at user scope, through `claude mcp add-json`. When the
-  `claude` command is not found, the installer prints the line to run.
+- the MCP server `claude-exchange` at user scope, through `claude mcp add-json`. When
+  the `claude` command is not found, the installer prints the line to run.
 - a systemd user timer and a last sync at logout, on Windows the scheduled task
   `ClaudeExchangeSync`
+
+A hook, skill, MCP server, unit or task that only has one of these names and was made
+by something else is left alone, also by `uninstall`. The installer names it and says
+what to do.
 
 The user's own rules for installing skills and MCP servers, for example in
 `CLAUDE.md`, come first: a session applies them before it runs the installer.
 
 ## Update
 
-Unpack a new release on one host and run `cx deploy` in it. Every host updates
-itself at its next session start or sync.
+Unpack a new release on one host and run `claude-exchange deploy` in it. Every host
+updates itself at its next session start or sync.
 
 ## A partition for several operating systems
 
@@ -197,24 +203,24 @@ the exchange leaves out more, for example `{"skip": ["skills/private"]}`.
 
 ## Uninstall
 
-`cx uninstall` removes the hooks, the MCP server, the scheduler, the program and
-the skill. The exchange, `config.json` and the state stay. If the host does not
-come back, delete its folder `hosts/<host>` on the exchange, on a server and in
-each local copy too.
+`claude-exchange uninstall` removes the hooks, the MCP server, the scheduler, the
+program and the skill. The exchange, `config.json` and the state stay. If the host
+does not come back, delete its folder `hosts/<host>` on the exchange, on a server and
+in each local copy too.
 
 ## Troubleshooting
 
-- **The server refuses the login**: `cx` cannot type a password or a passphrase.
-  Set up a key that works without a question, or load it into ssh-agent, and
-  test it with `ssh -o BatchMode=yes nas true`.
+- **The server refuses the login**: `claude-exchange` cannot type a password or a
+  passphrase. Set up a key that works without a question, or load it into ssh-agent,
+  and test it with `ssh -o BatchMode=yes nas true`.
 - **The server is not known to ssh yet**: connect once by hand with `ssh nas` and
   check the key it shows.
 - **"... belongs to another install"**: another host uses this name. Give this
-  one its own with `cx install --host NAME`, or take the name over with
-  `cx install --host <that name>` when the other install is gone.
+  one its own with `claude-exchange install --host NAME`, or take the name over with
+  `claude-exchange install --host <that name>` when the other install is gone.
 - **"another computer writes ... as this same host"**: a copied computer, see "Options
   of init and install". When no other computer uses the name, for example after this
-  one was restored from a backup, run `cx install --host <its name>`.
+  one was restored from a backup, run `claude-exchange install --host <its name>`.
 - **Linux cannot mount the partition, or mounts it read-only**: Windows left it in
   use (hibernation or Fast Startup). Shut Windows down fully and try again; never
   force the mount.

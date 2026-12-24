@@ -54,24 +54,24 @@ func newBuildTree(t *testing.T) *buildTree {
 	}
 	writeFile(t, filepath.Join(bt.dir, "build.sh"), string(script))
 	for path, content := range map[string]string{
-		"go.mod":                  "module github.com/Cir0cuit/claude-exchange\n",
-		"cmd/cx/main.go":          "package main\n",
-		"internal/core/x.go":      "package core\n",
-		"LICENSE":                 "licence\n",
-		"README.md":               "readme\n",
-		"docs/INSTALL.md":         "install v2\n",
-		"test/e2e.sh":             "test\n",
-		"skill/exchange/SKILL.md": "skill v2\n",
+		"go.mod":                         "module github.com/Cir0cuit/claude-exchange\n",
+		"cmd/claude-exchange/main.go":    "package main\n",
+		"internal/core/x.go":             "package core\n",
+		"LICENSE":                        "licence\n",
+		"README.md":                      "readme\n",
+		"docs/INSTALL.md":                "install v2\n",
+		"test/e2e.sh":                    "test\n",
+		"skill/claude-exchange/SKILL.md": "skill v2\n",
 	} {
 		writeFile(t, filepath.Join(bt.dir, filepath.FromSlash(path)), content)
 	}
 	for path, content := range map[string]string{
-		".cx-root":                "1",
-		"bin/VERSION":             "1.1.1\n",
-		"bin/cx-linux-amd64":      "binary v1",
-		"skill/exchange/SKILL.md": "skill v1\n",
-		"skill/exchange/gone.md":  "removed upstream\n",
-		"hosts/other/host.json":   "{}\n",
+		".cx-root":                        "1",
+		"bin/VERSION":                     "1.1.1\n",
+		"bin/claude-exchange-linux-amd64": "binary v1",
+		"skill/claude-exchange/SKILL.md":  "skill v1\n",
+		"skill/claude-exchange/gone.md":   "removed upstream\n",
+		"hosts/other/host.json":           "{}\n",
 	} {
 		writeFile(t, filepath.Join(bt.share, filepath.FromSlash(path)), content)
 	}
@@ -89,19 +89,19 @@ for a; do
 done
 state=absent
 if [ -e dist/claude-exchange/VERSION ]; then state=present; fi
-echo "go VERSION-$state $*" >>"$CX_TEST_LOG"
-if [ -n "$CX_TEST_FAIL_GO" ] && [ "$out" = "$CX_TEST_FAIL_GO" ]; then
+echo "go VERSION-$state $*" >>"$CLAUDE_EXCHANGE_TEST_LOG"
+if [ -n "$CLAUDE_EXCHANGE_TEST_FAIL_GO" ] && [ "$out" = "$CLAUDE_EXCHANGE_TEST_FAIL_GO" ]; then
     echo "go: made to fail for $out" >&2
     exit 1
 fi
-printf '#!/bin/sh\necho "cx share=$CX_SHARE $0 $*" >>"$CX_TEST_LOG"\n' >"$out"
+printf '#!/bin/sh\necho "claude-exchange share=$CLAUDE_EXCHANGE_SHARE $0 $*" >>"$CLAUDE_EXCHANGE_TEST_LOG"\n' >"$out"
 `)
 	// The computer that builds is an ARM one, whatever runs the test.
 	stub(t, bin, "uname", `case $1 in -s) echo Linux ;; -m) echo aarch64 ;; esac
 `)
 	bt.env = append(os.Environ(),
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"CX_TEST_LOG="+bt.log,
+		"CLAUDE_EXCHANGE_TEST_LOG="+bt.log,
 		"GO=", // the stand-in on PATH, whatever this shell has set
 		"SOURCE_DATE_EPOCH=1700000000",
 	)
@@ -144,7 +144,7 @@ func TestBuildDeploy(t *testing.T) {
 		if err == nil || !strings.Contains(out, want) {
 			t.Errorf("%s: %v\n%s", what, err, out)
 		}
-		if fileExists(filepath.Join(bt.share, "src")) || len(bt.calls(t, "cx ")) != 0 {
+		if fileExists(filepath.Join(bt.share, "src")) || len(bt.calls(t, "claude-exchange ")) != 0 {
 			t.Errorf("%s: something was deployed", what)
 		}
 	}
@@ -166,19 +166,19 @@ func TestBuildDeploy(t *testing.T) {
 		t.Fatalf("deploy failed: %v\n%s", err, out)
 	}
 	for path, want := range map[string]string{
-		"src/build.sh":                readFile(t, filepath.Join(bt.dir, "build.sh")),
-		"src/LICENSE":                 "licence\n",
-		"src/skill/exchange/SKILL.md": "skill v2\n",
-		"hosts/other/host.json":       "{}\n",
+		"src/build.sh":                       readFile(t, filepath.Join(bt.dir, "build.sh")),
+		"src/LICENSE":                        "licence\n",
+		"src/skill/claude-exchange/SKILL.md": "skill v2\n",
+		"hosts/other/host.json":              "{}\n",
 	} {
 		if got := readFile(t, filepath.Join(bt.share, filepath.FromSlash(path))); got != want {
 			t.Errorf("%s holds %q, want %q", path, got, want)
 		}
 	}
-	calls := bt.calls(t, "cx ")
-	want := "share=" + bt.share + " dist/claude-exchange/cx-linux-arm64 deploy"
+	calls := bt.calls(t, "claude-exchange ")
+	want := "share=" + bt.share + " dist/claude-exchange/claude-exchange-linux-arm64 deploy"
 	if len(calls) != 1 || calls[0] != want {
-		t.Errorf("calls of cx: %q, want %q", calls, want)
+		t.Errorf("calls of claude-exchange: %q, want %q", calls, want)
 	}
 }
 
@@ -210,9 +210,9 @@ func TestReleaseArchives(t *testing.T) {
 
 	want := []string{
 		"claude-exchange/", "claude-exchange/INSTALL.md", "claude-exchange/LICENSE", "claude-exchange/README.md", "claude-exchange/VERSION",
-		"claude-exchange/cx-linux-amd64", "claude-exchange/cx-linux-arm64",
-		"claude-exchange/cx-windows-amd64.exe", "claude-exchange/cxw-windows-amd64.exe",
-		"claude-exchange/skill/", "claude-exchange/skill/exchange/", "claude-exchange/skill/exchange/SKILL.md",
+		"claude-exchange/claude-exchange-linux-amd64", "claude-exchange/claude-exchange-linux-arm64",
+		"claude-exchange/claude-exchange-windows-amd64.exe", "claude-exchange/claude-exchangew-windows-amd64.exe",
+		"claude-exchange/skill/", "claude-exchange/skill/claude-exchange/", "claude-exchange/skill/claude-exchange/SKILL.md",
 	}
 	list := func(name string, args ...string) {
 		t.Helper()
@@ -309,7 +309,7 @@ func TestBuildVersion(t *testing.T) {
 	t.Run("failed build", func(t *testing.T) {
 		bt := newBuildTree(t)
 		writeFile(t, filepath.Join(bt.dir, "dist", "claude-exchange", "VERSION"), "0.9.9\n")
-		out, err := bt.run(t, []string{"CX_TEST_FAIL_GO=" + binaries[3]})
+		out, err := bt.run(t, []string{"CLAUDE_EXCHANGE_TEST_FAIL_GO=" + binaries[3]})
 		if err == nil {
 			t.Fatalf("build succeeded although a step failed:\n%s", out)
 		}
