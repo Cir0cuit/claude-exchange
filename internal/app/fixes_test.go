@@ -174,6 +174,9 @@ func TestErrorsAreCapped(t *testing.T) {
 // working folder.
 func TestCLIRelativePaths(t *testing.T) {
 	dir := t.TempDir()
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = r // the working folder is reported with links resolved
+	}
 	wd, _ := os.Getwd()
 	t.Cleanup(func() { os.Chdir(wd) })
 	if err := os.Chdir(dir); err != nil {

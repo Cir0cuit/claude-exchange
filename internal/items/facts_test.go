@@ -238,6 +238,12 @@ func TestHashCacheFile(t *testing.T) {
 	// A warm cache answers without reading the file: same size and time,
 	// other content, and the cached folders are still returned.
 	skillMD := filepath.Join(f.env.ClaudeDirOf("windows"), "skills", "s", "SKILL.md")
+	// The cache holds resolved paths; the temp folder may be a link or, on
+	// Windows, a short name.
+	skillMD, err = filepath.EvalSymlinks(skillMD)
+	if err != nil {
+		t.Fatal(err)
+	}
 	st, _ := os.Stat(skillMD)
 	content, _ := os.ReadFile(skillMD)
 	if err := os.WriteFile(skillMD, []byte(strings.Repeat("x", len(content))), 0o644); err != nil {
