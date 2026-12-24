@@ -52,6 +52,12 @@ else
 fi
 [ -x "$CX" ] || { echo "FAIL no executable at $CX"; exit 1; }
 
+case $(uname -m) in
+x86_64) NATIVE=cx-linux-amd64 ;;
+aarch64) NATIVE=cx-linux-arm64 ;;
+*) echo "FAIL cx is not built for $(uname -m)"; exit 1 ;;
+esac
+
 # --- stubs -------------------------------------------------------------------
 STUBS=$ROOT/stubs
 STUBLOG=$ROOT/stub.log
@@ -415,7 +421,7 @@ check "MCP server answers and exits at EOF" "$out" \
 
 # Install and uninstall with stubs.
 mkdir -p "$SHARE/bin" "$SHARE/skill"
-cp "$CX" "$SHARE/bin/cx-linux-amd64"
+cp "$CX" "$SHARE/bin/$NATIVE"
 cp -r "$REPO/skill/exchange" "$SHARE/skill/exchange"
 echo e2e >"$SHARE/bin/VERSION"
 cp "$A/settings.json" "$ROOT/settings.orig"
@@ -423,11 +429,11 @@ cp "$A/settings.json" "$ROOT/settings.orig"
 for p in claude systemctl schtasks sudo; do
 	[ "$(command -v "$p")" = "$STUBS/$p" ] || { fail "stub $p first on PATH before install"; exit 1; }
 done
-out=$(as alpha "$SHARE/bin/cx-linux-amd64" install --host alpha --dry-run 2>&1); rc=$?
+out=$(as alpha "$SHARE/bin/$NATIVE" install --host alpha --dry-run 2>&1); rc=$?
 check "install --dry-run changes nothing and runs nothing" "$out" \
 	eval 'test $rc -eq 0 && cmp -s "$A/settings.json" "$ROOT/settings.orig" && test ! -e "$ROOT/alpha/home/.local/share/claude-exchange/cx" &&
 	test ! -e "$ROOT/alpha/home/.config/systemd" && test ! -s "$STUBLOG" && has "$out" "would write" && lacks "$out" "would wrote"'
-out=$(as alpha "$SHARE/bin/cx-linux-amd64" install --host alpha 2>&1); rc=$?
+out=$(as alpha "$SHARE/bin/$NATIVE" install --host alpha 2>&1); rc=$?
 LOCALCX=$ROOT/alpha/home/.local/share/claude-exchange/cx
 check "install succeeds" "$out" test $rc -eq 0
 check "install copies binary and skill" "$out" test -x "$LOCALCX" -a -f "$A/skills/exchange/SKILL.md"
@@ -442,7 +448,7 @@ check "install writes systemd user units" "$(ls -la "$ROOT/alpha/home/.config/sy
 	grep -q "^ExecStop=.* sync --quiet --wait$" "$ROOT/alpha/home/.config/systemd/user/claude-exchange-final.service"'
 
 check "install never calls sudo" "$(cat "$STUBLOG")" eval '! grep -q "^sudo" "$STUBLOG"'
-out=$(as alpha "$SHARE/bin/cx-linux-amd64" install --host alpha 2>&1); rc=$?
+out=$(as alpha "$SHARE/bin/$NATIVE" install --host alpha 2>&1); rc=$?
 check "second install is idempotent" "$out" \
 	eval 'test $rc -eq 0 && test "$(grep -c "hook session-" "$A/settings.json")" -eq 2'
 wait_syncs
@@ -450,7 +456,7 @@ wait_syncs
 # at the next session start.
 cp "$CX" "$ROOT/cx-new" && printf '\n#e2e-update\n' >>"$ROOT/cx-new"
 # Deployed the way build.sh does it: a new file renamed over the old one.
-cp "$ROOT/cx-new" "$SHARE/bin/.cx-new" && mv -f "$SHARE/bin/.cx-new" "$SHARE/bin/cx-linux-amd64"
+cp "$ROOT/cx-new" "$SHARE/bin/.cx-new" && mv -f "$SHARE/bin/.cx-new" "$SHARE/bin/$NATIVE"
 echo e2e-2 >"$SHARE/bin/VERSION"
 # An MCP server keeps running from the local copy meanwhile, as in a live session.
 (sleep 2) | as alpha "$LOCALCX" mcp >/dev/null 2>&1 &
@@ -474,6 +480,59 @@ check "uninstall restores settings.json and removes binary, skill and units" "$o
 	test ! -e "$A/skills/exchange" && test ! -e "$ROOT/alpha/home/.config/systemd/user/claude-exchange-sync.timer" &&
 	grep -q "claude mcp remove --scope user exchange" "$STUBLOG"'
 check "uninstall leaves the exchange alone" "$out" test -f "$SHARE/hosts/alpha/host.json"
+
+# A new exchange from a release, and a second computer that joins it.
+RELEASE=$ROOT/download/claude-exchange
+NEW=$ROOT/network/claude-exchange
+mkdir -p "$RELEASE/skill" "$ROOT/network"
+for f in cx-linux-amd64 cx-linux-arm64 cx-windows-amd64.exe cxw-windows-amd64.exe; do echo "stand-in for $f" >"$RELEASE/$f"; done
+install -m 755 "$CX" "$RELEASE/$NATIVE"
+cp -r "$REPO/skill/exchange" "$RELEASE/skill/exchange"
+echo "how to install" >"$RELEASE/INSTALL.md"
+echo e2e-3 >"$RELEASE/VERSION"
+for h in gamma delta; do
+	mkdir -p "$ROOT/$h/home" "$ROOT/$h/claude"
+	echo "# Rules of $h" >"$ROOT/$h/claude/CLAUDE.md"
+done
+# on HOST CMD...: like as, but the exchange and the host name come from the config.
+on() { local h=$1; shift; as "$h" env -u CX_SHARE -u CX_HOST "$@" 2>&1; }
+out=$(on gamma "$RELEASE/$NATIVE" init --share "$ROOT/network" --dry-run); rc=$?
+check "init --dry-run creates nothing" "$out" eval 'test $rc -eq 0 && test -z "$(ls -A "$ROOT/network")" && test ! -e "$ROOT/gamma/config"'
+out=$(on gamma "$RELEASE/$NATIVE" init --share "$ROOT/download"); rc=$?
+check "init refuses a folder with other files" "$out" eval 'test $rc -ne 0 && has "$out" "is not empty" && test ! -e "$ROOT/download/.cx-root"'
+out=$(on gamma "$RELEASE/$NATIVE" init --share "$NEW"); rc=$?
+check "init creates the exchange and installs the host" "$out" \
+	eval 'test $rc -eq 0 && test -f "$NEW/.cx-root" && test "$(cat "$NEW/bin/VERSION")" = e2e-3 && test -f "$NEW/INSTALL.md" &&
+	cmp -s "$NEW/bin/$NATIVE" "$CX" && test -x "$ROOT/gamma/home/.local/share/claude-exchange/cx" && test -f "$ROOT/gamma/claude/skills/exchange/SKILL.md"'
+FIRST=$(ls "$NEW/hosts")
+# The same user and system on another computer: the default name is taken.
+sed -i 's/"hostname": ".*"/"hostname": "another-computer"/' "$NEW/hosts/$FIRST/host.json"
+out=$(on delta "$NEW/bin/$NATIVE" install); rc=$?
+# shellcheck disable=SC2034 # used by check
+SECOND=$(find "$NEW/hosts" -mindepth 1 -maxdepth 1 ! -name "$FIRST" -printf '%f\n')
+check "a second computer joins under a free name and is told why" "$out" \
+	eval 'test $rc -eq 0 && test -n "$SECOND" && has "$out" "$SECOND (the name $FIRST belongs to another install" &&
+	grep -q "Rules of delta" "$NEW/hosts/$SECOND/claude/CLAUDE.md" && grep -q "Rules of gamma" "$NEW/hosts/$FIRST/claude/CLAUDE.md"'
+printf '\n#next release\n' >>"$RELEASE/$NATIVE"
+echo e2e-4 >"$RELEASE/VERSION"
+DELTACX=$ROOT/delta/home/.local/share/claude-exchange/cx
+out=$(on delta "$DELTACX" deploy); rc=$?
+check "deploy without a release says what is missing" "$out" eval 'test $rc -ne 0 && has "$out" "is not a release" && test "$(cat "$NEW/bin/VERSION")" = e2e-3'
+out=$(on delta "$DELTACX" deploy --from "$RELEASE"); rc=$?
+check "deploy puts a release on the exchange" "$out" \
+	eval 'test $rc -eq 0 && test "$(cat "$NEW/bin/VERSION")" = e2e-4 && test "$(cat "$NEW/skill/VERSION")" = e2e-4 && cmp -s "$NEW/bin/$NATIVE" "$RELEASE/$NATIVE"'
+out=$(on delta "$DELTACX" sync); rc=$?
+check "the next sync updates the host from there" "$out" eval 'test $rc -eq 0 && cmp -s "$DELTACX" "$RELEASE/$NATIVE"'
+check "no lock is left on the exchange" "$(ls -A "$NEW/.locks" "$SHARE/.locks" 2>&1)" \
+	eval 'test -d "$SHARE/.locks" && test -z "$(ls -A "$SHARE/.locks")$(ls -A "$NEW/.locks")"'
+mkdir -p "$SHARE/.locks"
+printf 'windows\n4711\n2026-12-19T10:00:00Z\n' >"$SHARE/.locks/bank"
+out=$(cx beta remember --name locked --description d --body b); rc=$?
+check "a writer names the host that holds the lock" "$out" \
+	eval 'test $rc -ne 0 && has "$out" "the host windows is writing to the exchange" && test ! -e "$SHARE/memory/locked.md"'
+touch -d '3 minutes ago' "$SHARE/.locks/bank"
+out=$(cx beta remember --name locked --description d --body b); rc=$?
+check "a lock left behind is taken over" "$out" eval 'test $rc -eq 0 && test -f "$SHARE/memory/locked.md" && test ! -e "$SHARE/.locks/bank"'
 
 echo
 if [ "$FAILS" -eq 0 ]; then

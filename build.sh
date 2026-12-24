@@ -1,12 +1,22 @@
 #!/usr/bin/env bash
-# Build cx for Linux and Windows, or deploy a build to the exchange.
+# Build a release of cx, or deploy a build to the exchange.
 #
-#   ./build.sh [VERSION]            build into ./dist (VERSION defaults to 1.4.0-dev.YYYYMMDDHHMM)
-#   ./build.sh deploy SHARE_ROOT    copy ./dist, the skill, the docs and a source
-#                                   snapshot to SHARE_ROOT (the folder holding .cx-root)
+#   ./build.sh [VERSION]            build into ./dist (VERSION defaults to 1.4.0-dev.YYYYMMDDHHMM):
+#                                   the folder claude-exchange, the same as .tar.gz and .zip,
+#                                   and SHA256SUMS
+#   ./build.sh deploy SHARE_ROOT    put ./dist/claude-exchange and a source snapshot on the
+#                                   exchange in SHARE_ROOT (the folder holding .cx-root)
+#
+# The archives depend only on the source, the version, the Go toolchain and the
+# tar, gzip and zip programs: every file has the time of the commit, or of
+# SOURCE_DATE_EPOCH when that is set.
 set -euo pipefail
+export LC_ALL=C
 
 cd "$(dirname "$(readlink -f "$0")")"
+
+RELEASE=dist/claude-exchange
+PROGRAMS=(cx-linux-amd64 cx-linux-arm64 cx-windows-amd64.exe cxw-windows-amd64.exe)
 
 die() { echo "build.sh: $*" >&2; exit 1; }
 
@@ -14,109 +24,120 @@ find_go() {
     command -v "${GO:-go}" || die "no Go toolchain found: put go (1.27 or newer) on PATH"
 }
 
+# source_time prints the time all files of the release get.
+source_time() {
+    if [[ -n ${SOURCE_DATE_EPOCH:-} ]]; then
+        printf '%s\n' "$SOURCE_DATE_EPOCH"
+    else
+        # Outside a git checkout there is no commit: the time of the build.
+        git log -1 --format=%ct 2>/dev/null || date +%s
+    fi
+}
+
+# program OUTPUT GOOS GOARCH [LDFLAGS] builds one program into the release.
+program() {
+    GOOS=$2 GOARCH=$3 "$go" build -trimpath -buildvcs=false -ldflags "$ldflags${4:+ $4}" -o "$RELEASE/$1" ./cmd/cx
+}
+
 build() {
     # Not a dotted number, so such a build never counts as newer than a release.
     local version=${1:-1.4.0-dev.$(date +%Y%m%d%H%M)}
     [[ $version =~ ^[A-Za-z0-9._+-]+$ ]] || die "version '$version' may contain only letters, digits and . _ + -"
 
-    local go
+    local go tool
     go=$(find_go)
+    for tool in tar gzip zip sha256sum; do
+        command -v "$tool" >/dev/null || die "$tool is not installed; it packs the release"
+    done
     # Never download another toolchain; go.mod names the version needed.
     export GOTOOLCHAIN=${GOTOOLCHAIN:-local} CGO_ENABLED=0
 
     local ldflags="-s -w -X github.com/Cir0cuit/claude-exchange/internal/core.Version=$version"
-    mkdir -p dist
-    rm -f dist/cx-linux-amd64 dist/cx-windows-amd64.exe dist/cxw-windows-amd64.exe dist/VERSION
+    rm -rf "$RELEASE"
+    rm -f dist/claude-exchange*.tar.gz dist/claude-exchange*.zip dist/SHA256SUMS
+    mkdir -p "$RELEASE/skill"
 
     echo "Building cx $version with $("$go" version)"
-    GOOS=linux GOARCH=amd64 "$go" build -trimpath -ldflags "$ldflags" -o dist/cx-linux-amd64 ./cmd/cx
-    GOOS=windows GOARCH=amd64 "$go" build -trimpath -ldflags "$ldflags" -o dist/cx-windows-amd64.exe ./cmd/cx
-    GOOS=windows GOARCH=amd64 "$go" build -trimpath -ldflags "$ldflags -H=windowsgui" -o dist/cxw-windows-amd64.exe ./cmd/cx
-    # VERSION is written last: deploy refuses a dist without it, so a build
-    # that failed half way cannot be deployed.
-    printf '%s\n' "$version" >dist/VERSION
+    program cx-linux-amd64 linux amd64
+    program cx-linux-arm64 linux arm64
+    program cx-windows-amd64.exe windows amd64
+    program cxw-windows-amd64.exe windows amd64 -H=windowsgui
+    cp -R skill/exchange "$RELEASE/skill/exchange"
+    local doc
+    for doc in README.md docs/INSTALL.md LICENSE; do
+        if [[ -f $doc ]]; then cp "$doc" "$RELEASE/"; fi
+    done
+    # VERSION is written last: a folder without it cannot be deployed, so a
+    # build that failed half way never reaches the exchange.
+    printf '%s\n' "$version" >"$RELEASE/VERSION"
 
-    ls -l dist
+    pack "$version"
+    ls -l "$RELEASE" dist
 }
 
-# share_perms makes everything below $1 manageable by every user and OS
-# (the share is NTFS mounted with per-file unix modes). Best effort.
-share_perms() {
-    chmod -R a+rwX "$1" 2>/dev/null || true
+# pack makes the archives from the release folder.
+pack() {
+    local time name=claude-exchange-$1
+    time=$(source_time)
+    find "$RELEASE" -type d -exec chmod 755 {} +
+    find "$RELEASE" -type f -exec chmod 644 {} +
+    chmod 755 "${PROGRAMS[@]/#/$RELEASE/}"
+    find "$RELEASE" -exec touch -d "@$time" {} +
+
+    tar -C dist --sort=name --format=ustar --owner=0 --group=0 --numeric-owner -cf - claude-exchange |
+        gzip -9n >"dist/$name.tar.gz"
+    # zip stores local times without a zone.
+    (cd dist && find claude-exchange | sort | TZ=UTC zip -X -9 -q -@ "$name.zip")
+    # The same files under a name that is the same for every version.
+    cp "dist/$name.tar.gz" dist/claude-exchange.tar.gz
+    cp "dist/$name.zip" dist/claude-exchange.zip
+    (cd dist && sha256sum claude-exchange*.tar.gz claude-exchange*.zip >SHA256SUMS)
 }
 
 # replace_dir copies directory $1 to $2, staging it next to $2 first so a
-# failed copy leaves the previous version in place.
+# failed copy leaves the previous version in place. Every user and OS can
+# change the copy (an NTFS partition can be mounted with per-file unix modes).
 replace_dir() {
     local src=$1 dst=$2 stage="$2.new.$$"
     rm -rf "$stage"
     cp -R "$src" "$stage"
-    share_perms "$stage"
+    chmod -R a+rwX "$stage" 2>/dev/null || true
     rm -rf "$dst"
     mv "$stage" "$dst"
 }
 
-# put_file copies $1 to $2 through a temp file and a rename, so a binary that
-# is running from the share is replaced, not overwritten in place.
-put_file() {
-    local src=$1 dst=$2 tmp
-    tmp="$(dirname "$2")/.$(basename "$2").$$.tmp"
-    cp "$src" "$tmp"
-    chmod a+rw "$tmp" 2>/dev/null || true
-    [[ -x $src ]] && chmod a+x "$tmp" 2>/dev/null || true
-    mv -f "$tmp" "$dst"
+# native names the program of the release that runs on this computer.
+native() {
+    case $(uname -s)/$(uname -m) in
+    Linux/x86_64) echo cx-linux-amd64 ;;
+    Linux/aarch64) echo cx-linux-arm64 ;;
+    MINGW*/x86_64 | MSYS*/x86_64) echo cx-windows-amd64.exe ;;
+    *) die "cx is not built for this computer ($(uname -s)/$(uname -m)); deploy from another one" ;;
+    esac
 }
 
 deploy() {
-    local share=${1:-}
+    local share=${1:-} cx
     [[ -n $share ]] || die "usage: ./build.sh deploy SHARE_ROOT"
     [[ -f $share/.cx-root ]] || die "$share has no .cx-root file, so it is not a share root; refusing to deploy there"
     share=$(cd "$share" && pwd)
-
-    local f
-    for f in cx-linux-amd64 cx-windows-amd64.exe cxw-windows-amd64.exe VERSION; do
-        [[ -f dist/$f ]] || die "dist/$f is missing: run ./build.sh first"
-    done
-    [[ -f skill/exchange/SKILL.md ]] || die "skill/exchange/SKILL.md is missing"
-
-    mkdir -p "$share/bin" "$share/skill"
-    share_perms "$share/bin"
-    share_perms "$share/skill"
-    for f in cx-linux-amd64 cx-windows-amd64.exe cxw-windows-amd64.exe; do
-        put_file "dist/$f" "$share/bin/$f"
-    done
-    echo "bin:     $share/bin"
-
-    put_file docs/INSTALL.md "$share/INSTALL.md"
-    put_file docs/README.md "$share/README.md"
-    echo "docs:    $share/INSTALL.md, $share/README.md"
+    [[ -f $RELEASE/VERSION ]] || die "$RELEASE/VERSION is missing: run ./build.sh first"
+    cx=$RELEASE/$(native)
 
     snap=$(mktemp -d)
     trap 'rm -rf "$snap"' EXIT
     mkdir "$snap/src"
-    cp -R go.mod cmd internal skill docs build.sh LICENSE "$snap/src/"
+    cp -R go.mod cmd internal skill docs test build.sh LICENSE "$snap/src/"
+    if [[ -f README.md ]]; then cp README.md "$snap/src/"; fi
     replace_dir "$snap/src" "$share/src"
-    echo "source:  $share/src"
+    echo "source:    $share/src"
 
-    # skill/VERSION names the version the skill on the share belongs to.
-    # It is written before the skill: from here until bin/VERSION says the
-    # same, no host takes the skill, so none gets the new skill with the old
-    # program, also when the deploy stops in between.
-    put_file dist/VERSION "$share/skill/VERSION"
-    replace_dir skill/exchange "$share/skill/exchange"
-    echo "skill:   $share/skill/exchange"
-
-    # bin/VERSION goes last. The other hosts update themselves when it
-    # changes, so the binaries and the skill of that version must already
-    # be in place. A deploy that fails before this line leaves the old
-    # bin/VERSION: nobody updates the program to a half copy, and nobody
-    # takes the skill, because skill/VERSION no longer matches.
-    put_file dist/VERSION "$share/bin/VERSION"
-    echo "version: $(cat dist/VERSION)"
+    # Everything else, with bin/VERSION last (internal/install/deploy.go).
+    CX_SHARE=$share "$cx" deploy
 }
 
 case ${1:-} in
 deploy) deploy "${2:-}" ;;
--h | --help | help) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' ;;
+-h | --help | help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
 *) build "${1:-}" ;;
 esac
