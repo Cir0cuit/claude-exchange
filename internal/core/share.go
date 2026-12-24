@@ -168,8 +168,8 @@ func FindShare(override, configured string, accept func(root string) bool, wait 
 		}
 	}
 	if other != "" {
-		return "", &ShareError{Reason: fmt.Sprintf("%s is not mounted; the exchange in %s is not used, because this host never synced with it; if it is the right one, run cx install --share %q",
-			firstNonEmpty(configured, "the exchange of this host"), other, other)}
+		return "", &ShareError{Reason: fmt.Sprintf("%s is not mounted; the exchange in %s is not used, because this host never synced with it; if it is the right one, run cx install --share %s",
+			firstNonEmpty(configured, "the exchange of this host"), other, ShellWord(other))}
 	}
 	if configured != "" {
 		return "", &ShareError{Reason: fmt.Sprintf("%s is not mounted or has no %s marker", configured, MarkerFile)}

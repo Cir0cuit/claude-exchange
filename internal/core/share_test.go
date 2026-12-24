@@ -90,6 +90,22 @@ func TestScanTakesOnlyTheOwnExchange(t *testing.T) {
 	}
 }
 
+// The label of a drive is part of the path, and the message is a command that a
+// session may run.
+func TestCommandForAnExchangeOnAnotherDrive(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "$(touch it's)", ShareFolder)
+	if err := AtomicWrite(filepath.Join(root, MarkerFile), []byte("1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := shareCandidates
+	t.Cleanup(func() { shareCandidates = old })
+	shareCandidates = func() []string { return []string{root} }
+	_, err := FindShare("", filepath.Join(t.TempDir(), "unplugged"), func(string) bool { return false }, ShareWait)
+	if err == nil || !strings.HasSuffix(err.Error(), "cx install --share "+ShellQuote(root)) {
+		t.Errorf("got %v", err)
+	}
+}
+
 func TestFindShareUp(t *testing.T) {
 	root := makeShare(t)
 	bin := filepath.Join(root, "bin")
