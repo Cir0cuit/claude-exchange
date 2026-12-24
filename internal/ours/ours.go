@@ -48,7 +48,11 @@ func Program(path string, known ...string) bool {
 		slices.ContainsFunc(installDirs, func(d string) bool { return strings.HasSuffix(dir, d) })
 }
 
-func slashed(p string) string { return strings.ReplaceAll(strings.TrimSpace(p), `\`, "/") }
+// slashed writes path with / between folders. In a unit file every \ is
+// doubled.
+func slashed(p string) string {
+	return strings.NewReplacer(`\\`, "/", `\`, "/").Replace(strings.TrimSpace(p))
+}
 
 // Command splits a command line at the arguments args: the program before
 // them, without quotes, and whether they are there. More arguments may follow.

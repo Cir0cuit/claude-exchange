@@ -91,6 +91,7 @@ func TestUnit(t *testing.T) {
 		"[Unit]\nDescription=x\n[Service]\nExecStart=/home/alex/.local/share/claude-exchange/cx sync --quiet\n":                             true,
 		"[Unit]\n[Service]\nExecStart=/bin/true\nExecStop=\"/home/a b/.local/share/claude-exchange/claude-exchange\" sync --quiet --wait\n": true,
 		"[Unit]\nDescription=claude-exchange: sync every 15 minutes\n\n[Timer]\nOnUnitActiveSec=15min\n":                                    true,
+		"[Unit]\n[Service]\nExecStart=\"C:\\\\a\\\\.local\\\\share\\\\claude-exchange\\\\cx\" sync --quiet\n":                               true, // \\ is doubled in units
 		"[Unit]\nDescription=claude-exchange: something\n[Service]\nExecStart=/usr/bin/backup\n":                                            false,
 		"[Unit]\nDescription=Mail\n[Timer]\nOnUnitActiveSec=15min\n":                                                                        false,
 	} {

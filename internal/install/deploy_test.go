@@ -167,7 +167,7 @@ func TestInitCreatesAnExchange(t *testing.T) {
 		!fileExists(filepath.Join(root, "hosts", env.Host, "host.json")) {
 		t.Errorf("incomplete setup:\n%s", out)
 	}
-	for _, want := range []string{"Restart Claude Code", "install --share FOLDER", "run it as " + env.LocalBin} {
+	for _, want := range []string{"Restart Claude Code", "install --share FOLDER", "run it as " + core.ShellWord(env.LocalBin)} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the output does not say %q:\n%s", want, out)
 		}
