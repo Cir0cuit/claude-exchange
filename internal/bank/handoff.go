@@ -56,6 +56,11 @@ func HandoffCreate(env *core.Env, h Handoff) (Handoff, error) {
 	if to != ToAll && !core.ValidHost(to) {
 		return Handoff{}, fmt.Errorf("%q is not a host name; use a host such as fedora, or %q", h.To, ToAll)
 	}
+	unlock, err := core.ShareLock(env, core.BankLock)
+	if err != nil {
+		return Handoff{}, err
+	}
+	defer unlock()
 	now := env.Now().Local()
 	base := now.Format("20060102-150405") + "-" + core.KebabSlug(title)
 	id := base
@@ -137,6 +142,11 @@ func HandoffGet(env *core.Env, id string) (Handoff, error) {
 // HandoffClose marks a handoff done by this host and appends note under
 // "## Outcome". Closing a handoff that is already done is refused.
 func HandoffClose(env *core.Env, id, note string) (Handoff, error) {
+	unlock, err := core.ShareLock(env, core.BankLock)
+	if err != nil {
+		return Handoff{}, err
+	}
+	defer unlock()
 	h, err := HandoffGet(env, id)
 	if err != nil {
 		return Handoff{}, err

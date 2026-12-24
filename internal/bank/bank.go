@@ -33,6 +33,9 @@ func areaDir(env *core.Env, area string) (string, error) {
 	return env.SharePath(area), nil
 }
 
+// Every function that changes something here holds core.BankLock while it
+// does: another computer may write to the same exchange at this moment.
+
 // checkName validates a name that comes from a tool argument.
 func checkName(kind, name string) error {
 	if err := core.ValidateName(name); err != nil {

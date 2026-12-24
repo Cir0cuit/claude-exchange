@@ -89,6 +89,11 @@ func ToolSave(env *core.Env, m Manifest, files []FileSpec, tested bool) (Manifes
 	if err != nil {
 		return Manifest{}, rep, err
 	}
+	unlock, err := core.ShareLock(env, core.BankLock)
+	if err != nil {
+		return Manifest{}, rep, err
+	}
+	defer unlock()
 	old, err := readManifest(toolDir)
 	exists := err == nil
 	if !exists && strings.TrimSpace(m.Description) == "" {

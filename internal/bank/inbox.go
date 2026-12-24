@@ -58,8 +58,7 @@ func InboxPut(env *core.Env, toHost string, paths []string, note string, overwri
 	}
 	dir := filepath.Join(root, to)
 
-	type job struct{ src, name, dst string }
-	var jobs []job
+	var jobs []*inboxJob
 	names := map[string]bool{}
 	for _, p := range paths {
 		src, _, err := sourcePath(env, p)
@@ -81,19 +80,63 @@ func InboxPut(env *core.Env, toHost string, paths []string, note string, overwri
 		if src == dst || core.InsideDir(src, dst) || core.InsideDir(dst, src) {
 			return rep, fmt.Errorf("cannot put %s in the inbox: it overlaps with %s", src, dst)
 		}
-		if core.Exists(dst) && !overwrite {
-			return rep, fmt.Errorf("the inbox of %s already has %q; pass overwrite to replace it", to, name)
-		}
-		jobs = append(jobs, job{src, name, dst})
+		jobs = append(jobs, &inboxJob{src: src, name: name, dst: dst,
+			fresh: filepath.Join(dir, "."+name+"."+env.Host+".cx-new.tmp"),
+			old:   filepath.Join(dir, "."+name+"."+env.Host+".cx-old.tmp")})
 	}
+	free := func() error {
+		for _, j := range jobs {
+			if core.Exists(j.dst) && !overwrite {
+				return fmt.Errorf("the inbox of %s already has %q; pass overwrite to replace it", to, j.name)
+			}
+		}
+		return nil
+	}
+	if err := free(); err != nil {
+		return rep, err
+	}
+
+	// The hidden names belong to this host; this keeps a second session of
+	// this host from using the same ones at the same time.
+	unlockHost, err := core.Lock(env.StateDir, "inbox-put")
+	if errors.Is(err, core.ErrLocked) {
+		return rep, errors.New("another session of this host is putting something in an inbox right now; try again when it is done")
+	}
+	if err != nil {
+		return rep, err
+	}
+	defer unlockHost()
 
 	if err := core.MkdirShare(dir); err != nil {
 		return rep, err
 	}
+	// The copies can take minutes, so they are made under hidden names before
+	// the lock on the exchange is taken: other hosts can go on writing.
+	defer func() {
+		for _, j := range jobs {
+			_ = os.RemoveAll(j.fresh)
+		}
+	}()
 	c := copier{skipDir: func(n string) bool { return skipInboxDirs[n] }, rep: &rep}
+	for _, j := range jobs {
+		_ = os.RemoveAll(j.fresh)
+		core.RefreshLock(env.StateDir, "inbox-put")
+		if err := c.copy(j.src, j.fresh, true); err != nil {
+			return rep, fmt.Errorf("cannot put %s in the inbox of %s: %w", j.src, to, err)
+		}
+	}
+
+	unlock, err := core.ShareLock(env, core.BankLock)
+	if err != nil {
+		return rep, err
+	}
+	defer unlock()
+	if err := free(); err != nil { // somebody was faster
+		return rep, err
+	}
 	stamp := env.Now().Format(time.RFC3339)
 	for _, j := range jobs {
-		if err := putEntry(&c, j.src, j.dst); err != nil {
+		if err := j.place(); err != nil {
 			return rep, fmt.Errorf("cannot put %s in the inbox of %s: %w", j.src, to, err)
 		}
 		rep.Items = append(rep.Items, j.dst)
@@ -105,33 +148,27 @@ func InboxPut(env *core.Env, toHost string, paths []string, note string, overwri
 	return rep, nil
 }
 
-// putEntry copies src to dst through a hidden sibling, so an entry being
-// replaced stays in place until the new copy is complete: a failed copy
-// (unreadable source, full share) leaves the old entry untouched. The temp
-// names start with a dot and end in .tmp, which InboxList hides.
-func putEntry(c *copier, src, dst string) error {
-	dir, name := filepath.Dir(dst), filepath.Base(dst)
-	fresh := filepath.Join(dir, "."+name+".cx-new.tmp")
-	old := filepath.Join(dir, "."+name+".cx-old.tmp")
-	_ = os.RemoveAll(fresh)
-	if err := c.copy(src, fresh, true); err != nil {
-		_ = os.RemoveAll(fresh)
-		return err
-	}
-	if core.Exists(dst) {
-		_ = os.RemoveAll(old)
-		if err := os.Rename(dst, old); err != nil {
-			_ = os.RemoveAll(fresh)
-			return fmt.Errorf("cannot replace %s: %w", dst, err)
+// inboxJob is one entry on its way into an inbox. It is copied to fresh, a
+// hidden sibling, and an entry it replaces stays in place until that copy is
+// complete: a failed copy (unreadable source, full share) leaves the old one
+// untouched. The hidden names start with a dot and end in .tmp, which
+// InboxList leaves out.
+type inboxJob struct{ src, name, dst, fresh, old string }
+
+// place moves the finished copy to its name.
+func (j *inboxJob) place() error {
+	if core.Exists(j.dst) {
+		_ = os.RemoveAll(j.old)
+		if err := os.Rename(j.dst, j.old); err != nil {
+			return fmt.Errorf("cannot replace %s: %w", j.dst, err)
 		}
 	}
-	if err := os.Rename(fresh, dst); err != nil {
-		_ = os.Rename(old, dst)
-		_ = os.RemoveAll(fresh)
-		return fmt.Errorf("cannot replace %s: %w", dst, err)
+	if err := os.Rename(j.fresh, j.dst); err != nil {
+		_ = os.Rename(j.old, j.dst)
+		return fmt.Errorf("cannot replace %s: %w", j.dst, err)
 	}
-	if err := os.RemoveAll(old); err != nil && core.Exists(old) {
-		return fmt.Errorf("the new %s is in place, but the old copy %s could not be removed: %w", name, old, err)
+	if err := os.RemoveAll(j.old); err != nil && core.Exists(j.old) {
+		return fmt.Errorf("the new %s is in place, but the old copy %s could not be removed: %w", j.name, j.old, err)
 	}
 	return nil
 }
@@ -207,6 +244,11 @@ func InboxRemove(env *core.Env, name string) error {
 	if err != nil {
 		return err
 	}
+	unlock, err := core.ShareLock(env, core.BankLock)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if !core.Exists(path) {
 		return fmt.Errorf("the inbox of %s has no entry %q", env.Host, name)
 	}

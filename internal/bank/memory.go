@@ -64,6 +64,11 @@ func Remember(env *core.Env, m Memory) (Memory, error) {
 		return Memory{}, err
 	}
 
+	unlock, err := core.ShareLock(env, core.BankLock)
+	if err != nil {
+		return Memory{}, err
+	}
+	defer unlock()
 	old, err := readMemory(path)
 	exists := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -122,6 +127,11 @@ func Forget(env *core.Env, name string) error {
 	if err != nil {
 		return err
 	}
+	unlock, err := core.ShareLock(env, core.BankLock)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if st, err := os.Stat(path); err != nil || !st.Mode().IsRegular() {
 		return fmt.Errorf("there is no shared memory named %q", name)
 	}
