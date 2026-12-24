@@ -67,6 +67,10 @@ Both can be run again at any time; every step checks first.
 exchange. `cx install --host NAME` with the old name takes it over. Do that only
 when no other computer uses that name.
 
+**A copied home folder or a cloned disk** brings the name of the first computer
+along. Run `cx install --host NAME` with a new name on the copy, before its first
+sync if possible. `cx` stops syncing a mirror that two computers write and says so.
+
 **To stop using a server** on one host: `cx install --remote none`. The exchange
 stays where it is on this side, and nothing is deleted.
 
@@ -208,6 +212,9 @@ each local copy too.
 - **"... belongs to another install"**: another host uses this name. Give this
   one its own with `cx install --host NAME`, or take the name over with
   `cx install --host <that name>` when the other install is gone.
+- **"another computer writes ... as this same host"**: a copied computer, see "Options
+  of init and install". When no other computer uses the name, for example after this
+  one was restored from a backup, run `cx install --host <its name>`.
 - **Linux cannot mount the partition, or mounts it read-only**: Windows left it in
   use (hibernation or Fast Startup). Shut Windows down fully and try again; never
   force the mount.

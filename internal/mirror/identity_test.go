@@ -48,6 +48,103 @@ func TestTakeOverShutsOutTheFormerOwner(t *testing.T) {
 	}
 }
 
+// The home folder was copied to a second computer, or the disk was cloned, and
+// both use one exchange: both have the state dir with the mirror id.
+func TestCopiedHome(t *testing.T) {
+	f := newFixture(t)
+	rules := filepath.Join(f.claude, "CLAUDE.md")
+	at := func(state, now, text string, opts Options) error {
+		t.Helper()
+		t.Setenv("CX_STATE_DIR", state)
+		t.Setenv("CX_NOW", "2026-12-19T"+now+":00Z")
+		write(t, rules, text)
+		_, err := Run(f.env(t), opts)
+		return err
+	}
+	refused := func(err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "copy") || !strings.Contains(err.Error(), "cx install --host NAME") ||
+			!strings.Contains(err.Error(), "cx install --host "+testHost) {
+			t.Errorf("got %v, want a refusal", err)
+		}
+	}
+	one, two := f.state, filepath.Join(f.root, "state-two")
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(at(one, "10:00", "both", Options{}))
+	copyTree(t, one, two)
+
+	must(at(one, "10:10", "rules of one", Options{}))
+	refused(at(two, "10:20", "the rules of two", Options{}))
+	refused(at(two, "10:30", "the rules of two", Options{Verify: true}))
+	// Only the time tells when both reached the same generation.
+	m, err := readManifest(filepath.Join(two, "manifest.json"))
+	must(err)
+	_, m.Generation = f.id(t)
+	must(writeManifest(filepath.Join(two, "manifest.json"), m))
+	refused(at(two, "10:40", "the rules of two", Options{}))
+	if got := read(t, f.mirrored("claude/CLAUDE.md")); got != "rules of one" {
+		t.Errorf("the mirror holds %q", got)
+	}
+	must(at(one, "10:50", "rules of one, later", Options{}))
+
+	// The computer that keeps the name says so; the other one stays out.
+	first, _ := f.id(t)
+	must(at(two, "11:00", "the rules of two", Options{TakeOver: true}))
+	if id, _ := f.id(t); id == first {
+		t.Error("the mirror kept its id")
+	}
+	must(at(two, "11:10", "more rules of two", Options{}))
+	if err := at(one, "11:20", "rules of one", Options{}); err == nil {
+		t.Error("the other computer still writes")
+	}
+}
+
+// A run that ends anywhere between its last writes is not taken for another
+// computer.
+func TestStoppedWhileFinishing(t *testing.T) {
+	f := newFixture(t)
+	rules, manifestFile := filepath.Join(f.claude, "CLAUDE.md"), filepath.Join(f.state, "manifest.json")
+	run := func(now, text string) {
+		t.Helper()
+		t.Setenv("CX_NOW", "2026-12-19T"+now+":00Z")
+		write(t, rules, text)
+		f.run(t, Options{})
+	}
+	run("10:00", "one")
+	run("11:00", "one, two")
+	files := []string{mirrorIDFile, "host.json"}
+	for back := 1; back <= len(files); back++ { // the last writes did not happen
+		var old []string
+		for _, n := range files[:back] {
+			old = append(old, read(t, f.mirrored(n)))
+		}
+		run(fmt.Sprintf("1%d:10", back+1), fmt.Sprint("changed ", back))
+		for i, n := range files[:back] {
+			write(t, f.mirrored(n), old[i])
+		}
+		_, before := f.id(t)
+		run(fmt.Sprintf("1%d:20", back+1), fmt.Sprint("changed ", back))
+		if _, gen := f.id(t); gen < before+2 {
+			t.Errorf("generation %d after %d", gen, before)
+		}
+	}
+	// A manifest of a version that did not remember its times.
+	m, err := readManifest(manifestFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Written, m.Generation = nil, m.Generation-1
+	if err := writeManifest(manifestFile, m); err != nil {
+		t.Fatal(err)
+	}
+	run("15:00", "from the new version")
+}
+
 // A run that was stopped after it copied something leaves a sign, so that the
 // next one raises the generation although it finds nothing to copy.
 func TestGenerationAfterAnInterruptedRun(t *testing.T) {

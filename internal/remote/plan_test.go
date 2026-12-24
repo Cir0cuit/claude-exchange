@@ -213,6 +213,12 @@ func TestPlanHost(t *testing.T) {
 		i.LastSync = time.Date(2026, 1, 1, h, 0, 0, 0, time.UTC)
 		return i
 	}
+	stamps := func(hours ...int) (out []string) {
+		for _, h := range hours {
+			out = append(out, core.SyncStamp(at(me, h).LastSync))
+		}
+		return
+	}
 	m := func(id string, gen int64, i core.HostInfo) Mirror {
 		return Mirror{Exists: true, ID: id, Gen: gen, Info: i, HasInfo: true}
 	}
@@ -226,6 +232,8 @@ func TestPlanHost(t *testing.T) {
 		here, there Mirror
 		known       HostState
 		ids         []string // the mirrors this install wrote
+		gen         int64    // the last generation of the first one
+		written     []string // the last_sync it wrote
 		skip        []string
 		want        string // act, then "delete", "union", "skip=…"
 	}{
@@ -242,6 +250,15 @@ func TestPlanHost(t *testing.T) {
 		{name: "own, other id, other install", own: true, here: m("b", 1, me), there: m("a", 3, other), want: "refuse"},
 		{name: "own, other install, taken over", own: true, takeOver: true, here: m("b", 1, me), there: m("a", 3, other), want: "push union"},
 		{name: "own, same id, computer renamed", own: true, here: m("a", 4, me), there: m("a", 3, other), known: HostState{ID: "a", Gen: 3}, want: "push delete"},
+		{name: "own, a copy of this computer raised the generation", own: true, here: m("a", 3, at(me, 3)), there: m("a", 4, at(me, 4)), ids: []string{"a"}, gen: 3, written: stamps(1, 3), want: "refuse"},
+		{name: "own, a copy of this computer wrote the same generation", own: true, here: m("a", 4, at(me, 5)), there: m("a", 4, at(me, 4)), ids: []string{"a"}, gen: 4, written: stamps(1, 3, 5), want: "refuse"},
+		{name: "own, a copy of this computer wrote an earlier generation", own: true, here: m("a", 9, at(me, 7)), there: m("a", 4, at(me, 4)), ids: []string{"a"}, gen: 9, written: stamps(1, 3, 5, 7), want: "refuse"},
+		{name: "own, a copy, the name is kept with a new id", own: true, takeOver: true, here: m("b", 9, at(me, 7)), there: m("a", 4, at(me, 4)), ids: []string{"b", "a"}, gen: 9, written: stamps(1, 3, 5, 7), want: "push union"},
+		{name: "own, the server has a state of this computer", own: true, here: m("a", 9, at(me, 7)), there: m("a", 4, at(me, 3)), ids: []string{"a"}, gen: 9, written: stamps(1, 3, 5, 7), want: "push delete union"},
+		{name: "own, the server has a state from before the first remembered one", own: true, here: m("a", 9, at(me, 7)), there: m("a", 2, at(me, 2)), ids: []string{"a"}, gen: 9, written: stamps(3, 5, 7), want: "push delete union"},
+		{name: "before the run: a copy of this computer is newer there", own: true, before: true, here: m("a", 3, at(me, 3)), there: m("a", 4, at(me, 4)), ids: []string{"a"}, gen: 3, written: stamps(1, 3), want: ""},
+		{name: "before the run: lost here, a copy of this computer wrote there", own: true, before: true, there: m("a", 4, at(me, 4)), ids: []string{"a"}, gen: 3, written: stamps(1, 3), want: ""},
+		{name: "earlier mirror of this copy, the computer with the name goes on", here: m("a", 9, at(me, 5)), there: m("a", 4, at(me, 4)), ids: []string{"b", "a"}, written: stamps(1, 3, 5), want: "fetch delete"},
 		{name: "own, no mirror here after the run", own: true, there: m("a", 3, me), want: ""},
 		{name: "before the run: lost here", own: true, before: true, there: m("a", 3, me), want: "fetch"},
 		{name: "before the run: another computer that looks the same", own: true, before: true, there: m("a", 3, me), ids: []string{"b"}, want: ""},
@@ -284,7 +301,7 @@ func TestPlanHost(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := PlanHost(HostInput{Host: "fedora", Own: tt.own, Me: me, Here: tt.here, There: tt.there,
-				Known: tt.known, Ids: tt.ids, SkipOnPull: tt.skip, BeforeMirror: tt.before, TakeOver: tt.takeOver})
+				Known: tt.known, Mine: core.OwnMirrors{IDs: tt.ids, Generation: tt.gen, Written: tt.written}, SkipOnPull: tt.skip, BeforeMirror: tt.before, TakeOver: tt.takeOver})
 			s := string(got.Act)
 			if got.Delete {
 				s += " delete"

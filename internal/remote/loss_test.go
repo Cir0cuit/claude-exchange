@@ -606,6 +606,65 @@ func TestTwoComputersOneName(t *testing.T) {
 	wantFile(t, server, "rules of the second computer")
 }
 
+// The home folder of a computer was copied to a second one, or its disk was
+// cloned, and both stay in use: the same name, state and mirror id.
+func TestCopiedHome(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one, two := newComputer(t, s), newComputer(t, s)
+		a := one.host("fedora")
+		one.sync(a)
+		b := s.env("fedora", two.share)
+		os.RemoveAll(two.share)
+		copyTree(t, one.share, two.share)
+		copyTree(t, a.Home, b.Home)
+		rules := func(env *core.Env, text string) { write(t, filepath.Join(env.ClaudeDir, "CLAUDE.md"), text, 0) }
+		server := filepath.Join(s.root, "hosts/fedora/claude/CLAUDE.md")
+		tick := func() { time.Sleep(1100 * time.Millisecond) } // host.json has seconds
+		sync := func(c *computer, env *core.Env, refused bool) {
+			t.Helper()
+			res, err := c.try(env)
+			if err != nil || res.Err != nil {
+				t.Fatalf("sync: %+v, %v", res, err)
+			}
+			if notes := strings.Join(res.Notes, "\n"); strings.Contains(notes, "copied home folder") != refused {
+				t.Errorf("refused is not %v: %q", refused, notes)
+			}
+			if st, _ := ReadStatus(env); refused && len(st.Notes) == 0 {
+				t.Error("the status does not say it")
+			}
+		}
+
+		tick()
+		rules(a, "rules of one")
+		sync(one, a, false)
+		tick()
+		for i := range 3 { // also when its own generation is higher by now
+			rules(b, fmt.Sprint("rules of the copy ", i))
+			sync(two, b, true)
+			wantFile(t, server, "rules of one")
+		}
+		tick()
+		rules(a, "rules of one, later")
+		sync(one, a, false)
+		wantFile(t, server, "rules of one, later")
+
+		// The copy gets a name of its own, as the message says.
+		laptop := *b
+		laptop.Host = "laptop"
+		tick()
+		sync(two, &laptop, false)
+		tick()
+		rules(a, "rules of one, still later")
+		sync(one, a, false)
+		sync(two, &laptop, false)
+		sync(one, a, false)
+		for _, dir := range []string{s.root, one.share, two.share} {
+			wantFile(t, filepath.Join(dir, "hosts/fedora/claude/CLAUDE.md"), "rules of one, still later")
+			wantFile(t, filepath.Join(dir, "hosts/laptop/claude/CLAUDE.md"), "rules of the copy 2")
+		}
+	})
+}
+
 // A file system that does not keep letter case apart, under Linux too.
 func TestNamesThatDifferInCase(t *testing.T) {
 	old := foldsCase

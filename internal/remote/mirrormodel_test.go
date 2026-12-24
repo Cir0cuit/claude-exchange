@@ -86,6 +86,9 @@ func (m *mworld) msync(c *mcomp, h string, hook func(int, bool) error) Result {
 		return res, fmt.Sprint(res.Notes, err)
 	}
 	res, told := sync(false)
+	if strings.Contains(told, "copied home folder") {
+		m.fail("%s takes itself for a copied computer", h)
+	}
 	// A host that lost its state, and then meets a still older mirror of its
 	// own, cannot prove that it is its own. The user does what the message
 	// says.

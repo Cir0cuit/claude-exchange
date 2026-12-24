@@ -2,11 +2,13 @@ package core
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // MirrorIDFile is the file in hosts/<host>/ that names the mirror: a random
@@ -42,27 +44,77 @@ func ReadMirrorID(dir string) (id string, gen int64) {
 	return ParseMirrorID(string(data))
 }
 
-// OwnMirrorIDs are the ids of the mirrors that the install with this state dir
-// wrote, the present one first. It is empty for an install that never synced
-// or lost its state.
-func OwnMirrorIDs(stateDir string) []string {
+// OwnMirrors is what an install remembers of the mirrors it wrote.
+type OwnMirrors struct {
+	// IDs are their ids, the present one first.
+	IDs []string
+	// Generation is the last one of the present mirror.
+	Generation int64
+	// Written are the times it wrote as last_sync into host.json, as
+	// SyncStamp gives them, the latest last. Earlier ones may be missing.
+	Written []string
+}
+
+// SyncStamp is a last_sync as OwnMirrors keeps it; such texts sort by time.
+func SyncStamp(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+// Has reports whether id is that of a mirror this install wrote or took over.
+func (o OwnMirrors) Has(id string) bool { return id != "" && slices.Contains(o.IDs, id) }
+
+// Wrote reports whether this install wrote the state of a mirror with one of
+// its ids. Two computers have the same ids when one is a copy of the other: a
+// copied home folder or a cloned disk. Then one of them finds a generation or
+// a last_sync that it did not write. What is from before the first remembered
+// time counts as its own.
+func (o OwnMirrors) Wrote(id string, gen int64, lastSync time.Time) bool {
+	if len(o.Written) == 0 {
+		return true
+	}
+	if len(o.IDs) > 0 && id == o.IDs[0] && gen > o.Generation {
+		return false
+	}
+	s := SyncStamp(lastSync)
+	return s < o.Written[0] || slices.Contains(o.Written, s)
+}
+
+// CopiedMirror says what to do when a mirror has the id of this install and
+// another computer wrote it. where names its folder.
+func CopiedMirror(where, host string) string {
+	return fmt.Sprintf("another computer writes %s as this same host: one of the two is a copy of the other (a copied home folder or a cloned disk), "+
+		"or this computer was restored from an older backup. On the copy, run cx install --host NAME with a name of its own; "+
+		"on the computer that keeps the name, run cx install --host %s", where, host)
+}
+
+// ReadOwnMirrors reads what the install with this state dir remembers. It is
+// empty for an install that never synced or lost its state.
+func ReadOwnMirrors(stateDir string) OwnMirrors {
 	data, err := os.ReadFile(filepath.Join(stateDir, ManifestFile))
 	if err != nil {
-		return nil
+		return OwnMirrors{}
 	}
 	var m struct {
-		MirrorID string   `json:"mirror_id"`
-		Earlier  []string `json:"earlier_ids"`
+		MirrorID   string   `json:"mirror_id"`
+		Earlier    []string `json:"earlier_ids"`
+		Generation int64    `json:"generation"`
+		Written    []string `json:"written"`
 	}
 	if json.Unmarshal(data, &m) != nil || m.MirrorID == "" {
-		return nil
+		return OwnMirrors{}
 	}
-	return append([]string{m.MirrorID}, m.Earlier...)
+	return OwnMirrors{IDs: append([]string{m.MirrorID}, m.Earlier...), Generation: m.Generation, Written: m.Written}
 }
+
+// OwnMirrorIDs are the ids in ReadOwnMirrors.
+func OwnMirrorIDs(stateDir string) []string { return ReadOwnMirrors(stateDir).IDs }
 
 // OwnsMirror reports whether the state dir proves that the host folder dir is
 // a mirror of this install.
 func OwnsMirror(stateDir, dir string) bool {
 	id, _ := ReadMirrorID(dir)
-	return id != "" && slices.Contains(OwnMirrorIDs(stateDir), id)
+	return ReadOwnMirrors(stateDir).Has(id)
 }

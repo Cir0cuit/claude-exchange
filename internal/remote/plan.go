@@ -351,9 +351,8 @@ type HostInput struct {
 	Host string
 	Own  bool // it is this install's own mirror
 	Me   core.HostInfo
-	// Ids are the ids of the mirrors that this install wrote, the present one
-	// first (core.OwnMirrorIDs).
-	Ids         []string
+	// Mine is what this install remembers of the mirrors it wrote.
+	Mine        core.OwnMirrors
 	Here, There Mirror
 	Known       HostState
 	SkipOnPull  []string
@@ -382,18 +381,22 @@ type HostPlan struct {
 // mine reports whether m is a mirror of this install. Its id proves it; an
 // install that lost its state can only look at host.json.
 func (in HostInput) mine(m Mirror) (bool, string) {
-	if m.ID != "" && slices.Contains(in.Ids, m.ID) {
+	if in.Mine.Has(m.ID) {
 		return true, ""
 	}
 	same, reason := true, ""
 	if m.HasInfo {
 		same, reason = core.SameInstall(m.Info, in.Me)
 	}
-	if same && m.ID != "" && len(in.Ids) > 0 {
+	if same && m.ID != "" && len(in.Mine.IDs) > 0 {
 		return false, "it was set up again or taken over since this host last synced"
 	}
 	return same, reason
 }
+
+// wrote reports whether this install wrote the state of m, a mirror with one
+// of its ids.
+func (in HostInput) wrote(m Mirror) bool { return in.Mine.Wrote(m.ID, m.Gen, m.Info.LastSync) }
 
 // PlanHost decides which side of a host mirror is newer. A mirror has one
 // writer, so it goes as a whole.
@@ -425,8 +428,10 @@ func PlanHost(in HostInput) HostPlan {
 
 	if in.Own {
 		mine, reason := in.mine(t)
+		copied := in.Mine.Has(t.ID) && !in.wrote(t)
 		if in.BeforeMirror {
 			switch {
+			case copied: // refused after the mirror run
 			case !h.complete() && t.complete() && t.HasInfo && mine: // lost
 				return fetch(false)
 			case h.ID != "" && h.ID == t.ID && t.Gen > h.Gen:
@@ -441,6 +446,8 @@ func PlanHost(in HostInput) HostPlan {
 			return plan // no mirror run yet
 		case !t.complete():
 			return push(false)
+		case copied && (!in.TakeOver || h.ID == t.ID):
+			return refuse(core.CopiedMirror("the server's folder hosts/"+in.Host, in.Host))
 		case h.ID != "" && h.ID == t.ID:
 			if h.Gen > t.Gen || (h.Gen == 0 && t.Gen == 0 && later(h, t)) {
 				return push(h.Gen > t.Gen)
@@ -468,6 +475,10 @@ func PlanHost(in HostInput) HostPlan {
 		return push(false)
 	case h.ID != "" && h.ID == t.ID:
 		switch {
+		case in.Mine.Has(h.ID) && in.wrote(h) && !in.wrote(t):
+			// The earlier mirror of this host, which was a copy of the
+			// computer that still has the name.
+			return fetch(true)
 		case h.Gen > t.Gen:
 			return push(true)
 		case t.Gen > h.Gen:
@@ -495,7 +506,7 @@ func PlanHost(in HostInput) HostPlan {
 	if in.Known.Fetched || h.ID == "" {
 		return fetch(false)
 	}
-	if slices.Contains(in.Ids, h.ID) {
+	if in.Mine.Has(h.ID) {
 		return refuse(fmt.Sprintf("hosts/%s on the exchange is the earlier mirror of this host, and the server has another host of that name; "+
 			"when hosts/%s is complete, delete hosts/%s here, and the next sync fetches the other one", in.Host, in.Me.Host, in.Host))
 	}

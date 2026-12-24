@@ -118,13 +118,13 @@ type session struct {
 	lasts    []string // notes for the status
 	problems []error  // shared files that could not be written here
 
-	locked  bool            // the ShareLock "remote" is ours
-	unlock  func()          // gives it back
-	stopped func() bool     // the user or the system ended this run
-	settled map[string]bool // hosts that are not to be sent
-	done    bool            // the transfer ran to its end
-	trashed string          // see trashPath
-	ids     []string        // see ownIDs
+	locked  bool             // the ShareLock "remote" is ours
+	unlock  func()           // gives it back
+	stopped func() bool      // the user or the system ended this run
+	settled map[string]bool  // hosts that are not to be sent
+	done    bool             // the transfer ran to its end
+	trashed string           // see trashPath
+	own     *core.OwnMirrors // see mine
 	cancel  context.CancelCauseFunc
 	clock   int64 // the server's clock minus ours, in seconds
 }
@@ -386,7 +386,7 @@ func (r *session) run(ctx context.Context, runMirror func() error) error {
 		return nil
 	}
 	mirrorErr := r.runOwn(runMirror)
-	r.ids = nil
+	r.own = nil
 	if errors.Is(mirrorErr, mirror.ErrBusy) {
 		// That run does the server part as well.
 		res.Busy = true

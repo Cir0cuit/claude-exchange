@@ -146,8 +146,8 @@ A host writes only under `hosts/<its own name>/`, plus the shared areas
 `memory/ tools/ handoffs/ inbox/`. It never modifies another host's mirror:
 before writing, `mirror.Run` checks that the folder is its own.
 
-**Whose mirror it is.** The mirror id (§3) in the local manifest proves it: only
-one install has that state dir. The manifest also keeps the ids of the mirrors
+**Whose mirror it is.** The mirror id (§3) in the local manifest proves it, as long
+as only one install has that state dir. The manifest also keeps the ids of the mirrors
 this install wrote earlier or took over (`earlier_ids`). A folder with another
 id is refused, pointing to `cx install --host NAME`, unless
 `Options.TakeOver` is set (explicit `cx install --host`). An install without a
@@ -157,6 +157,19 @@ empty fields are not compared); two computers can look the same, so that is no
 proof. Whoever goes on with a mirror that is not proven gives it a new id before
 anything else is written. A former owner that still runs is refused from then on
 and does not take the name back.
+
+**Copied computers.** After a copied home folder or a cloned disk two computers have
+one state dir, so the ids prove nothing. The manifest therefore also keeps the
+`last_sync` times this install wrote into `host.json` (`written`, the last 2000). A
+folder, here or on a server, that has an id of this install but a higher
+generation than the manifest, or a `last_sync` that is not in the list and later
+than its first entry, was written by the other computer: it is refused with
+`core.CopiedMirror`, which says to give the copy its own name with `cx install
+--host NAME`. An install whose state dir came back from an older backup looks the
+same and takes its mirror back with `cx install --host <name>`. For this the
+manifest is written before `host.json`, and that before `.mirror-id`: whatever
+stops a run, the manifest knows what is on the exchange. Manifests without the
+list, from versions before 1.4.0, are trusted until the first run adds it.
 
 **Locks for every host: `.locks/`.** Two computers can write to one exchange
 at the same moment. Every writer of a shared area (`memory/ tools/ handoffs/
@@ -301,8 +314,8 @@ Sources → destinations under `hosts/<host>/`:
      why; it is copied to `state/`. `cx sync` and `cx status` print one line.
    Unreadable entries are skipped silently.
 5. **State**: `seen.json`, `decisions.json`, `scratch-left-out.json` → `state/`.
-6. **`host.json`**: `last_sync` is refreshed on every run that copied
-   something or when the stored value is older than 6 hours; `last_change`
+6. **`host.json`**: `last_sync` is refreshed on every run that raises the
+   generation or when the stored value is older than 6 hours; `last_change`
    only when something was copied.
 
 **Deletion.** The mirror never deletes under `claude/projects/`,
@@ -345,7 +358,7 @@ an error, is reported once, and does not stop the run: smaller files may still
 fit. What was copied stays recorded in the manifest.
 
 **Incremental.** State file `<state dir>/manifest.json`:
-`{mirror_id, earlier_ids, generation, partial, last_verify, files: {"<dest rel path>": [size, mtime_unix_nanos]}}`.
+`{mirror_id, earlier_ids, generation, partial, last_verify, written, files: {"<dest rel path>": [size, mtime_unix_nanos]}}`.
 A source file whose size and mtime equal the manifest entry is skipped
 without touching the share. `mirror_id` is a random id also stored in
 `hosts/<host>/.mirror-id` as `<id> <generation>`; the generation goes up by

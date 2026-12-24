@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
+	"time"
 
 	"github.com/Cir0cuit/claude-exchange/internal/core"
 )
@@ -27,7 +29,21 @@ type manifest struct {
 	// files on the share changed and the generation there does not say so.
 	Partial    bool             `json:"partial,omitempty"`
 	LastVerify string           `json:"last_verify,omitempty"`
+	Written    []string         `json:"written,omitempty"` // see core.OwnMirrors
 	Files      map[string]entry `json:"files"`
+}
+
+func (m manifest) own() core.OwnMirrors {
+	return core.OwnMirrors{IDs: append([]string{m.MirrorID}, m.Earlier...), Generation: m.Generation, Written: m.Written}
+}
+
+// written adds a last_sync to the ones that this install wrote.
+func (m manifest) written(last time.Time) []string {
+	out, s := m.Written, core.SyncStamp(last)
+	if s != "" && !slices.Contains(out, s) {
+		out = append(slices.Clone(out), s)
+	}
+	return out[max(0, len(out)-maxWritten):]
 }
 
 // readManifest returns an empty manifest when the file is missing. A broken

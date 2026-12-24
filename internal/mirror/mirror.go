@@ -68,6 +68,7 @@ const (
 	verifyTolerance = 2 * time.Second
 	mirrorIDFile    = core.MirrorIDFile
 	maxEarlier      = 20
+	maxWritten      = 2000
 	// verifyEvery is how often a run compares against the share itself even
 	// when the manifest is trusted, to repair a share damaged behind cx's
 	// back (chkdsk after an unclean shutdown).
@@ -109,6 +110,10 @@ type run struct {
 	// foreign is the id of a mirror that this install cannot prove to be its
 	// own and takes over; id is a new one then.
 	foreign string
+	// copied is true when the foreign mirror has an id of this install, which
+	// another computer uses too.
+	copied bool
+	theirs *core.HostInfo // host.json at the start of the run, nil without one
 	// behind is true when the share went back in time: it has an earlier
 	// generation than the manifest.
 	behind bool
@@ -249,15 +254,18 @@ func LastRun(stateDir string) time.Time {
 // ours but has a mirror id that this install never used was taken over by
 // another computer of the same kind.
 func (r *run) checkOwner() error {
-	theirs, err := core.ReadHostInfo(filepath.Join(r.hostDir, "host.json"))
-	if err != nil {
+	if r.theirs == nil {
 		return nil // no host.json yet: nobody else claims the folder
 	}
+	theirs := *r.theirs
 	same, reason := core.SameInstall(theirs, r.env.LocalHostInfo())
 	r.ownDir = same
 	proven := r.foreign == "" && !r.fresh
 	if proven || r.opts.TakeOver || (same && (r.fresh || r.loaded.MirrorID == "")) {
 		return nil
+	}
+	if r.copied {
+		return errors.New(core.CopiedMirror("the exchange folder "+r.hostDir, r.env.Host))
 	}
 	if same {
 		reason = "it was set up again or taken over since this host last synced"
@@ -276,7 +284,14 @@ func (r *run) loadManifest() error {
 	r.loaded = m
 	shareID, gen := core.ReadMirrorID(r.hostDir)
 	r.gen = gen
+	var lastSync time.Time
+	if info, err := core.ReadHostInfo(filepath.Join(r.hostDir, "host.json")); err == nil {
+		r.theirs, lastSync = &info, info.LastSync
+	}
 	switch {
+	case m.own().Has(shareID) && !m.own().Wrote(shareID, gen, lastSync):
+		// Another computer has the same state dir, so the id proves nothing.
+		r.foreign, r.copied = shareID, true
 	case shareID != "" && shareID == m.MirrorID:
 		// Our own mirror: the manifest tells which files we wrote. A
 		// generation that differs means the share went back in time
@@ -310,7 +325,11 @@ func (r *run) takeOver() error {
 	if r.foreign == "" {
 		return nil
 	}
-	m := manifest{MirrorID: r.id, Earlier: r.earlier(), Generation: r.gen, Partial: true, Files: map[string]entry{}}
+	m := manifest{MirrorID: r.id, Earlier: r.earlier(), Generation: r.gen, Partial: true, Written: r.loaded.Written, Files: map[string]entry{}}
+	if len(m.Written) > 0 && r.theirs != nil {
+		// A run that is stopped now goes on with the mirror next time.
+		m.Written = r.loaded.written(r.theirs.LastSync)
+	}
 	if err := writeManifest(r.manifestPath(), m); err != nil {
 		return err
 	}
@@ -333,11 +352,15 @@ func (r *run) writeMirrorID(gen int64) error {
 	err := core.AtomicWrite(filepath.Join(r.hostDir, mirrorIDFile), []byte(fmt.Sprintf("%s %d\n", r.id, gen)), 0o666)
 	switch {
 	case core.IsNoSpace(err):
-		return fmt.Errorf("the exchange is full; free space on it and sync again: %w", err)
+		return fullError(err)
 	case err != nil:
 		return fmt.Errorf("cannot record the mirror id on the exchange: %w", err)
 	}
 	return nil
+}
+
+func fullError(err error) error {
+	return fmt.Errorf("the exchange is full; free space on it and sync again: %w", err)
 }
 
 func verifyDue(last string) bool {
@@ -599,7 +622,7 @@ func (r *run) savePartial() {
 	for k, v := range r.files {
 		merged[k] = v
 	}
-	m := manifest{MirrorID: r.id, Earlier: r.earlier(), Generation: r.lastGeneration(), Partial: true, LastVerify: r.loaded.LastVerify, Files: merged}
+	m := manifest{MirrorID: r.id, Earlier: r.earlier(), Generation: r.lastGeneration(), Partial: true, LastVerify: r.loaded.LastVerify, Written: r.loaded.Written, Files: merged}
 	if err := writeManifest(r.manifestPath(), m); err != nil {
 		r.detail("error: %v", err)
 	}
@@ -764,39 +787,43 @@ func (r *run) lastGeneration() int64 {
 	return r.gen
 }
 
-// finish writes the mirror id (with a new generation when the share
-// changed), the manifest and host.json, each only when it changed. The
+// finish writes the manifest, host.json and the mirror id (with a new
+// generation when the share changed), each only when it changed. The
 // generation also rises when an earlier run changed the share and did not get
 // here, and when the share has another one than the manifest: a computer that
-// has the present number may hold other files.
+// has the present number may hold other files. The manifest comes first: a
+// generation or a last_sync on the share that is not in it was written by
+// another computer.
 func (r *run) finish() error {
 	if r.opts.DryRun {
 		return nil
 	}
 	gen := r.lastGeneration()
-	if r.changed || r.fresh || r.foreign != "" || r.loaded.Partial || r.gen != gen ||
-		(r.loaded.MirrorID == r.id && r.gen != r.loaded.Generation) {
+	raised := r.changed || r.fresh || r.foreign != "" || r.loaded.Partial || r.gen != gen ||
+		(r.loaded.MirrorID == r.id && r.gen != r.loaded.Generation)
+	if raised {
 		gen++
-		if err := r.writeMirrorID(gen); err != nil {
-			// Keep what was copied on record, so the next run does not
-			// start over.
-			r.savePartial()
-			return err
-		}
 	}
+	old, info := r.hostInfo(raised)
+	written := r.loaded.written(info.LastSync)
 	lastVerify := r.loaded.LastVerify
 	if !r.trust {
 		lastVerify = time.Now().UTC().Format(time.RFC3339)
 	}
 	if r.savedPartial || r.loaded.Partial || r.loaded.MirrorID != r.id || r.loaded.Generation != gen ||
-		r.loaded.LastVerify != lastVerify || !maps.Equal(r.loaded.Files, r.files) {
-		m := manifest{MirrorID: r.id, Earlier: r.earlier(), Generation: gen, LastVerify: lastVerify, Files: r.files}
+		r.loaded.LastVerify != lastVerify || !slices.Equal(r.loaded.Written, written) || !maps.Equal(r.loaded.Files, r.files) {
+		m := manifest{MirrorID: r.id, Earlier: r.earlier(), Generation: gen, LastVerify: lastVerify, Written: written, Files: r.files}
 		if err := writeManifest(r.manifestPath(), m); err != nil {
 			return err
 		}
 	}
-	if err := r.writeHostInfo(); err != nil {
+	if err := r.writeHostInfo(old, info); err != nil {
 		return err
+	}
+	if raised {
+		if err := r.writeMirrorID(gen); err != nil {
+			return err
+		}
 	}
 	marker := filepath.Join(r.env.StateDir, lastRunFile)
 	now := time.Now()
@@ -806,26 +833,34 @@ func (r *run) finish() error {
 	return nil
 }
 
-// writeHostInfo refreshes host.json: last_change and last_sync when the
-// mirror changed, last_sync alone when it is older than syncRefresh.
-func (r *run) writeHostInfo() error {
-	path := filepath.Join(r.hostDir, "host.json")
-	old, _ := core.ReadHostInfo(path)
-	info := r.env.LocalHostInfo()
+// hostInfo is host.json as it is and as it should be: with new last_change and
+// last_sync when the mirror changed, with a new last_sync alone when only the
+// generation rises or it is older than syncRefresh.
+func (r *run) hostInfo(raised bool) (old, info core.HostInfo) {
+	old, _ = core.ReadHostInfo(filepath.Join(r.hostDir, "host.json"))
+	info = r.env.LocalHostInfo()
 	info.LastSync, info.LastChange = old.LastSync, old.LastChange
 	now := r.env.Now()
 	changed := r.rep.Copied+r.rep.Appended+r.rep.Deleted > 0
 	if changed {
 		info.LastSync, info.LastChange = now, now
-	} else if info.LastSync.IsZero() || now.Sub(info.LastSync) > syncRefresh {
+	} else if raised || info.LastSync.IsZero() || now.Sub(info.LastSync) > syncRefresh {
 		info.LastSync = now
 	}
+	return old, info
+}
+
+func (r *run) writeHostInfo(old, info core.HostInfo) error {
+	path := filepath.Join(r.hostDir, "host.json")
 	a, _ := old.MarshalJSON()
 	b, _ := info.MarshalJSON()
 	if bytes.Equal(a, b) && core.Exists(path) {
 		return nil
 	}
-	if err := core.WriteHostInfo(path, info); err != nil {
+	switch err := core.WriteHostInfo(path, info); {
+	case core.IsNoSpace(err):
+		return fullError(err)
+	case err != nil:
 		return fmt.Errorf("cannot update host.json on the exchange: %w", err)
 	}
 	return nil

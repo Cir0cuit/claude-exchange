@@ -51,20 +51,21 @@ func (r *session) localHosts() ([]string, error) {
 	return out, nil
 }
 
-// ownIDs are the ids of this install's mirrors, read once before the mirror
-// run and once after it.
-func (r *session) ownIDs() []string {
-	if r.ids == nil {
-		r.ids = append([]string{}, core.OwnMirrorIDs(r.env.StateDir)...)
+// mine is what this install remembers of its mirrors, read once before the
+// mirror run and once after it.
+func (r *session) mine() core.OwnMirrors {
+	if r.own == nil {
+		own := core.ReadOwnMirrors(r.env.StateDir)
+		r.own = &own
 	}
-	return r.ids
+	return *r.own
 }
 
 // planHost asks PlanHost about one host.
 func (r *session) planHost(host string, there Mirror, before bool) HostPlan {
 	here, _, _ := r.localMirror(host)
 	in := HostInput{
-		Host: host, Own: host == r.env.Host, Me: r.env.LocalHostInfo(), Ids: r.ownIDs(),
+		Host: host, Own: host == r.env.Host, Me: r.env.LocalHostInfo(), Mine: r.mine(),
 		Here: here, There: there, SkipOnPull: r.env.Remote.SkipOnPull,
 		BeforeMirror: before, TakeOver: r.opts.TakeOver,
 	}
@@ -74,9 +75,9 @@ func (r *session) planHost(host string, there Mirror, before bool) HostPlan {
 	if in.Own && r.joining && !here.complete() && there.HasInfo {
 		// This install has no mirror and may not even have its name yet:
 		// what another install left under it comes along like any host.
-		in.Own = slices.Contains(in.Ids, there.ID)
+		in.Own = in.Mine.Has(there.ID)
 	}
-	if in.Own && !before && here.ID != "" && len(in.Ids) > 0 && !slices.Contains(in.Ids, here.ID) {
+	if in.Own && !before && here.ID != "" && len(in.Mine.IDs) > 0 && !in.Mine.Has(here.ID) {
 		// The mirror run was refused: another install uses this name in the
 		// same folder.
 		in.Own = false
