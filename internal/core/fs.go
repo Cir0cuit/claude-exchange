@@ -160,6 +160,21 @@ func MkdirShare(path string) error {
 	return nil
 }
 
+// RemoveEmptyTree removes the folder dir when there is no file in it, only
+// more empty folders. Folders that lead to a file stay.
+func RemoveEmptyTree(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			RemoveEmptyTree(filepath.Join(dir, e.Name()))
+		}
+	}
+	_ = os.Remove(dir) // fails when something is left
+}
+
 // InsideDir reports whether path lies strictly below base (base itself is
 // not inside). Both are cleaned; symlinks are not resolved.
 func InsideDir(base, path string) bool {

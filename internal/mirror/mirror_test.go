@@ -575,16 +575,24 @@ func TestVerifyAndMirrorID(t *testing.T) {
 		t.Fatalf("verify run copied %d, want 1", rep.Copied)
 	}
 
-	// Share id differs from the manifest: verify mode, adopt the share's id,
-	// delete nothing (we cannot know which files there are ours).
+	// The share has the id of an earlier mirror of this install: verify mode,
+	// adopt that id, delete nothing (we cannot know which files are ours).
 	write(t, f.mirrored(mirrorIDFile), "0123456789abcdef\n")
+	m, err := readManifest(filepath.Join(f.state, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Earlier = []string{"0123456789abcdef"}
+	if err := writeManifest(filepath.Join(f.state, "manifest.json"), m); err != nil {
+		t.Fatal(err)
+	}
 	os.Remove(f.mirrored(settings))
 	os.Remove(filepath.Join(f.claude, "skills", "s", "SKILL.md"))
 	rep := f.run(t, Options{})
 	if rep.Copied != 1 || rep.Deleted != 0 || !f.has(settings) || !f.has("claude/skills/s/SKILL.md") {
 		t.Errorf("mismatch run: %+v", rep)
 	}
-	m, err := readManifest(filepath.Join(f.state, "manifest.json"))
+	m, err = readManifest(filepath.Join(f.state, "manifest.json"))
 	if err != nil || m.MirrorID != "0123456789abcdef" {
 		t.Errorf("manifest id = %q (%v), want the share's", m.MirrorID, err)
 	}

@@ -40,7 +40,7 @@ func (r *run) skippedKey(key string) bool {
 // mirror's own; any other copy may be the last one and stays, unless the
 // built-in lists exclude it.
 func (r *run) dropSkipped() {
-	if r.idNew || r.loaded.MirrorID != r.id {
+	if r.loaded.MirrorID != r.id {
 		return
 	}
 	seen := map[string]bool{} // skip paths may overlap

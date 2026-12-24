@@ -15,9 +15,10 @@ import (
 	"maps"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"regexp"
-	"strconv"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -65,7 +66,8 @@ const (
 	syncRefresh     = 6 * time.Hour
 	tailCompare     = 4096
 	verifyTolerance = 2 * time.Second
-	mirrorIDFile    = ".mirror-id"
+	mirrorIDFile    = core.MirrorIDFile
+	maxEarlier      = 20
 	// verifyEvery is how often a run compares against the share itself even
 	// when the manifest is trusted, to repair a share damaged behind cx's
 	// back (chkdsk after an unclean shutdown).
@@ -101,8 +103,16 @@ type run struct {
 	// no Verify, verified less than a day ago).
 	trust bool
 	id    string // the mirror id this run ends with
-	idNew bool   // id must be written to the share
-	gen   int64  // generation on the share at the start of the run
+	// fresh is true when the folder had no mirror id: files in it are from
+	// before the first run.
+	fresh bool
+	// foreign is the id of a mirror that this install cannot prove to be its
+	// own and takes over; id is a new one then.
+	foreign string
+	// behind is true when the share went back in time: it has an earlier
+	// generation than the manifest.
+	behind bool
+	gen    int64 // generation on the share at the start of the run
 	// ownDir is true when hosts/<host>/host.json positively describes this
 	// install, so files there that cx does not mirror may be cleaned up.
 	ownDir  bool
@@ -189,6 +199,9 @@ func Run(env *core.Env, opts Options) (Report, error) {
 		if err := core.MkdirShare(r.hostDir); err != nil {
 			return rep, &core.ShareError{Reason: fmt.Sprintf("cannot create %s (%v); it may be mounted read-only", r.hostDir, err)}
 		}
+		if err := r.takeOver(); err != nil {
+			return rep, err
+		}
 	}
 
 	if r.shared.Problem != "" {
@@ -232,17 +245,22 @@ func LastRun(stateDir string) time.Time {
 // checkOwner refuses to write into a host folder whose host.json describes
 // another install, unless the manifest proves the folder is ours or the
 // caller takes the name over. A wrong host name in config.json or CX_HOST
-// would otherwise overwrite another host's mirror.
+// would otherwise overwrite another host's mirror. A folder that looks like
+// ours but has a mirror id that this install never used was taken over by
+// another computer of the same kind.
 func (r *run) checkOwner() error {
-	path := filepath.Join(r.hostDir, "host.json")
-	theirs, err := core.ReadHostInfo(path)
+	theirs, err := core.ReadHostInfo(filepath.Join(r.hostDir, "host.json"))
 	if err != nil {
 		return nil // no host.json yet: nobody else claims the folder
 	}
 	same, reason := core.SameInstall(theirs, r.env.LocalHostInfo())
 	r.ownDir = same
-	if same || r.opts.TakeOver || (r.loaded.MirrorID != "" && r.loaded.MirrorID == r.shareID()) {
+	proven := r.foreign == "" && !r.fresh
+	if proven || r.opts.TakeOver || (same && (r.fresh || r.loaded.MirrorID == "")) {
 		return nil
+	}
+	if same {
+		reason = "it was set up again or taken over since this host last synced"
 	}
 	return fmt.Errorf("the exchange folder %s belongs to another install, %s (%s), so this host must not mirror into it; "+
 		"give this host its own name with cx install --host NAME, or take the name over with cx install --host %s",
@@ -256,7 +274,7 @@ func (r *run) loadManifest() error {
 		r.detail("the manifest was unreadable and is rebuilt: %v", err)
 	}
 	r.loaded = m
-	shareID, gen := readMirrorID(filepath.Join(r.hostDir, mirrorIDFile))
+	shareID, gen := core.ReadMirrorID(r.hostDir)
 	r.gen = gen
 	switch {
 	case shareID != "" && shareID == m.MirrorID:
@@ -264,46 +282,62 @@ func (r *run) loadManifest() error {
 		// generation that differs means the share went back in time
 		// (restored image, repaired file system): compare against it.
 		r.id, r.old = shareID, m.Files
+		r.behind = gen < m.Generation
 		r.trust = !r.opts.Verify && gen == m.Generation && !verifyDue(m.LastVerify)
-	case shareID != "":
-		// The manifest belongs to another share (or was lost): adopt the
-		// share's id, compare against the share, and delete nothing this
-		// run because we cannot tell which files there are ours.
+		return nil
+	case slices.Contains(m.Earlier, shareID):
+		// Ours too, but the manifest belongs to another one by now: compare
+		// against the share, and delete nothing this run because we cannot
+		// tell which files there are ours.
 		r.id, r.old = shareID, map[string]entry{}
+		return nil
+	case shareID != "":
+		// Not provably ours. If checkOwner lets this run have it, the mirror
+		// gets a new id: whoever else writes it is refused from then on.
+		r.foreign = shareID
 	default:
-		id, err := newMirrorID()
-		if err != nil {
-			return err
+		r.fresh = true
+	}
+	r.old = map[string]entry{}
+	r.id, err = newMirrorID()
+	return err
+}
+
+// takeOver writes the new id of a foreign mirror before anything else is
+// written. The manifest comes first, so that this install knows both ids
+// whatever happens next.
+func (r *run) takeOver() error {
+	if r.foreign == "" {
+		return nil
+	}
+	m := manifest{MirrorID: r.id, Earlier: r.earlier(), Generation: r.gen, Partial: true, Files: map[string]entry{}}
+	if err := writeManifest(r.manifestPath(), m); err != nil {
+		return err
+	}
+	r.savedPartial = true
+	return r.writeMirrorID(r.gen)
+}
+
+// earlier are the ids for the manifest besides the present one.
+func (r *run) earlier() []string {
+	var out []string
+	for _, id := range append([]string{r.foreign, r.loaded.MirrorID}, r.loaded.Earlier...) {
+		if id != "" && id != r.id && !slices.Contains(out, id) && len(out) < maxEarlier {
+			out = append(out, id)
 		}
-		r.id, r.idNew, r.old = id, true, map[string]entry{}
+	}
+	return out
+}
+
+func (r *run) writeMirrorID(gen int64) error {
+	err := core.AtomicWrite(filepath.Join(r.hostDir, mirrorIDFile), []byte(fmt.Sprintf("%s %d\n", r.id, gen)), 0o666)
+	switch {
+	case core.IsNoSpace(err):
+		return fmt.Errorf("the exchange is full; free space on it and sync again: %w", err)
+	case err != nil:
+		return fmt.Errorf("cannot record the mirror id on the exchange: %w", err)
 	}
 	return nil
-}
-
-// shareID is the mirror id this run found on the share ("" for a new one).
-func (r *run) shareID() string {
-	if r.idNew {
-		return ""
-	}
-	return r.id
-}
-
-// readMirrorID reads hosts/<host>/.mirror-id: "<id> <generation>", or the
-// older "<id>" alone (generation 0).
-func readMirrorID(path string) (string, int64) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", 0
-	}
-	fields := strings.Fields(string(data))
-	if len(fields) == 0 {
-		return "", 0
-	}
-	var gen int64
-	if len(fields) > 1 {
-		gen, _ = strconv.ParseInt(fields[1], 10, 64)
-	}
-	return fields[0], gen
 }
 
 func verifyDue(last string) bool {
@@ -312,7 +346,7 @@ func verifyDue(last string) bool {
 }
 
 func (r *run) manifestPath() string {
-	return filepath.Join(r.env.StateDir, "manifest.json")
+	return filepath.Join(r.env.StateDir, core.ManifestFile)
 }
 
 func newMirrorID() (string, error) {
@@ -381,6 +415,9 @@ func (r *run) mirrorFile(src, key string, info fs.FileInfo, silent bool) {
 	dst := r.dest(key)
 	dstInfo, err := os.Stat(dst)
 	haveDst := err == nil && dstInfo.Mode().IsRegular()
+	if !haveDst {
+		r.makeRoom(key)
+	}
 	if !r.trust && haveDst && dstInfo.Size() == cur[0] && within(dstInfo.ModTime(), info.ModTime(), verifyTolerance) {
 		r.files[key] = cur
 		r.rep.Unchanged++
@@ -457,6 +494,56 @@ func (r *run) keepOldCopy(key, dst string, info fs.FileInfo) {
 	r.detail("kept the earlier, larger copy of %s as %s", key, filepath.Base(aside))
 }
 
+// makeRoom moves away what has another type than the copy of key needs: a
+// folder at its place, or a file where one of its folders belongs. The source
+// changed from one to the other. In the archive zones the old copy is kept
+// under another name.
+func (r *run) makeRoom(key string) {
+	at := key
+	if st, err := os.Lstat(r.dest(key)); err != nil || !st.IsDir() {
+		for at = path.Dir(key); ; at = path.Dir(at) {
+			if !strings.Contains(at, "/") {
+				return
+			}
+			if st, err := os.Lstat(r.dest(at)); err == nil {
+				if st.IsDir() {
+					return
+				}
+				break
+			}
+		}
+	}
+	dst := r.dest(at)
+	st, err := os.Lstat(dst)
+	if err != nil {
+		return
+	}
+	if r.opts.DryRun {
+		r.detail("would replace the copy of %s, which was a folder and is a file now, or the other way round", at)
+		return
+	}
+	if !inNoDelete(at) {
+		// What this mirror wrote goes; anything else in a folder is kept.
+		for old := range r.old {
+			if old == at || strings.HasPrefix(old, at+"/") {
+				_ = os.Remove(r.dest(old))
+			}
+		}
+		core.RemoveEmptyTree(dst)
+		if !core.Exists(dst) {
+			r.changed = true
+			return
+		}
+	}
+	aside := dst + ".cx-" + st.ModTime().UTC().Format("20060102-150405")
+	if err := os.Rename(dst, aside); err != nil {
+		r.detail("error: cannot move %s out of the way: %v", at, err)
+		return
+	}
+	r.changed = true
+	r.detail("kept the earlier copy of %s as %s", at, filepath.Base(aside))
+}
+
 // fail records a failed file. Its old manifest entry is carried over so the
 // mirrored copy is not deleted. A failure that is not about reading the
 // source triggers one check whether the share is still writable; if it is
@@ -512,7 +599,7 @@ func (r *run) savePartial() {
 	for k, v := range r.files {
 		merged[k] = v
 	}
-	m := manifest{MirrorID: r.id, Generation: r.gen, LastVerify: r.loaded.LastVerify, Files: merged}
+	m := manifest{MirrorID: r.id, Earlier: r.earlier(), Generation: r.lastGeneration(), Partial: true, LastVerify: r.loaded.LastVerify, Files: merged}
 	if err := writeManifest(r.manifestPath(), m); err != nil {
 		r.detail("error: %v", err)
 	}
@@ -542,8 +629,8 @@ func (r *run) deleteVanished() {
 			continue
 		}
 		dst := r.dest(key)
-		if _, err := os.Lstat(dst); err != nil {
-			continue
+		if st, err := os.Lstat(dst); err != nil || st.IsDir() {
+			continue // makeRoom removed it, and a folder has its name now
 		}
 		// A rename that changed only the letter case (Foo.md → foo.md): on
 		// a case-insensitive share the old name is the file just written.
@@ -576,8 +663,8 @@ func (r *run) deleteVanished() {
 
 // sweep runs when the share itself is compared (verify, first run, share
 // changed behind cx's back). It removes temp files left by an interrupted
-// copy and, on the first run into a folder, files that
-// were there before and that cx would not mirror: files the skip list excludes (account
+// copy and, on the first run into a folder or when the share went back in
+// time, files that cx would not mirror: files the skip list excludes (account
 // data, backups, credentials) and, when host.json proves the folder is this
 // install's, files whose source is gone. Only this host's own folder is
 // touched.
@@ -599,15 +686,17 @@ func (r *run) sweep() {
 			if info, err := d.Info(); err == nil && time.Since(info.ModTime()) > tempMinAge {
 				r.remove(key, "a temp file left by an interrupted copy")
 			}
-		case r.idNew && r.leftover(key):
+		case r.fresh && r.leftover(key):
 			r.remove(key, "it was in the folder before the first run")
+		case r.behind && r.leftover(key):
+			r.remove(key, "it is gone here, and came back with an older state of the exchange")
 		}
 		return nil
 	})
 }
 
 // leftover reports whether a file found on the share at key is to be
-// removed on the first run (see sweep).
+// removed by sweep.
 func (r *run) leftover(key string) bool {
 	if !strings.HasPrefix(key, "claude/") && !strings.HasPrefix(key, "project-files/") {
 		return false
@@ -667,33 +756,41 @@ func inNoDelete(key string) bool {
 	return false
 }
 
+// lastGeneration is the highest generation this mirror is known to have had.
+func (r *run) lastGeneration() int64 {
+	if r.loaded.MirrorID == r.id {
+		return max(r.gen, r.loaded.Generation)
+	}
+	return r.gen
+}
+
 // finish writes the mirror id (with a new generation when the share
-// changed), the manifest and host.json, each only when it changed.
+// changed), the manifest and host.json, each only when it changed. The
+// generation also rises when an earlier run changed the share and did not get
+// here, and when the share has another one than the manifest: a computer that
+// has the present number may hold other files.
 func (r *run) finish() error {
 	if r.opts.DryRun {
 		return nil
 	}
-	gen := r.gen
-	if r.changed || r.idNew {
+	gen := r.lastGeneration()
+	if r.changed || r.fresh || r.foreign != "" || r.loaded.Partial || r.gen != gen ||
+		(r.loaded.MirrorID == r.id && r.gen != r.loaded.Generation) {
 		gen++
-		path := filepath.Join(r.hostDir, mirrorIDFile)
-		if err := core.AtomicWrite(path, []byte(fmt.Sprintf("%s %d\n", r.id, gen)), 0o666); err != nil {
+		if err := r.writeMirrorID(gen); err != nil {
 			// Keep what was copied on record, so the next run does not
 			// start over.
 			r.savePartial()
-			if core.IsNoSpace(err) {
-				return fmt.Errorf("the exchange is full; free space on it and sync again: %w", err)
-			}
-			return fmt.Errorf("cannot record the mirror id on the exchange: %w", err)
+			return err
 		}
 	}
 	lastVerify := r.loaded.LastVerify
 	if !r.trust {
 		lastVerify = time.Now().UTC().Format(time.RFC3339)
 	}
-	if r.savedPartial || r.loaded.MirrorID != r.id || r.loaded.Generation != gen ||
+	if r.savedPartial || r.loaded.Partial || r.loaded.MirrorID != r.id || r.loaded.Generation != gen ||
 		r.loaded.LastVerify != lastVerify || !maps.Equal(r.loaded.Files, r.files) {
-		m := manifest{MirrorID: r.id, Generation: gen, LastVerify: lastVerify, Files: r.files}
+		m := manifest{MirrorID: r.id, Earlier: r.earlier(), Generation: gen, LastVerify: lastVerify, Files: r.files}
 		if err := writeManifest(r.manifestPath(), m); err != nil {
 			return err
 		}

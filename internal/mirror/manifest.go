@@ -18,8 +18,14 @@ type entry [2]int64
 // stored next to the mirror id on the share; LastVerify (RFC3339) is when
 // the share itself was last compared.
 type manifest struct {
-	MirrorID   string           `json:"mirror_id"`
-	Generation int64            `json:"generation,omitempty"`
+	MirrorID string `json:"mirror_id"`
+	// Earlier are the ids of other mirrors that this install wrote or took
+	// over, the latest first.
+	Earlier    []string `json:"earlier_ids,omitempty"`
+	Generation int64    `json:"generation,omitempty"`
+	// Partial is true when the run that wrote this did not reach its end:
+	// files on the share changed and the generation there does not say so.
+	Partial    bool             `json:"partial,omitempty"`
 	LastVerify string           `json:"last_verify,omitempty"`
 	Files      map[string]entry `json:"files"`
 }

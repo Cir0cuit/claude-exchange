@@ -135,11 +135,19 @@ clear one-line explanation; nothing hangs or panics.
 
 A host writes only under `hosts/<its own name>/`, plus the shared areas
 `memory/ tools/ handoffs/ inbox/`. It never modifies another host's mirror:
-before writing, `mirror.Run` reads `hosts/<host>/host.json` and refuses
-(pointing to `cx install --host NAME`) when it describes another install
-(`core.SameInstall`: os, user, first word of os_pretty, hostname; empty
-fields are not compared), unless the local manifest's mirror id matches
-the share's or `Options.TakeOver` is set (explicit `cx install --host`).
+before writing, `mirror.Run` checks that the folder is its own.
+
+**Whose mirror it is.** The mirror id (§3) in the local manifest proves it: only
+one install has that state dir. The manifest also keeps the ids of the mirrors
+this install wrote earlier or took over (`earlier_ids`). A folder with another
+id is refused, pointing to `cx install --host NAME`, unless
+`Options.TakeOver` is set (explicit `cx install --host`). An install without a
+manifest, because its state was lost, may go on with a folder whose `host.json`
+describes it (`core.SameInstall`: os, user, first word of os_pretty, hostname;
+empty fields are not compared); two computers can look the same, so that is no
+proof. Whoever goes on with a mirror that is not proven gives it a new id before
+anything else is written. A former owner that still runs is refused from then on
+and does not take the name back.
 
 **Locks for every host: `.locks/`.** Two computers can write to one exchange
 at the same moment. Every writer of a shared area (`memory/ tools/ handoffs/
@@ -290,11 +298,13 @@ exceptions in this host's own folder, both done only in runs that compare
 against the share: temp files of an interrupted write
 (`.<name>.<digits>.tmp`, older than a minute) are removed; and on the first
 run into a folder without `.mirror-id` (it holds files that were there before the first run),
-files under `claude/` and `project-files/` that the built-in skip lists exclude
+and when the share went back to an earlier generation, files under `claude/` and `project-files/` that the built-in skip lists exclude
 (backups, account files, credentials, caches) are removed, also under a path
 in `skip`, and so are, when
 `host.json` describes this install, files there outside the archive zones
 that no source produced. Each removal is listed in the report.
+Where a file has become a folder, or the other way round, the old copy goes
+before the new one is written; in the archive zones it is renamed as above.
 
 **Paths that are skipped later.** A path in `skip` of `exchange.json` may have
 been mirrored before. Before anything is copied, so that a full exchange gets
@@ -315,11 +325,14 @@ an error, is reported once, and does not stop the run: smaller files may still
 fit. What was copied stays recorded in the manifest.
 
 **Incremental.** State file `<state dir>/manifest.json`:
-`{mirror_id, generation, last_verify, files: {"<dest rel path>": [size, mtime_unix_nanos]}}`.
+`{mirror_id, earlier_ids, generation, partial, last_verify, files: {"<dest rel path>": [size, mtime_unix_nanos]}}`.
 A source file whose size and mtime equal the manifest entry is skipped
 without touching the share. `mirror_id` is a random id also stored in
 `hosts/<host>/.mirror-id` as `<id> <generation>`; the generation goes up by
-one in every run that changed the share. When the ids differ (share
+one in every run that changed the share. It also goes up, above both numbers,
+when the manifest has another one than the share, and after a run that changed
+the share and was stopped (`partial` in the manifest): other computers take a
+mirror with the same number for the same files. When the ids differ (share
 re-created, first run), when the generations differ (the share went back in
 time: restored image, file-system repair), when `last_verify` is more than
 24 hours old, or with `Verify`, the run compares against the share itself

@@ -308,7 +308,7 @@ func TestLastRunAndGeneration(t *testing.T) {
 	if time.Since(LastRun(f.state)) > time.Minute {
 		t.Error("LastRun not recorded")
 	}
-	id, gen := readMirrorID(f.mirrored(mirrorIDFile))
+	id, gen := core.ReadMirrorID(f.mirrored(""))
 	var m manifest
 	json.Unmarshal([]byte(read(t, filepath.Join(f.state, "manifest.json"))), &m)
 	if id == "" || gen != m.Generation || gen == 0 {

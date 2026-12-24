@@ -135,7 +135,7 @@ func TestSkippedCopiesOfAnotherMirror(t *testing.T) {
 			if err := change(f, f.manifest(t)); err != nil {
 				t.Fatal(err)
 			}
-			if rep := f.run(t, Options{}); rep.Deleted != 0 || !f.has(withOrig) || !f.has(lastCopy) {
+			if rep := f.run(t, Options{TakeOver: true}); rep.Deleted != 0 || !f.has(withOrig) || !f.has(lastCopy) {
 				t.Errorf("something was removed: %+v", rep)
 			}
 			// From now on the manifest is this mirror's: the rule applies.
