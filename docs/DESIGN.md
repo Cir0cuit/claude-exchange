@@ -287,7 +287,10 @@ Sources → destinations under `hosts/<host>/`:
    directories named `node_modules`, `__pycache__`, `.git`.
    Symlinks: a symlink (or Windows junction) to a directory that sits directly
    in `skills/`, `agents/`, `commands/` is followed (contents copied; loop
-   guard by resolved path); every other symlink is skipped.
+   guard by resolved path); every other symlink is skipped. The report names
+   a skipped one that is part of the setup: a `.md` or `.json` file at the
+   top, `skills`, `agents`, `commands`, `rules`, `hooks`, and what lies directly
+   in these.
 2. **`.claude.json` → `claude.json`**: parsed and reduced to an allowlist:
    top-level `mcpServers`, `skillUsage`, `pluginUsage`, `githubRepoPaths`,
    `claudeAiMcpEverConnected`, `installMethod`, `autoUpdates`, and `projects`
@@ -319,7 +322,7 @@ Sources → destinations under `hosts/<host>/`:
      `Service Worker`, `ShaderCache`, `GrShaderCache`, `Crashpad`. The scratch
      root, a session's folder and its `scratchpad` are never left out.
    - Left out as single files: compiled and packaged files (by extension, or
-     by their first bytes when the name says nothing), `.credentials.json`,
+     by their first bytes when the name says nothing), `*.key`, `.credentials.json`,
      `.claude.json*` and any JSON or `.bak` file that holds Claude Code account
      or login data, files larger than 2 MB.
    - Limit per session: 32 MB and 2000 files of bulk data, and apart from
@@ -563,7 +566,7 @@ mirrors on the share. Kinds:
 - **memory** — memory files (`projects/*/memory/*.md`, not `MEMORY.md`) on
   other hosts that are newer than this host's `seen.memory[source]`
   timestamp. Title = frontmatter `description`; the type is
-  `metadata.type`, else `type`. These are candidates for the shared bank.
+  `metadata.type`, else `type`. These are candidates for the shared notes.
   Only returned when `Kinds` names `memory` explicitly.
 
 "Absolute path" means a drive path or a path into `/home/ /usr/ /root/ /opt/
@@ -993,7 +996,7 @@ SessionStart hook, at most 9000 chars, built without scanning transcripts.
 
 ```
 [claude-exchange] Exchange <share root> — this host: fedora. Other hosts: windows (synced 2026-12-18 19:48), debian (synced 2026-12-18 22:35).
-Shared memory bank (each note is <share root>/memory/<name>.md — read a file when it is relevant; save facts that hold on every host with the claude-exchange tool remember):
+Shared notes (each is <share root>/memory/<name>.md — read a file when it is relevant; save facts that hold on every host with the claude-exchange tool remember):
 - name: description
 …
 New from other hosts since this host last looked: 3 to review (2 CLAUDE.md rules, 1 setting; from fedora, windows); 12 memory notes to sort; 2 new shared tools (title-card, …); 1 open handoff for this host ("…"); 2 entries in the inbox. Mention this to the user once, in one line; /claude-exchange handles it in one grouped prompt and applies nothing without the user's approval.
@@ -1070,7 +1073,7 @@ decision), `remember` (a memory of the same name), `tool_save` (the manifest),
 
 | MCP tool | CLI | arguments |
 |---|---|---|
-| `status` | `claude-exchange status` | — : hosts, last sync, share free space (warn < 1 GB), the server and its last sync, conflict copies, what is to review, open handoffs, inbox, mirror exclusions, versions |
+| `status` | `claude-exchange status` | — : hosts, last sync, share free space (warn < 1 GB), the server and its last sync, conflict copies, what is to review, open handoffs, inbox, versions, where the lists of what is copied are |
 | `sync` | `claude-exchange sync` | `verify` bool, `local` bool (leave the server out); CLI only: `quiet` (no output; a missing share then exits 0 with one line on stderr), `wait` (for logout: wait up to 40 s for a running sync, then sync; see §12 for the server part) |
 | `diff` | `claude-exchange diff` | `kind` (one kind, or `all` = everything but memory; `memory` = the memory notes), `host`, `show` (`ask`, `all`), `include_decided` bool (implies `show=all`), `page` (1 to 1000, with `kind=memory`), `item` (one id in full) — see "Output of diff" |
 | `decide` | `claude-exchange decide` | `merged`, `declined`, `later` (lists of ids), `note`, `dismiss_info` bool, `kind` (`memory`), `rest` (`declined`, `later`; with `kind=memory`); or the older form `item`, `host`, `decision` (merged/declined/later) — see "Output of decide" |
@@ -1087,6 +1090,9 @@ CLI argument convention: `claude-exchange <command> [--key value]… [--flag]`;
 array arguments repeat the key or use commas; `--json '<object>'` passes the
 whole argument object. The CLI resolves relative `inbox` paths and `tool-save`
 sources against the working folder (MCP callers must pass absolute paths).
+Where an output names the next call, the CLI prints it as a command (`--show
+all`, `claude-exchange diff ID`) and the MCP server as arguments (`show=all`,
+`diff item=<id>`); this document shows the second form.
 Other commands: `claude-exchange hook session-start|session-end` (reads the
 hook JSON on stdin), `claude-exchange mcp`, `claude-exchange init`,
 `claude-exchange install`, `claude-exchange deploy`, `claude-exchange
@@ -1147,7 +1153,7 @@ One item in full: diff item=<id>. Ask the user once, in groups (skill /claude-ex
   `Blocked in exchange.json:`.
 - `kind=memory`: the notes still to sort, in three tiers ("Likely worth
   sharing: the user's preferences and feedback", "Other notes", "Already in
-  the shared bank under the same name, text differs"), under headings
+  the shared notes under the same name, text differs"), under headings
   "host, files in folder/", one line `- id [type] description (also on …)`
   with the description cut at 90 characters. A page holds at most 100 notes
   and stays under the output limit, so no note is ever cut off; the last
@@ -1377,8 +1383,8 @@ with the four commands that do it. `claude-exchange doctor` says only that.
 scheduler units (and the `.wants` links `enable` made, also when `systemctl
 --user` cannot run; a failed `disable` is reported), the local binary copy
 (with any `.old` copies) and the skill; it leaves the share and the local
-config/state alone and says so, and where the host's folder is that the other
-hosts go on listing.
+config/state and the backups of `settings.json` alone. It names each of them,
+the server too, and the host's folder that the other hosts go on listing.
 
 `claude-exchange doctor` treats a missing scheduler (no unit files at all, or
 no systemd user session) as a warning; partial or outdated units, units not

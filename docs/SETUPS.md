@@ -1,7 +1,8 @@
 # Setups
 
 How to connect your hosts, step by step. A *host* is one Claude Code install: an operating system on a computer. The
-*exchange* is the folder that connects the hosts.
+*exchange* is the folder that connects the hosts. On it, every host has a folder of its own, `hosts/<name>`: its
+*mirror*.
 
 - [A partition for the operating systems of one computer](#a-partition-for-the-operating-systems-of-one-computer)
 - [A network share](#a-network-share)
@@ -20,7 +21,7 @@ Restart Claude Code afterwards: a session that runs already has neither the hook
 ## A partition for the operating systems of one computer
 
 Use a partition that all of them can write: NTFS when Windows is one of them. In the example its label is `SHARED`,
-and Linux mounts it at `/mnt/shared`.
+and Linux mounts it at `/mnt/shared`. Your user must have the same number (`id -u`) in every Linux.
 
 ### Linux: mount it at every boot
 
@@ -30,28 +31,55 @@ and Linux mounts it at `/mnt/shared`.
    lsblk -f
    ```
 
-2. Find your user and group number with `id`. The line below has 1000 for both.
+   If it shows the partition mounted somewhere else, for example under `/run/media`, unmount it there:
+   `sudo umount <that place>`.
 
-3. Add a line to `/etc/fstab`, with your UUID and numbers:
+2. Find your user and group number with `id`. The lines below have 1000 for both.
+
+3. Add the line for the file system to `/etc/fstab`, with your UUID and numbers. NTFS:
 
    ```
-   UUID=<uuid> /mnt/shared ntfs3 uid=1000,gid=1000,umask=022,windows_names,noatime,nofail 0 0
+   UUID=<uuid> /mnt/shared ntfs3 uid=1000,gid=1000,umask=077,windows_names,noatime,nofail 0 0
    ```
 
-   For exFAT, write `exfat` for `ntfs3` and leave out `windows_names`. If the kernel has no `ntfs3` (`modinfo ntfs3`
-   says so), install the package `ntfs-3g` and use that name for the type.
+   If the kernel has no `ntfs3` (`modinfo ntfs3` says so), install the package `ntfs-3g` and use that name for the type.
 
-4. Mount it, and check that you can write:
+   exFAT:
+
+   ```
+   UUID=<uuid> /mnt/shared exfat uid=1000,gid=1000,umask=077,noatime,nofail 0 0
+   ```
+
+   ext4, for Linux systems only:
+
+   ```
+   UUID=<uuid> /mnt/shared ext4 noatime,nofail 0 2
+   ```
+
+4. Mount it:
 
    ```bash
    sudo mkdir -p /mnt/shared
    sudo systemctl daemon-reload
    sudo mount /mnt/shared
+   ```
+
+5. Close it to other accounts of the computer, and check that you can write. On NTFS and exFAT:
+
+   ```bash
+   chmod 700 /mnt/shared
    touch /mnt/shared/test && rm /mnt/shared/test
    ```
 
-Several Linux systems without Windows can also share an ext4 or btrfs partition. Your user must then have the same
-number in all of them, because the exchange is readable for that user alone.
+   `ntfs3` needs the `chmod`, because it opens the partition to every account in spite of `umask`. It remembers the
+   setting.
+
+   A new ext4 partition belongs to root. Make the folder for the exchange yours instead:
+
+   ```bash
+   sudo mkdir /mnt/shared/claude-exchange
+   sudo chown "$(id -u):$(id -g)" /mnt/shared/claude-exchange
+   ```
 
 ### Windows: shut down fully
 
@@ -73,7 +101,13 @@ On the first operating system:
 claude-exchange init --share /mnt/shared/claude-exchange
 ```
 
-On each of the others, with the path that it has there. For Windows, when the partition is drive `D:`:
+On another Linux, mount the partition as above. Then:
+
+```bash
+claude-exchange install --share /mnt/shared/claude-exchange
+```
+
+On Windows, when the partition is drive `D:`:
 
 ```powershell
 claude-exchange install --share D:\claude-exchange
@@ -85,25 +119,56 @@ Keep the drive letter: Windows remembers it when you set it in Disk Management.
 
 Every computer mounts the same share (SMB or NFS), always at the same place, before Claude Code starts.
 
-- **Linux, SMB**: the package `cifs-utils`, and a line in `/etc/fstab`. The file with the login has the lines
-  `username=…` and `password=…` and is readable by root only.
+### Linux, SMB
 
-  ```
-  //nas/share /mnt/nas cifs credentials=/etc/nas-credentials,uid=1000,gid=1000,file_mode=0700,dir_mode=0700,nofail,_netdev 0 0
-  ```
+1. Install the package `cifs-utils`.
+2. Make a file for the login that only root can read, and write the two lines `username=…` and `password=…` into it:
 
-- **Linux, NFS**: your user must have the same number on all computers.
+   ```bash
+   sudo install -m 600 /dev/null /etc/nas-credentials
+   sudoedit /etc/nas-credentials
+   ```
 
-  ```
-  nas:/share /mnt/nas nfs nofail,_netdev 0 0
-  ```
+3. Add a line to `/etc/fstab`, with your user and group number from `id`:
 
-- **Windows**: connect the share to a drive letter in the Explorer and tick *Reconnect at sign-in*.
+   ```
+   //nas/share /mnt/nas cifs credentials=/etc/nas-credentials,uid=1000,gid=1000,file_mode=0700,dir_mode=0700,nofail,_netdev 0 0
+   ```
 
-Then create the exchange on one computer and join from the others:
+4. Mount it:
+
+   ```bash
+   sudo mkdir -p /mnt/nas
+   sudo systemctl daemon-reload
+   sudo mount /mnt/nas
+   ```
+
+### Linux, NFS
+
+Your user must have the same number on all computers. Install the package `nfs-common` (Debian / Ubuntu) or `nfs-utils`
+(Fedora, Arch), add this line to `/etc/fstab`, and mount it as in step 4 above:
+
+```
+nas:/share /mnt/nas nfs nofail,_netdev 0 0
+```
+
+The program opens its files on NFS for every account. Use a folder on the server that only your user can enter
+(`chmod 700`).
+
+### Windows
+
+Connect the share to a drive letter in the Explorer and tick *Reconnect at sign-in*.
+
+### Create and join on the share
+
+Create the exchange on one computer and join from the others:
 
 ```bash
 claude-exchange init --share /mnt/nas/claude-exchange
+```
+
+```bash
+claude-exchange install --share /mnt/nas/claude-exchange
 ```
 
 ```powershell
@@ -123,7 +188,7 @@ saving also work offline.
 
 - an SSH login with a key, for an account that only you use
 - a shell and the usual tools; those of busybox, as on many NAS systems, are enough
-- rsync, if you want the faster transfer; tested down to version 3.0.7
+- rsync 3.0 or newer, if you want the faster transfer
 - space for the conversations of all hosts
 
 Nothing is installed there. With rsync on both sides the transfer uses rsync, otherwise scp. Windows always uses scp.
@@ -139,7 +204,11 @@ Host nas
     IdentityFile ~/.ssh/id_ed25519
 ```
 
-Make a key if you have none, and bring it to the server. On Linux:
+Make a key if you have none, and bring it to the server. Press Enter at the question for a passphrase, or use a
+passphrase only together with ssh-agent: the program never types one, and the sync in the background has to reach the
+agent too. The first connection shows the key of the server; compare it before you answer yes.
+
+On Linux:
 
 ```bash
 ssh-keygen -t ed25519
@@ -153,15 +222,11 @@ ssh-keygen -t ed25519
 type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh nas "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
 ```
 
-Connect once by hand with `ssh nas` and accept the key of the server after you compared it. Then this must work
-without any question:
+Then this must work without any question:
 
 ```bash
 ssh -o BatchMode=yes nas true
 ```
-
-The program never types a password or a passphrase. A key with a passphrase works only where ssh-agent is reached, and
-the sync in the background has to reach it too.
 
 ### Create and join
 
@@ -183,14 +248,14 @@ claude-exchange install --remote nas:/share/claude-exchange
 
 The first sync can take a while. When it is interrupted, the next one goes on where it stopped.
 
-The copy of a host is in `~/.local/state/claude-exchange/exchange`, on Windows in
+The local copy of the exchange is in `~/.local/state/claude-exchange/exchange`, on Windows in
 `%LOCALAPPDATA%\claude-exchange\state\exchange`.
 
 ### Good to know
 
 - What you save on one host is on the server after its next sync and on the others after theirs: every 15 minutes, and
   when a session starts or ends. *Sync now* in Claude Code does it at once.
-- Set the clocks right on all sides. When a shared file was changed on two hosts, the later change is used.
+- Set the clocks of the server and of all computers right. When a shared file was changed on two hosts, the later change is used.
 - Use a folder on a server either over SSH or as a network share, not both: a host on the network share does not see
   when another one is syncing.
 - To save space on a small computer, leave out the archived scratch folders of the other hosts: write
@@ -241,8 +306,8 @@ claude-exchange install --host workstation
 ```
 
 The mirror under the old name stays on the exchange, and the output says what is still addressed to that name. When
-you do not need the old mirror any more, delete its folder `hosts/<old name>`, with a server there first and then in
-the folder of each computer.
+you do not need it any more, delete the folder `hosts/<old name>` on the exchange. With a server, delete it on the
+server first, then in the local copy or shared folder of every computer.
 
 ### Install a computer again
 
@@ -300,7 +365,7 @@ On one host:
 claude-exchange install --remote none
 ```
 
-The exchange stays where it is on this side, and nothing is deleted anywhere. The other hosts go on with the server.
+This host goes on with its folder or local copy, and nothing is deleted. The other hosts go on with the server.
 
 ### Leave
 
@@ -309,13 +374,14 @@ claude-exchange uninstall
 ```
 
 This removes the hooks, the MCP server, the scheduled sync, the skill and the program from this host. The exchange,
-the settings and the state of the program stay; the output names their folders. With a server the state folder also
-holds this host's copy of the exchange, with the conversations of all hosts.
+the settings, the state and the backups of `settings.json` stay; the output names each of them. With a server the
+state folder also holds the local copy of the exchange, with the conversations of all hosts.
 
 To remove everything:
 
-1. If the host does not come back, delete `hosts/<host>` on the exchange, with a server there first and then in the
-   folder of each other computer.
-2. After you have uninstalled the last host, delete the exchange itself.
-3. Delete the folders that `uninstall` named: on Linux `~/.config/claude-exchange` and
-   `~/.local/state/claude-exchange`, on Windows `%APPDATA%\claude-exchange` and `%LOCALAPPDATA%\claude-exchange`.
+1. If the host does not come back, delete its mirror `hosts/<name>`. With a server, delete it on the server first, then
+   in the local copy or shared folder of every other computer.
+2. After you have uninstalled the last host, delete the exchange itself, on the server too.
+3. On each host, delete the settings and the state: on Linux `~/.config/claude-exchange` and
+   `~/.local/state/claude-exchange`, on Windows `%APPDATA%\claude-exchange` and `%LOCALAPPDATA%\claude-exchange`. Delete
+   also the backups `settings.json.bak-exchange-<date>` in the Claude folder.

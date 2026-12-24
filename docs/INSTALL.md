@@ -52,19 +52,23 @@ Use a folder on a server either over SSH or as a network share, not both.
 
 ## 4. Create the exchange, or join it
 
-Run it with `--dry-run` first and look at what it would do. Then run it without.
+Run it with `--dry-run` first and look at what it would do. Then run it without. The dry run does not contact the
+server: the name of the host can still change, and problems with the server show only in the real run.
 
-**The first host** creates it. The folder must be new or empty.
+`--share` names a folder, `--remote` a folder on a server. When a shared folder is also synced with a server, the
+systems that reach the folder name both on one line; other computers name only `--remote`.
+
+**The first host** creates it, with one of these lines. The folder must be new or empty.
 
     claude-exchange init --share /mnt/shared/claude-exchange
     claude-exchange init --remote nas:/share/claude-exchange
+    claude-exchange init --remote nas:/share/claude-exchange --share /mnt/shared/claude-exchange
 
-One of the two lines, or both options in one line for a folder that is also synced with the server.
-
-**Every other host** joins it, with the path that the folder has there:
+**Every other host** joins it, with one of these lines and the path that the folder has there:
 
     claude-exchange install --share /mnt/shared/claude-exchange
     claude-exchange install --remote nas:/share/claude-exchange
+    claude-exchange install --remote nas:/share/claude-exchange --share /mnt/shared/claude-exchange
 
 Options of both:
 
@@ -73,14 +77,14 @@ Options of both:
   installed again, ask the user whether to take its earlier name back with this option. Do it only when no other
   computer uses the name.
 - `--method auto|rsync|scp`: how files go to the server.
-- `--no-scheduler`: no sync every 15 minutes; the session hooks still sync.
+- `--no-scheduler`: no sync every 15 minutes and none at logout; the session hooks still sync.
 
 Both can run again at any time; every step checks first. A step that begins with `FAILED` says what to do. When the
 `claude` command was not found, run the printed line for the MCP server yourself.
 
 ## 5. Check
 
-1. Run the doctor with the installed program. Every `PROBLEM` comes with its fix.
+1. Check the setup with the command `doctor` of the installed program. Every `PROBLEM` comes with its fix.
    - Linux: `~/.local/share/claude-exchange/claude-exchange doctor`
    - Windows (PowerShell): `& "$env:LOCALAPPDATA\claude-exchange\claude-exchange.exe" doctor`
 2. Tell the user:
@@ -98,7 +102,7 @@ Both can run again at any time; every step checks first. A step that begins with
 - two hooks in `~/.claude/settings.json`, SessionStart and SessionEnd, after a backup as
   `settings.json.bak-exchange-YYYYMMDD`
 - the MCP server `claude-exchange` at user scope, through `claude mcp add-json`
-- a systemd user timer and a last sync at logout, on Windows the scheduled task `ClaudeExchangeSync`
+- a systemd user timer and a user service for a last sync at logout, on Windows the scheduled task `ClaudeExchangeSync`
 
 Something else that has one of these names is left alone. The installer names it and says what to do.
 
@@ -110,22 +114,25 @@ Use a partition that all of them can write, for example NTFS with the label `SHA
 ### Linux
 
 The partition must be mounted from `/etc/fstab`, so that it is there after every boot. The place must be final before
-step 4, because the installer records it. The example uses `/mnt/shared`.
+you create or join the exchange, because the installer records it. The example uses `/mnt/shared`.
 
 1. Look at what is there: `findmnt /mnt/shared` and `grep -n /mnt/shared /etc/fstab`. When it is mounted, has a line
-   in `/etc/fstab`, and `touch /mnt/shared/.write-test && rm /mnt/shared/.write-test` works, go to step 4.
+   in `/etc/fstab`, and `touch /mnt/shared/.write-test && rm /mnt/shared/.write-test` works, close it to other accounts
+   with `chmod 700 /mnt/shared`, if the user wants that, and go on with
+   [Create the exchange, or join it](#4-create-the-exchange-or-join-it).
 2. Find the partition and its UUID with `lsblk -f`. Look whether the desktop has mounted it somewhere else for now,
    for example under `/run/media`. When more than one partition could be meant, ask the user.
 3. Write the line for `/etc/fstab`, with the UUID and the numbers from `id -u` and `id -g`:
 
    ```
-   UUID=<uuid> /mnt/shared ntfs3 uid=<uid>,gid=<gid>,umask=022,windows_names,noatime,nofail 0 0
+   UUID=<uuid> /mnt/shared ntfs3 uid=<uid>,gid=<gid>,umask=077,windows_names,noatime,nofail 0 0
    ```
 
-   When `modinfo ntfs3` finds nothing, use the type `ntfs-3g` (package `ntfs-3g`).
+   When `modinfo ntfs3` finds nothing, use the type `ntfs-3g` (package `ntfs-3g`). For exFAT, use the type `exfat` and
+   leave out `windows_names`.
 4. Ask the user once. Show the line and say that adding it and mounting the partition needs administrator rights. One
    yes covers all commands of the next point.
-5. Then run, without what is done already:
+5. Then run these, leaving out what is done already:
 
    ```
    sudo cp /etc/fstab /etc/fstab.bak-exchange-$(date +%Y%m%d)
@@ -134,8 +141,10 @@ step 4, because the installer records it. The example uses `/mnt/shared`.
    sudo systemctl daemon-reload
    sudo umount <the other place>    # only when it was mounted there
    sudo mount /mnt/shared
+   chmod 700 /mnt/shared
    ```
 
+   The `chmod` keeps other accounts of the computer out: `ntfs3` opens the partition to them in spite of `umask`.
    When `sudo` cannot ask for its password in this session, give the user the commands as one block for a terminal,
    and wait. Check again as in point 1.
 6. When the user says no, change nothing. Say that the exchange then works only while the partition happens to be
@@ -166,9 +175,9 @@ down fully: hold Shift while choosing Shut down.
 
 - **Update**: unpack a new release on one host and run `claude-exchange deploy` in it. Every host updates itself at
   its next session start or sync.
-- **Stop using a server**: `claude-exchange install --remote none`. The exchange stays on this side, and nothing is
-  deleted.
+- **Stop using a server**: `claude-exchange install --remote none`. This host goes on with its folder or local copy, and
+  nothing is deleted.
 - **Leave out more**: a file `exchange.json` at the top of the exchange, for example `{"skip": ["skills/private"]}`,
   with paths of the Claude folder that no host copies.
-- **Uninstall**: `claude-exchange uninstall` with the installed program. The exchange, the settings and the state
-  stay; the output names their folders.
+- **Uninstall**: `claude-exchange uninstall` with the installed program. The exchange, the settings, the state and the
+  backups of `settings.json` stay; the output names them.

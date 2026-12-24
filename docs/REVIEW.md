@@ -18,7 +18,7 @@ Nothing is applied before you answer. No other host changes: there you run the c
 What belongs together is one item: a skill with the hooks, agents and status line that run its files, a plugin with
 the setting that switches it on and its marketplace. Several hosts that have the same thing are one item too.
 
-This is how the list looks in the terminal (`claude-exchange diff`):
+This is how the list looks in the terminal (`claude-exchange diff`), without its last line:
 
 ```
 4 to review on fedora (from windows). Nothing is applied until the user agrees. Each line: id — what it is [source; notes].
@@ -32,7 +32,7 @@ Skills (1)
 MCP servers (1)
 - mcp:weather — new MCP server weather [windows]
 
-3 hidden (3 nothing to merge): show with show=all.
+3 hidden (3 nothing to merge): show with --show all.
 ```
 
 ## What you are asked about
@@ -58,6 +58,8 @@ One line *For information* names what needs no choice:
 - a setting that every host keeps for itself, such as the status line, when a host with the same operating system has it
   and this one has none
 - something you declined before and that has changed since; a text is asked again instead
+- a marketplace that another host knows, when no plugin from it is offered
+- a hook from a host with another operating system, when nothing in it shows where it runs
 - something blocked in `exchange.json`
 
 ## What is left out, and why
@@ -70,8 +72,6 @@ These are only counted. `claude-exchange diff --show all` lists every one with i
   system, and MCP servers and plugins of a project folder that is not here.
 - **Nothing to merge**: plugins that are switched off on the other host, backup copies, what a tool writes itself,
   lists whose entries are all here, and what you declined before.
-
-When the program cannot tell where something belongs, it asks.
 
 ## How you answer
 
@@ -91,14 +91,15 @@ approve. MCP servers are added with the `claude` command and are there in the ne
 An answer holds for the version you saw, on every host that has it. When another host has another version, that one is
 listed by itself.
 
-To see what you decided, and to put an item back on the list:
+To see what you declined or left for later, and to put an item back on the list:
 
 ```bash
 claude-exchange diff --include-decided
-claude-exchange decide --later skill:pdf-tools
+claude-exchange decide --later mcp:weather
 ```
 
-or ask Claude: *What did I decline? Put the skill pdf-tools back.*
+or ask Claude: *What did I decline? Put the MCP server weather back.* What you merged and is now the same on both hosts
+is not listed.
 
 ## Memory notes
 
@@ -134,19 +135,14 @@ same path with a name and its time (UTC) at the end:
 .conflicts/memory/metric-units.md.server.20261224-223612
 ```
 
-The name is the host that wrote this version, or `server` when it came from another computer. `claude-exchange status`
-and the start of the next session mention it.
+The name is `server` when this version came from another computer, otherwise the host whose sync found the conflict.
+`claude-exchange status` and the start of the next session mention it.
 
 Say `/claude-exchange status`, and Claude reads both versions, puts together what is missing, and deletes the copy. By
 hand: edit the file in place and delete the copy in `.conflicts/`. The next sync deletes it on every host.
 
 ## Settings for the comparison
 
-The file `exchange.json` at the top of the exchange holds for every host. You write it yourself:
-
-```json
-{"blocked": ["example-plugin"], "tool_sections": ["Notes by my editor"]}
-```
-
-- `blocked`: words. A plugin, marketplace, skill or setting with one of them in its name is never offered.
-- `tool_sections`: headings of `CLAUDE.md` sections that a tool writes. They are left out of the comparison.
+In [exchange.json](COMMANDS.md#exchangejson), a file at the top of the exchange that holds for every host, `blocked`
+names plugins, marketplaces, skills and settings that are never offered, and `tool_sections` names `CLAUDE.md` sections
+that a tool writes and that are not compared.

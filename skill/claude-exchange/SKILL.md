@@ -380,8 +380,8 @@ partition to do this.
   `./claude-exchange-linux-amd64 deploy`. It puts the release on the exchange;
   every host then updates itself at its next session start or sync. With a
   server it also sends the release there.
-- Stop using the server on this host: `install --remote none`. The exchange stays
-  where it is on this side, and nothing is deleted anywhere.
+- Stop using the server on this host: `install --remote none`. This host goes on
+  with its folder or local copy, and nothing is deleted.
 
 ### Conflicts
 

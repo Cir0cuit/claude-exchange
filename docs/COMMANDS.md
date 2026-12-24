@@ -39,7 +39,7 @@ passes all options of a daily command as one JSON object.
 
 The server `claude-exchange` offers the daily commands to Claude as tools. In Claude Code their names begin with
 `mcp__claude-exchange__`, for example `mcp__claude-exchange__search`; permission rules use these names. The options
-are the same as below, with `_` for `-`.
+are the same as below, with `_` for `-`. `--quiet`, `--wait` and `--json` are only for the command line.
 
 These only read: `status`, `diff`, `search`, `sessions`, `transcript`, `tools`.
 
@@ -64,7 +64,7 @@ hosts sent.
 - `--verify`: compare with the files on the exchange instead of the list of what was copied; for a mirror that looks
   wrong. This happens by itself once a day.
 - `--quiet`: print nothing unless something is wrong; an exchange that is not available is no error then
-- `--wait`: for the sync at logout: wait for one that is running, a minute in all
+- `--wait`: used at logout. Waits for a sync that is running, then syncs; gives up after one minute in total.
 
 A server that cannot be reached is no error. The output says how many changes wait.
 
@@ -105,11 +105,13 @@ Exit code: 0 answered or nothing to review, 1 error, 3 no answer, 4 no graphical
 
 ### search TEXT
 
-Searches transcripts, the prompt history, shared notes and shared tools of all hosts. Put several words in quotes.
+Searches the transcripts, the prompt history and the memory notes of all hosts, the shared notes and the shared tools.
+Put several words in quotes.
 
 - `--in`: where to search: `transcripts`, `history`, `memory`, `tools`, `scratch`, `config`; the first four by default
 - `--hosts`: only these hosts
-- `--project PATH`: only sessions of this project; a part of the path is enough
+- `--project PATH`: only what belongs to this project; a part of the path is enough. Shared notes and tools, `scratch`
+  and `config` are left out then.
 - `--since YYYY-MM-DD`
 - `--regex`: the text is a regular expression (Go syntax)
 - `--limit N`: 20 by default, 100 at most
@@ -134,8 +136,8 @@ are unique.
 
 Saves a note that every session on every host sees, or removes one.
 
-- `--name`, `--description`, `--body`: all three are needed. The description is the line in every session. A note of
-  the same name is replaced.
+- `--name`, `--description`, `--body`: all three are needed. The name has lower-case letters, digits and single dashes,
+  for example `metric-units`. The description is the line in every session. A note of the same name is replaced.
 - `--type`: `user`, `feedback`, `project` or `reference`
 - `--forget NAME`: remove a note; it goes to `memory/.trash/` on the exchange
 
@@ -148,7 +150,7 @@ Lists the shared tools, with how to run them and where they are.
 Saves a script or small program for all hosts. The MCP tool is called `tool_save`. Saving the same name again updates
 it and keeps the replaced files in `.prev/`.
 
-- `--name`, and for a new tool `--description`
+- `--name`, and for a new tool `--description`. The name has lower-case letters, digits and single dashes.
 - `--files SRC` or `SRC=DEST`: files or folders to copy, repeated for each
 - `--entry FILE`, `--run COMMAND`: the main file and how to run it
 - `--os linux,windows`, `--language`, `--interpreter`, `--params`, `--side-effects`, `--notes`, `--status`,
@@ -188,13 +190,14 @@ joined.
 - `--method auto|rsync|scp`: how files go to the server. `auto` takes rsync when both sides have it and this host is
   not Windows.
 - `--host NAME`: the name of this host; by default the operating system
-- `--no-scheduler`: no sync every 15 minutes; the session hooks still sync
-- `--dry-run`: show what would be done
+- `--no-scheduler`: no sync every 15 minutes and none at logout; the session hooks still sync
+- `--dry-run`: show what would be done. It does not contact the server, so the name of the host can still change, and
+  problems with the server show only in the real run.
 
 ### install
 
 Joins an exchange, or changes the setup of this host. It has the options of `init`. `--remote none` ends the use of a
-server and keeps the exchange on this side. Every step checks first, so it can run again at any time.
+server; the host goes on with its folder or local copy. Every step checks first, so it can run again at any time.
 
 ### deploy
 
@@ -204,7 +207,8 @@ session start or sync. Run it with the program in the unpacked release, or name 
 ### uninstall
 
 Removes the hooks, the MCP server, the scheduled sync, the skill and the program from this host. The exchange, the
-settings and the state stay. `--dry-run` shows what would be removed.
+settings, the state and the backups of `settings.json` stay; the output names them. `--dry-run` shows what would be
+removed.
 
 ### doctor
 
@@ -267,7 +271,8 @@ server it is synced like the shared notes.
   `*` stands for any characters within one name. A path covers everything below it. [Privacy](PRIVACY.md) says what
   happens to copies that exist already.
 - `blocked`: words. A plugin, marketplace, skill or setting with one of them in its name is never offered.
-- `tool_sections`: headings of `CLAUDE.md` sections that a tool writes itself; they are left out of the comparison.
+- `tool_sections`: headings of `CLAUDE.md` sections that a tool writes itself; they are left out of the comparison. The
+  section `graphify`, which the tool of that name writes, is always left out.
 
 `status`, `sync` and `doctor` name what is wrong with the file.
 

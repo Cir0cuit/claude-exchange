@@ -1,7 +1,7 @@
 # Troubleshooting
 
-Start with the doctor. It checks everything on this host, tests the connection to the server, and prints a fix for
-each `PROBLEM`:
+Start with the command `doctor` of the installed program. It checks everything on this host, tests the connection to the
+server, and prints a fix for each `PROBLEM`:
 
 ```bash
 ~/.local/share/claude-exchange/claude-exchange doctor
@@ -43,7 +43,7 @@ Usually the drive is not mounted. Otherwise create the folder above.
 Use `--remote` for a server.
 
 **the server address … cannot be used**\
-The form is `nas:/share/claude-exchange` or `alex@nas:/share/claude-exchange`. A port belongs into `~/.ssh/config`.
+The form is `nas:/share/claude-exchange` or `alex@nas:/share/claude-exchange`. A port belongs in `~/.ssh/config`.
 The path may hold letters, digits, spaces and `. _ / + @ -`.
 
 **this program has no release files beside it**\
@@ -67,7 +67,7 @@ installer made of `settings.json` is beside it, as `settings.json.bak-exchange-<
 ## Claude Code does not see the exchange
 
 **The tools or `/claude-exchange` are missing**\
-Restart Claude Code: hooks, skills and MCP servers load when a session starts. Then run the doctor.
+Restart Claude Code: hooks, skills and MCP servers load when a session starts. Then run `claude-exchange doctor`.
 
 **CLAUDE_CONFIG_DIR=…, but claude-exchange uses the Claude dir …**\
 Claude Code and claude-exchange use different folders. Set `claude_dir` in the `config.json` that the message names.
@@ -197,10 +197,14 @@ Set `claude_dir` in the `config.json` that the message names.
 Build folders, caches, large files and what is over the limit for a session are not copied. This is normal. The list
 is in `hosts/<host>/state/scratch-left-out.json` on the exchange.
 
+**skipped …: it is a link; put the file or folder itself there to have it on the exchange**\
+Links in the Claude folder are not followed, except linked folders directly in `skills`, `agents` or `commands`. When
+your `CLAUDE.md` or `settings.json` is a link into another folder, the other hosts do not see it.
+
 **… files are left out, because their names do not work on every system**\
 For example, two names that differ only in capital letters. Rename one of them.
 
-**… is a link …; what it stands for is neither synced nor deleted**, **… on this side is a link**\
+**… is a link …; what it stands for is neither synced nor deleted**, **… on this computer is a link**\
 A link in the exchange is not followed. Put the file or folder itself there.
 
 **exchange.json is not a valid JSON object**, **exchange.json has entries that are ignored: …**\
@@ -250,8 +254,3 @@ you run `install` with the program in `bin/` of the exchange.
 
 **the server … has claude-exchange …, and the next sync would bring that back**\
 You tried to deploy an older release. A server keeps the higher version.
-
-**Hosts with a version before 1.4.0.** The program was called `cx` then, the skill `/exchange`, the MCP server
-`exchange`. Such a host takes the present names at a sync after the update; its next session says so once.
-`claude-exchange doctor` names what could not be moved, with the command to run, and settings that you have to change
-yourself.

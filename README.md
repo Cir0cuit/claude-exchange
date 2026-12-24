@@ -14,8 +14,8 @@ It is one program that works as an MCP server for Claude Code, as session hooks 
 
 ## What you can do with it
 
-You ask Claude in your own words; it finds the right tool. A *host* is one Claude Code install, for example `fedora`,
-`windows` or `workstation`. The *exchange* is the folder that connects them.
+A *host* is one Claude Code install, for example `fedora`, `windows` or `workstation`. The *exchange* is the folder
+that connects them. The lines in italics are what you say to Claude.
 
 **Find what another Claude already did**
 
@@ -86,10 +86,10 @@ The program is `./claude-exchange-linux-amd64`, on ARM64 `./claude-exchange-linu
 
 **2. Create the exchange, once, on the first host**
 
-In a folder that is new or empty (on Windows for example `D:\claude-exchange`):
+In a new or empty folder; the folder above it must exist (on Windows for example `D:\claude-exchange`):
 
 ```bash
-./claude-exchange-linux-amd64 init --share /mnt/data/claude-exchange
+./claude-exchange-linux-amd64 init --share /mnt/shared/claude-exchange
 ```
 
 Or on a server (`nas` is a name from your `~/.ssh/config`, or `user@address`):
@@ -98,10 +98,10 @@ Or on a server (`nas` is a name from your `~/.ssh/config`, or `user@address`):
 ./claude-exchange-linux-amd64 init --remote nas:/share/claude-exchange
 ```
 
-**3. Join from every other host**, the same way as in step 2
+**3. Join from every other host**, with the option that you used in step 2 and the path that the folder has there
 
 ```bash
-./claude-exchange-linux-amd64 install --share /mnt/data/claude-exchange
+./claude-exchange-linux-amd64 install --share /mnt/shared/claude-exchange
 ```
 
 ```bash
@@ -113,7 +113,8 @@ Or on a server (`nas` is a name from your `~/.ssh/config`, or `user@address`):
 A new session knows your other hosts. Run `/claude-exchange` in it for the first comparison.
 
 `init` and `install` add the skill, two session hooks in `settings.json` (with a backup), the MCP server
-`claude-exchange` and a sync every 15 minutes. `--dry-run` shows all of it without changing anything.
+`claude-exchange` and a sync every 15 minutes, on Linux also one at logout. `--dry-run` shows all of it without changing
+anything.
 
 You can also leave the work to Claude: unpack the release, start Claude Code in that folder and say
 *Install claude-exchange, follow INSTALL.md*.
@@ -127,14 +128,14 @@ You can also leave the work to Claude: unpack the release, start Claude Code in 
 - **A server that is away is no problem.** Work goes on with the local copy; the next sync catches up. When two hosts
   change the same shared note or tool in between, the later version is used and the other one is kept as a conflict
   copy that `/claude-exchange` helps to settle.
-- **Search and comparison run on your side** on plain files. No index, no database.
 - **Updates reach every host.** Unpack a new release on one host and run `./claude-exchange-linux-amd64 deploy` in it;
   the others update themselves from the exchange.
 
 ## What is copied, and who can read it
 
-Copied: `CLAUDE.md`, settings, skills, agents, commands, rules, hooks, memories, conversations, plugin lists, MCP
-server definitions, the instruction files of your projects, and the scripts and notes from session scratch folders.
+Copied: `CLAUDE.md`, settings, skills, agents, commands, rules, hooks, memories, conversations, the prompt history,
+earlier versions of files that Claude edited, plugin lists, MCP server definitions, the instruction files and Claude
+settings of your projects, and the scripts, notes and results from session scratch folders.
 
 Never copied: login tokens and account data of Claude Code, caches, telemetry, plugin code, `*.key` files.
 
@@ -154,7 +155,8 @@ is not on your PATH.
 - `claude-exchange sync`: sync now
 - `claude-exchange search TEXT`: search all conversations, notes and tools
 - `claude-exchange diff`: what the other hosts have and this one lacks
-- `claude-exchange review`: answer a long comparison on one local page in the browser
+- `claude-exchange review`: the page that Claude opens for a long comparison; it records your answers, and Claude
+  applies what you approve
 - `claude-exchange doctor`: check the setup and say how to repair it
 - `claude-exchange uninstall`: remove it from this host; the exchange stays
 
@@ -167,5 +169,7 @@ is not on your PATH.
 - [Troubleshooting](https://github.com/Cir0cuit/claude-exchange/blob/main/docs/TROUBLESHOOTING.md): what the messages mean and what to do
 - [Design](https://github.com/Cir0cuit/claude-exchange/blob/main/docs/DESIGN.md): how the program works inside, for people who want to change it
 
-Building needs Go 1.27 or newer and no Go packages: `./build.sh` puts the release into `dist/`.
+To build the release into `dist/`, run `./build.sh`. It needs Go 1.27 or newer, `tar`, `gzip`, `zip` and `sha256sum`,
+and no Go packages.
+
 This is an unofficial project, not affiliated with Anthropic. Licence: MIT.
