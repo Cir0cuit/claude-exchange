@@ -642,6 +642,76 @@ func TestTwoComputersOneName(t *testing.T) {
 	wantFile(t, server, "rules of the second computer")
 }
 
+// A host got another name, and the user deletes the old folder on one side
+// first. It does not come back from the other one.
+func TestOldNameIsDeleted(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one, two := newComputer(t, s), newComputer(t, s)
+		b := two.host("windows")
+		for i, serverFirst := range []bool{true, false} {
+			old, name := fmt.Sprintf("old%d", i), fmt.Sprintf("laptop%d", i)
+			a, other := one.host(old), one.host("debian")
+			one.sync(a)
+			one.sync(other)
+			two.sync(b)
+			renamed := *a
+			renamed.Host = name
+			one.sync(&renamed)
+			here, there := one.file("hosts/"+old), filepath.Join(s.root, "hosts", old)
+			first, second, side := there, here, "on the server"
+			if !serverFirst {
+				first, second, side = here, there, "removed here"
+			}
+			os.RemoveAll(first)
+			for range 2 {
+				res := one.sync(&renamed)
+				wantGone(t, first)
+				if notes := strings.Join(res.Notes, "\n"); !strings.Contains(notes, old) || !strings.Contains(notes, side) {
+					t.Errorf("notes = %q", res.Notes)
+				}
+				if serverFirst {
+					one.sync(other) // it uses the same folder
+					wantGone(t, first)
+				}
+			}
+			os.RemoveAll(second)
+			if res := one.sync(&renamed); len(res.Notes) != 0 {
+				t.Errorf("notes at the end = %q", res.Notes)
+			}
+			wantGone(t, first)
+			wantGone(t, second)
+			// The other computers are told.
+			if res := two.sync(b); !strings.Contains(strings.Join(res.Notes, "\n"), "the host "+old+" was removed on the server") {
+				t.Errorf("notes of another computer = %q", res.Notes)
+			}
+			os.RemoveAll(two.file("hosts/" + old))
+		}
+	})
+}
+
+// A server that was made again gets every host of a folder at the next sync,
+// not only the one that runs.
+func TestServerMadeAgain(t *testing.T) {
+	s := newFakeServer(t, false)
+	one := newComputer(t, s)
+	a, other := one.host("fedora"), one.host("debian")
+	one.sync(a)
+	one.sync(other)
+	os.RemoveAll(s.root)
+	write(t, filepath.Join(s.root, core.MarkerFile), "1", 0)
+	n := 0
+	s.hook = func(int, Command, bool) error { // the first try breaks before the hosts
+		if n++; n > 4 {
+			return os.ErrClosed
+		}
+		return nil
+	}
+	one.try(a)
+	s.hook = nil
+	one.sync(a)
+	wantFile(t, filepath.Join(s.root, "hosts/debian/claude/CLAUDE.md"), "rules of debian")
+}
+
 // A name goes to the second computer and back again. Whoever had it before the
 // last time stays out, also with the ids it knows from then.
 func TestNameTakenBack(t *testing.T) {

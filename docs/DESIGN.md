@@ -1553,6 +1553,11 @@ executable tools 0700.
   mirror over one with another id only when this folder sent that one; otherwise
   it leaves the decision to the host itself. Two installs with one host name are
   refused, on every host that sees both.
+- A mirror that both sides had and that is gone on the server now was removed by
+  somebody: only its own host sends it again, the others leave their copy and say
+  so. An earlier mirror of this host that is gone here is not fetched again either.
+  When the server does not know the last word of its change list, it was restored
+  or made again, and this does not hold.
 - On a file system that does not keep letter case apart (Windows, and exFAT or FAT
   under Linux), names that differ only in case are left out and reported, on
   whichever side it is; the server says whether it finds `.CX-ROOT`. In the shared

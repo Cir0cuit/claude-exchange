@@ -524,6 +524,15 @@ func (r *session) transfer(ctx context.Context, v *seen) error {
 	if err != nil {
 		return err
 	}
+	if r.st.Token != "" && !v.Known {
+		// The server was restored or made again: a mirror that is missing there
+		// was not removed by somebody.
+		for h, k := range r.st.Hosts {
+			if !v.Hosts[h].Exists {
+				k.ID, k.Gen = "", 0
+			}
+		}
+	}
 	hosts, err := r.planHosts(v.Hosts)
 	if err != nil {
 		return err

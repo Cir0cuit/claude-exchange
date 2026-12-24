@@ -343,7 +343,7 @@ const (
 	HostPush   HostAct = "push"
 	HostFetch  HostAct = "fetch"
 	HostRefuse HostAct = "refuse" // the server's folder belongs to another install
-	HostGone   HostAct = "gone"   // it came from the server and is gone there now
+	HostGone   HostAct = "gone"   // both sides had it and it is gone on one of them
 )
 
 // HostInput is what PlanHost decides from.
@@ -467,10 +467,16 @@ func PlanHost(in HostInput) HostPlan {
 	switch {
 	case !h.complete() && !t.complete():
 		return plan
+	case !h.Exists && in.Mine.Has(t.ID) && t.ID == in.Known.ID:
+		// The mirror from before this host was renamed.
+		plan.Act = HostGone
+		plan.Why = fmt.Sprintf("hosts/%s, an earlier mirror of this host, was removed here; to remove it on the server too, delete the folder there", in.Host)
+		return plan
 	case !h.complete():
 		return fetch(false)
 	case !t.complete():
-		if in.Known.Fetched {
+		// Its own host sends it again when it is still in use.
+		if in.Known.Fetched || (in.Known.ID != "" && !t.Exists) {
 			plan.Act = HostGone
 			plan.Why = fmt.Sprintf("the host %s was removed on the server; to remove it here too, delete the folder hosts/%s of the exchange", in.Host, in.Host)
 			return plan
