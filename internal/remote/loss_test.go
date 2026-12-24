@@ -223,6 +223,42 @@ func TestNothingIsWrittenThroughALink(t *testing.T) {
 	})
 }
 
+// The folder of a host, or the one of all hosts, is a link itself. Whatever is
+// behind it stays.
+func TestHostFolderIsALink(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one, two := newComputer(t, s), newComputer(t, s)
+		a, b := one.host("fedora"), two.host("windows")
+		one.sync(a)
+		two.sync(b)
+		for _, link := range []string{"hosts/fedora", "hosts"} {
+			outside := t.TempDir()
+			write(t, filepath.Join(outside, "claude"), "a file of the user", 1)
+			write(t, filepath.Join(outside, "fedora", "claude"), "another file", 1)
+			write(t, filepath.Join(outside, "host.json"), "his json", 1)
+			before := tree(t, outside)
+			if err := errors.Join(os.RemoveAll(two.file(link)), os.Symlink(outside, two.file(link))); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(a.ClaudeDir, "CLAUDE.md"), "changed for "+link, 0)
+			one.sync(a)
+			for range 2 {
+				res, err := Sync(t.Context(), b, Options{Runner: s}) // no mirror run, which would write into its own folder
+				if err != nil || !strings.Contains(strings.Join(res.Notes, "\n"), link+" on this side is a link") {
+					t.Errorf("sync with %s: %+v, %v", link, res, err)
+				}
+			}
+			wantSame(t, "behind "+link, before, tree(t, outside))
+			if st, err := os.Lstat(two.file(link)); err != nil || !isLink(st.Mode()) {
+				t.Errorf("the link %s was replaced", link)
+			}
+			remove(t, two.file(link))
+		}
+		two.sync(b)
+		wantFile(t, two.file("hosts/fedora/claude/CLAUDE.md"), "changed for hosts")
+	})
+}
+
 // The folder of the exchange is restored from a backup.
 func TestLocalFolderRestored(t *testing.T) {
 	eachMethod(t, func(t *testing.T, s *fakeServer) {

@@ -61,8 +61,15 @@ func (r *session) mine() core.OwnMirrors {
 	return *r.own
 }
 
-// planHost asks PlanHost about one host.
+// planHost asks PlanHost about one host. A folder that is a link is left alone:
+// its files are outside the exchange.
 func (r *session) planHost(host string, there Mirror, before bool) HostPlan {
+	for _, d := range []string{"hosts", "hosts/" + host} {
+		if st, err := os.Lstat(r.path(d)); err == nil && isLink(st.Mode()) {
+			return HostPlan{Host: host, Act: HostRefuse,
+				Why: fmt.Sprintf("%s on this side is a link, so the host %s is not synced; put the folder itself there", d, host)}
+		}
+	}
 	here, _, _ := r.localMirror(host)
 	in := HostInput{
 		Host: host, Own: host == r.env.Host, Me: r.env.LocalHostInfo(), Mine: r.mine(),
@@ -320,22 +327,34 @@ func (r *session) fetchHost(ctx context.Context, host string, before bool) error
 	prefix := "hosts/" + host + "/"
 	for _, p := range sortedKeys(files.Aside) {
 		if aside := r.path(prefix + files.Aside[p]); !core.Exists(aside) {
+			if err := r.noLinks(prefix + p); err != nil {
+				return err
+			}
 			if err := os.Rename(r.path(prefix+p), aside); err != nil {
 				return fmt.Errorf("cannot keep the earlier copy of %s: %w", p, err)
 			}
 		}
 	}
 	for _, p := range files.Delete {
+		if err := r.noLinks(prefix + p); err != nil {
+			return err
+		}
 		if err := os.Remove(r.path(prefix + p)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("cannot delete %s: %w", r.path(prefix+p), err)
 		}
 		r.pruneAbove(prefix + p)
 		r.res.Removed++
 	}
+	if err := r.noLinks(prefix + "host.json"); err != nil {
+		return err
+	}
 	if err := core.MkdirShare(r.path("hosts/" + host)); err != nil {
 		return err
 	}
 	if err := r.bring(ctx, host, files.Copy, v.Files); err != nil {
+		return err
+	}
+	if err := r.noLinks(prefix + "host.json"); err != nil {
 		return err
 	}
 	if v.Mirror.HasInfo {

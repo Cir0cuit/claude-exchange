@@ -1522,8 +1522,9 @@ executable tools 0700.
   the others go on. `.conflicts/` has no marks. A folder that cannot be listed
   completely stops the shared areas.
 - A link, or anything else that is neither a file nor a folder, is left alone with
-  all that would be below it, and a lasting note names it. Nothing is written
-  through a link in the exchange.
+  all that would be below it, and a lasting note names it. The same holds for a
+  host folder. Nothing is written, renamed or deleted through a link in the
+  exchange.
 - `<server>/.remote/changes` gets a random word with every sync that takes the
   lock and with every script that changes the shared areas. The state file keeps
   the last one it saw. When the server does not know that word any more, it was
