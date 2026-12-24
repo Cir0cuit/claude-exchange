@@ -3,6 +3,9 @@
 `cx` connects the Claude Code installs of one person through an *exchange*: a
 folder that every install can reach, for example a partition that all
 operating systems of a multiboot computer mount, or a mounted network folder.
+It can also be a folder on a server that is reached over SSH (§12): each install
+then works on a copy, or on a folder of its computer, that `cx sync` brings
+together with the server.
 Each install is a *host*: an operating system on a multiboot computer, or
 another computer. Every host mirrors its Claude data to the exchange, and a
 session on any host can search the others' transcripts, review config
@@ -42,6 +45,7 @@ internal/install        init / install / deploy / uninstall / self-update, setti
 internal/app            the tool handlers: one function per tool, shared by CLI and MCP
 internal/review         `cx review`: one local page to answer a whole review
 internal/mcp            JSON-RPC stdio server
+internal/remote         sync of the exchange with a folder on a server over SSH
 skill                   the exchange skill, embedded in the program
 ```
 
@@ -64,6 +68,9 @@ Local config file `config.json`:
 {"host": "fedora", "share_root": "/mnt/exchange/claude-exchange",
  "claude_dir": "", "claude_json": "", "scratch_dirs": []}
 ```
+
+A host with a server also has `remote` in it (§12). Without that, `cx` never
+starts ssh.
 
 Empty `claude_dir` / `claude_json` / `scratch_dirs` mean the defaults:
 `$CLAUDE_CONFIG_DIR` or `~/.claude`; `~/.claude.json` (or
@@ -110,6 +117,7 @@ clear one-line explanation; nothing hangs or panics.
   bin/cxw-windows-amd64.exe  bin/VERSION
   skill/exchange/SKILL.md     canonical copy of the skill; skill/VERSION beside it
   src/                        source snapshot
+  .conflicts/  .remote/  .remote-trash/   only with a server, see §12
   exchange.json               optional settings for every host, see below
   .locks/<name>               locks that hold for every host, see below
   hosts/<host>/
@@ -922,6 +930,10 @@ New from other hosts since this host last looked: 3 to review (2 CLAUDE.md rules
 ```
 
 - The first two blocks (header, memory index) are printed for every source.
+- With a server the header has a second line, from `remote.Summary`: the server,
+  the last sync with it, what went wrong at the last try with what to do about
+  it, how many changes wait here, and how many files were changed on two hosts.
+  It comes from `remote-status.json`; hooks never use the network.
 - The memory index is built from the files in `memory/`: one line per
   memory, those of type `feedback` (the user's rules) first, then the
   others, each part sorted by name.
@@ -970,8 +982,8 @@ Error texts are cut the same way and never echo long argument values.
 
 | MCP tool | CLI | arguments |
 |---|---|---|
-| `exchange_status` | `cx status` | — : hosts, last sync, share free space (warn < 1 GB), what is to review, open handoffs, inbox, mirror exclusions, versions |
-| `exchange_sync` | `cx sync` | `verify` bool; CLI only: `quiet` (no output; a missing share then exits 0 with one line on stderr), `wait` (wait up to 40 s for a running sync, then sync) |
+| `exchange_status` | `cx status` | — : hosts, last sync, share free space (warn < 1 GB), the server and its last sync, conflict copies, what is to review, open handoffs, inbox, mirror exclusions, versions |
+| `exchange_sync` | `cx sync` | `verify` bool, `local` bool (leave the server out); CLI only: `quiet` (no output; a missing share then exits 0 with one line on stderr), `wait` (for logout: wait up to 40 s for a running sync, then sync; see §12 for the server part) |
 | `exchange_diff` | `cx diff` | `kind` (one kind, or `all` = everything but memory; `memory` = the memory notes), `host`, `show` (`ask`, `all`), `include_decided` bool (implies `show=all`), `page` (1 to 1000, with `kind=memory`), `item` (one id in full) — see "Output of exchange_diff" |
 | `exchange_decide` | `cx decide` | `merged`, `declined`, `later` (lists of ids), `note`, `dismiss_info` bool, `kind` (`memory`), `rest` (`declined`, `later`; with `kind=memory`); or the older form `item`, `host`, `decision` (merged/declined/later) — see "Output of exchange_decide" |
 | `exchange_search` | `cx search` | `query`, `regex`, `in` (array), `hosts` (array), `project`, `since` (YYYY-MM-DD), `limit` |
@@ -987,8 +999,9 @@ CLI argument convention: `cx <command> [--key value]… [--flag]`; array
 arguments repeat the key or use commas; `--json '<object>'` passes the whole
 argument object. The CLI resolves relative `inbox` paths and `tool-save`
 sources against the working folder (MCP callers must pass absolute paths). Other commands: `cx hook session-start|session-end` (reads
-the hook JSON on stdin), `cx mcp`, `cx install`, `cx uninstall`, `cx version`,
-`cx doctor` (checks config, share, hooks, MCP registration, scheduler and
+the hook JSON on stdin), `cx mcp`, `cx init`, `cx install`, `cx deploy`,
+`cx uninstall`, `cx version`,
+`cx doctor` (checks config, share, server, hooks, MCP registration, scheduler and
 prints what is wrong and how to fix it), and `cx review` (below). There are
 12 tools; `cx review` is not one of them.
 
@@ -1144,6 +1157,7 @@ the client asked for when it is one of the known revisions, otherwise with
 the newest revision we know. Revision 2026-07-28 and later (no initialize,
 `server/discover`) are not supported yet; dual-era clients fall back to
 initialize. Requests are handled sequentially. Lines of any length are accepted.
+With a server the instructions also hold the line of `remote.Summary` (§7).
 The process exits when stdin reaches EOF. Idle = blocked in a read: no
 timers, no goroutines doing work.
 
@@ -1159,7 +1173,8 @@ sync fills the cache), run the self-update check, exit. Must return in well
 under 200 ms. `cx hook session-end`: start a detached sync and exit at once.
 Detached = new session (Linux `Setsid`) / `DETACHED_PROCESS |
 CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW` (Windows), stdio closed, not
-waited for. Hooks never fail the session: every error → exit 0.
+waited for. Hooks never fail the session: every error → exit 0. When the local
+copy of a server is missing, both hooks start the sync that fetches it.
 
 `cx init --share PATH [--host NAME] [--no-scheduler] [--dry-run]` creates an
 exchange, run from an unpacked release: it writes `.cx-root` into PATH, puts
@@ -1169,7 +1184,16 @@ missing parent usually means a drive that is not mounted. A folder that is an
 exchange already is joined and not changed, except that one without
 `bin/VERSION` (an init that stopped half way) gets the release.
 
-`cx install [--share PATH] [--host NAME] [--no-scheduler] [--dry-run]` joins an
+`cx init --remote TARGET [--share PATH] [--method M] …` creates it on a server.
+The folder on this side is PATH, else the exchange this program runs from, else
+the configured one, else the local copy (§12). The folder on the server must be
+empty, or missing while the folder above it exists. An exchange that is there is
+joined. The release goes into the folder on this side, unless that has a program;
+the first sync sends everything. So this also gives an exchange that exists in a
+folder a server.
+
+`cx install [--share PATH] [--remote TARGET] [--method M] [--host NAME]
+[--no-scheduler] [--dry-run]` joins an
 exchange, without options when run from it (`<share>/bin/cx-…`). Steps, each
 idempotent, each printed with its result:
 
@@ -1179,6 +1203,15 @@ idempotent, each printed with its result:
    different install (`core.SameInstall` on `hosts/<name>/host.json`: os,
    user, distribution, computer name) unless `--host` was given explicitly;
    an explicit `--host` also lets the first sync take the folder over.
+   With a server that this folder was never synced with, `remote.Fetch` runs
+   before the name is chosen, in the foreground with progress lines: the names in
+   use are on the server. When it fails, the install stops and has written no
+   config. Later installs do not need the server for this step.
+   `--remote` and `--method` go into `config.json`; without them its `remote`
+   stays. A folder that was never synced with the configured server is refused
+   unless `--remote` is given with it: two exchanges would become one. When
+   another host syncs the folder with a server, the install names the command
+   for that.
 2. Write config; copy the binary to the local bin (Windows: also `cxw.exe`);
    copy `skill/exchange` to `<claude dir>/skills/exchange`. The skill is also
    embedded in the program, for an exchange that has none.
@@ -1222,13 +1255,15 @@ idempotent, each printed with its result:
    dir>/schtask.xml` with a task definition (UTF-16) that repeats every
    15 minutes, also on battery (`DisallowStartIfOnBatteries` and
    `StopIfGoingOnBatteries` false; `/SC MINUTE` cannot set that),
-   `ExecutionTimeLimit` 10 minutes, `MultipleInstancesPolicy` IgnoreNew,
+   `ExecutionTimeLimit` 10 minutes (6 hours with a server, for a slow line),
+   `MultipleInstancesPolicy` IgnoreNew,
    action `<cxw.exe> sync --quiet`; the XML file is deleted afterwards.
 6. Linux only, and only for a local partition (its device is a path below
-   `/dev`): when the share's mount point is not in `/etc/fstab`, print the
+   `/dev`), not for the local copy of a server: when the share's mount point is not in `/etc/fstab`, print the
    fstab line and say that the session sets the mount up now, after asking
    the user once (never run sudo, never edit system files itself).
-7. Run a first sync and print `status`.
+7. Run a first sync, with the server too, and print `status`. A server that does
+   not answer then is a problem of the install, and the next sync goes on.
 
 `cx uninstall` removes the hooks, the MCP registration, the scheduler units
 (and the `.wants` links `enable` made, also when `systemctl --user` cannot
@@ -1240,7 +1275,10 @@ config/state alone and says so.
 user session) as a warning; partial or outdated units, units not enabled, or
 a Windows task that runs only on mains power or another program are
 problems. It warns when `CLAUDE_CONFIG_DIR` and the configured Claude dir
-disagree.
+disagree. With a server it runs one `remote.Probe`, at most 30 s. A server that
+cannot be reached is a warning, a refused key, an unknown host key or a missing
+exchange a problem with its fix. It also warns about little space there, a clock
+that differs by more than 2 minutes, and conflict copies.
 
 **Self-update** (`install.SelfUpdate(env) (Updated{Binary, Skill}, error)`,
 called from the session-start hook and from `sync`): when
@@ -1273,7 +1311,11 @@ update the program when `bin/VERSION` changes, so by then everything of that
 version is in place, and they take the skill only when `skill/VERSION` equals
 `bin/VERSION`: a deploy that fails, or is half way, leaves the old program with
 the old skill everywhere. This is how all hosts are updated: unpack a release
-once, `cx deploy`, and every host updates itself.
+once, `cx deploy`, and every host updates itself. With a server, `cx deploy` then
+sends the release there (a sync without a mirror run); the other computers fetch
+it with their next sync and update themselves in the same run. A server keeps
+the higher version, so a deploy of an older release or of a development build
+does not get past it, and the output says so.
 
 **Release** (`build.sh [VERSION]`): builds the folder `dist/claude-exchange`
 with the four programs, `skill/exchange/`, `INSTALL.md`, `README.md`,
@@ -1297,7 +1339,8 @@ Version: `core.Version`, set at build time with
   the tests on all three. OS-specific code only in `_unix.go` / `_windows.go`
   files with build tags.
 - Unit tests per package using temp dirs and the `CX_*` overrides; an
-  end-to-end script that plays two hosts against one temp share.
+  end-to-end script that plays two hosts against one temp share; the server
+  exchange against SSH servers in containers (§12), in CI on Linux.
 - No command may write outside: the share root, the local config/state/bin
   dirs (the state dir includes `<state dir>/review`), the Claude dir
   (install and self-update only: `skills/exchange`; install only:
@@ -1314,7 +1357,9 @@ Version: `core.Version`, set at build time with
 ## 12. Server exchange (`internal/remote`)
 
 A host can sync its exchange with a folder on a server that is reached over
-SSH. The sessions only ever use the local side; `cx sync` brings both sides
+SSH. Several hosts can use one folder that each of them also syncs with the
+server: the operating systems of one computer share a partition, and other
+computers join through the server. The sessions only ever use the local side; `cx sync` brings both sides
 together.
 
 ```json
@@ -1337,12 +1382,27 @@ together.
 **API.** `Probe`, `Create`, `Fetch` (first sync of a host that joins),
 `Sync(ctx, env, Options{Mirror: …})`, `ReadStatus`. `Sync` returns an error only
 for problems of this host; what is wrong with the server is in `Result.Err`, an
-`*Error` with a `Kind`, a sentence and `Fix()`.
+`*Error` with a `Kind`, a sentence and `Fix()`. A server that cannot be reached
+is therefore no error of `cx sync`: it exits 0 and says how many changes wait.
+The outcome is kept in `<state dir>/remote-status.json`.
 
 **Order of a sync.** Probe; own mirror back when it is lost or older here; mirror
 run; plan; shared areas and program under the server lock; host mirrors, the own
-one first. The probe is one ssh call. When its plan is empty, it stays the only
-one.
+one first; self-update check. The probe is one ssh call. When its plan is empty,
+it stays the only one.
+
+**Time.** The probe may take 60 s, so a server that accepts the connection and
+then says nothing never costs the mirror run; a script there may take 20 minutes.
+The timer, the hooks and `cx sync` have no limit for the transfer. The MCP tool
+gives it 10 minutes and leaves the rest to the next sync. `cx sync --wait`, at
+logout, has 60 s from systemd: 46 s for everything, 40 s of them at most for the
+server part, a third of what is left for the probe; the rest is for giving the
+locks back.
+
+**When another sync of this folder has the server part**, the mirror run comes
+first. Then the sync waits for the other one (2 minutes with `--quiet`, 30 s
+without, at logout until the time is over) and does its server part, because
+what it just mirrored may have come too late for the other one.
 
 **Transport.** `ssh … host sh -s` with the script on stdin, values as
 single-quoted assignments or here-document lines, output marked with a random
@@ -1378,6 +1438,8 @@ executable tools 0700.
   fetched, then it is sent without deleting. Two installs with one host name are
   refused, on every host that sees both.
 - *Program and skill*: the higher dotted version, in the order of a deploy.
+  Every file is sent, also one of the same size and time: two builds of one
+  commit have such files.
 
 **Locks.** `remote` in the state dir; `ShareLock` `remote` in the exchange, and
 `bank` or `deploy` while files here change; on the server `.cx-lock` for the
@@ -1393,5 +1455,11 @@ Never sent: `.cx-*`, `.*.tmp`, `.locks`, `.remote`, `.remote-trash`,
 `memory/MEMORY.md`, `tools/INDEX.md` (written again on every host).
 
 **Tests.** `plan_test.go`: tables. `sync_test.go`: whole syncs with real scripts,
-the server being a second folder, broken at every command. `test/remote/run.sh`:
-real SSH servers in rootless podman containers.
+the server being a second folder, broken at every command. `server_unix_test.go`
+in `internal/install` and `sync_unix_test.go` in `internal/app`: setup and sync
+with an ssh and scp that run on the same computer. `test/remote/run.sh`: real SSH
+servers in rootless podman containers, two at a time, for the tests of this
+package and for `test/remote/story.sh`. That one plays whole computers with the
+built `cx`, once with rsync and once with scp: init, install, both ways,
+conflicts, two syncs at one moment, a server that is down, a lost local copy, an
+update, a folder with two hosts, and mistakes in the setup.
