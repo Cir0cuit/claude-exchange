@@ -1,0 +1,11 @@
+# An SSH server for test/remote/run.sh: busybox tools, sshd, rsync and fish.
+# start.sh takes away what a variant must not have.
+FROM docker.io/library/alpine:latest
+RUN apk add --no-cache openssh-server openssh-sftp-server openssh-client-default rsync fish \
+ && adduser -D -s /bin/sh alex \
+ && echo "alex:$(head -c 24 /dev/urandom | base64)" | chpasswd \
+ && install -d -m 700 -o alex -g alex /home/alex/.ssh
+COPY --chown=alex:alex --chmod=600 authorized_keys /home/alex/.ssh/authorized_keys
+COPY --chmod=600 host_key /etc/ssh/host_key
+COPY --chmod=755 start.sh /start.sh
+ENTRYPOINT ["/start.sh"]
