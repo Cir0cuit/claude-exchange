@@ -146,6 +146,16 @@ func ParseCLI(toolName string, argv []string) (CLIArgs, error) {
 		return res, err
 	}
 	absolutePaths(toolName, res.Args)
+	for _, k := range schema.Required {
+		if _, ok := res.Args[k]; !ok {
+			p := schema.Properties[k]
+			what := p.Description
+			if len(p.Enum) > 0 {
+				what = "one of " + strings.Join(p.Enum, ", ")
+			}
+			return res, fmt.Errorf("cx %s needs --%s (%s)", commandFor(toolName), strings.ReplaceAll(k, "_", "-"), what)
+		}
+	}
 	return res, nil
 }
 

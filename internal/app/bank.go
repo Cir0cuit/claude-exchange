@@ -327,7 +327,7 @@ func runInbox(env *core.Env, a args) (string, error) {
 		}
 		to := a.str("to")
 		if to == "" || len(a.list("paths")) == 0 {
-			return "", fmt.Errorf("action=put needs to (a host name) and paths (absolute local paths)")
+			return "", fmt.Errorf("action put needs \"to\" (a host name) and \"paths\" (files or folders on this host)")
 		}
 		if !core.ValidHost(to) {
 			return "", fmt.Errorf("to %q is not a host name; use a host from exchange_status", to)

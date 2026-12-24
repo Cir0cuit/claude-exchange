@@ -54,18 +54,44 @@ Setup and plumbing:
 `
 }
 
+// setupHelp says what the commands do that are not exchange tools.
+var setupHelp = map[string]string{
+	"init":      "create a new exchange, in a folder or on a server, and set up this host",
+	"install":   "join an exchange that exists, or change the setup of this host",
+	"deploy":    "put a release on the exchange; every host then updates itself",
+	"uninstall": "remove cx from this host; the exchange stays",
+	"doctor":    "check the setup of this host and say how to repair it; it has no options",
+	"mcp":       "run the MCP server on stdin and stdout; Claude Code starts it",
+	"hook":      "run a session hook, session-start or session-end; Claude Code starts it",
+	"review":    "show what is to review on a local page in the browser and wait for the answer",
+	"version":   "print the version",
+}
+
+func isHelp(arg string) bool { return arg == "-h" || arg == "-help" || arg == "--help" }
+
 func run(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(argv) == 0 {
 		fmt.Fprint(stdout, usage())
 		return 0
 	}
 	cmd, rest := argv[0], argv[1:]
+	if text, ok := setupHelp[cmd]; ok && len(rest) > 0 && isHelp(rest[0]) {
+		fmt.Fprintf(stdout, "cx %s: %s\n", cmd, text)
+		stderr = stdout // where the list of options goes
+		switch cmd {
+		case "doctor", "mcp", "hook", "version":
+			return 0
+		}
+	}
 	switch cmd {
 	case "help", "-h", "--help":
 		if len(rest) > 0 {
 			if tool, ok := app.ToolForCommand(rest[0]); ok {
 				fmt.Fprint(stdout, app.Usage(tool))
 				return 0
+			}
+			if _, ok := setupHelp[rest[0]]; ok {
+				return run([]string{rest[0], "--help"}, stdin, stdout, stdout)
 			}
 		}
 		fmt.Fprint(stdout, usage())
@@ -90,7 +116,9 @@ func run(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "uninstall":
 		fs := newFlags("uninstall", stderr)
 		dry := fs.Bool("dry-run", false, "show what would be removed")
-		if parseFlags(fs, rest, stderr) != nil {
+		if err := parseFlags(fs, rest, stderr); errors.Is(err, flag.ErrHelp) {
+			return 0
+		} else if err != nil {
 			return 1
 		}
 		if err := install.Uninstall(install.Options{DryRun: *dry}, stdout); err != nil {
