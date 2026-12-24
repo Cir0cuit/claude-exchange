@@ -71,7 +71,10 @@ func ValidHost(name string) bool {
 // Load resolves the environment: defaults, then the config file, then the
 // CX_* overrides, then share discovery. A missing share is not an error; it
 // is recorded in ShareErr.
-func Load() (*Env, error) {
+func Load() (*Env, error) { return LoadWithin(ShareWait) }
+
+// LoadWithin is Load with another limit for the first look at the share.
+func LoadWithin(wait time.Duration) (*Env, error) {
 	e := &Env{OS: runtime.GOOS, shared: &sharedCache{}}
 
 	if h := os.Getenv("CX_HOME"); h != "" {
@@ -134,7 +137,7 @@ func Load() (*Env, error) {
 		e.fixedNow = t
 	}
 
-	e.ShareRoot, e.ShareErr = FindShare(os.Getenv("CX_SHARE"), cfg.ShareRoot, !e.Isolated)
+	e.ShareRoot, e.ShareErr = FindShare(os.Getenv("CX_SHARE"), cfg.ShareRoot, !e.Isolated, wait)
 	return e, nil
 }
 

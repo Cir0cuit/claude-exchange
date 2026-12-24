@@ -47,7 +47,7 @@ func realHookDeps() hookDeps {
 // out of time), and runs the self-update check. It never
 // fails; problems are at most one short line on stdout at startup.
 func HookSessionStart(stdin io.Reader, stdout io.Writer, digest DigestFunc) {
-	env, err := core.Load()
+	env, err := core.LoadWithin(core.ShareWaitHook)
 	if err != nil {
 		if readHookInput(stdin).Source == "startup" {
 			fmt.Fprintf(stdout, "[claude-exchange] Not available in this session: %s\n", core.Truncate(oneLine(err.Error()), 300))
@@ -60,7 +60,7 @@ func HookSessionStart(stdin io.Reader, stdout io.Writer, digest DigestFunc) {
 // HookSessionEnd handles `cx hook session-end`: it starts a detached sync
 // and returns at once. It never fails.
 func HookSessionEnd(stdin io.Reader) {
-	env, err := core.Load()
+	env, err := core.LoadWithin(core.ShareWaitHook)
 	if err != nil {
 		return
 	}

@@ -4,7 +4,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func makeShare(t *testing.T) string {
@@ -36,7 +39,7 @@ func TestFindShare(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := FindShare(tt.override, tt.config, false)
+			got, err := FindShare(tt.override, tt.config, false, ShareWait)
 			if got != tt.want || (err != nil) != tt.wantErr {
 				t.Fatalf("FindShare = %q, %v; want %q, err=%v", got, err, tt.want, tt.wantErr)
 			}
@@ -59,5 +62,62 @@ func TestFindShareUp(t *testing.T) {
 	}
 	if _, err := FindShareUp(t.TempDir()); !errors.Is(err, ErrShareUnavailable) {
 		t.Errorf("FindShareUp without marker = %v", err)
+	}
+}
+
+// hangingStat makes every look at a marker hang, as on a network mount whose
+// server is gone, and returns the number of looks that were started.
+func hangingStat(t *testing.T) *atomic.Int32 {
+	t.Helper()
+	var n atomic.Int32
+	release := make(chan struct{})
+	old := statMarker
+	statMarker = func(string) (os.FileInfo, error) {
+		n.Add(1)
+		<-release
+		return nil, os.ErrNotExist
+	}
+	t.Cleanup(func() { statMarker = old; close(release) })
+	return &n
+}
+
+func TestShareThatDoesNotAnswer(t *testing.T) {
+	n := hangingStat(t)
+	dir := t.TempDir()
+	const wait = 30 * time.Millisecond
+	for _, override := range []bool{true, false} {
+		over, conf := dir, ""
+		if !override {
+			over, conf = "", dir
+		}
+		start := time.Now()
+		// scan is on: a root that hangs must not lead to another exchange.
+		root, err := FindShare(over, conf, true, wait)
+		if took := time.Since(start); took > time.Second {
+			t.Errorf("took %s", took)
+		}
+		var se *ShareError
+		if root != "" || !errors.As(err, &se) || !se.NoAnswer || !errors.Is(err, ErrShareUnavailable) ||
+			!strings.Contains(err.Error(), "does not answer") {
+			t.Errorf("FindShare = %q, %v", root, err)
+		}
+	}
+	if got := n.Load(); got != 1 {
+		t.Errorf("%d looks hang, want one that all callers share", got)
+	}
+}
+
+func TestShareAnswersAgain(t *testing.T) {
+	root := makeShare(t)
+	t.Run("gone", func(t *testing.T) {
+		hangingStat(t)
+		if _, answered := LookAtShare(root, 10*time.Millisecond); answered {
+			t.Error("a hanging look answered")
+		}
+	})
+	for deadline := time.Now().Add(5 * time.Second); !IsShareRoot(root); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the share root is not found after it came back")
+		}
 	}
 }

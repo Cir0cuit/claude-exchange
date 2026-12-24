@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
+	"time"
 )
 
 // ErrShareUnavailable is wrapped by every error that means "the
@@ -17,8 +19,19 @@ const MarkerFile = ".cx-root"
 // ShareFolder is the folder name looked for on every mounted partition.
 const ShareFolder = "claude-exchange"
 
+// ShareWait is how long the first look at a share root may take. A stat on a
+// network mount whose server is gone can hang for minutes.
+const ShareWait = 2 * time.Second
+
+// ShareWaitHook is ShareWait for the session hooks.
+const ShareWaitHook = time.Second
+
 // ShareError carries a one-line reason why the share cannot be used.
-type ShareError struct{ Reason string }
+type ShareError struct {
+	Reason string
+	// NoAnswer is true when the share root did not answer in time.
+	NoAnswer bool
+}
 
 func (e *ShareError) Error() string { return ErrShareUnavailable.Error() + ": " + e.Reason }
 
@@ -38,28 +51,89 @@ func ShareReason(err error) string {
 	return err.Error()
 }
 
-// IsShareRoot reports whether dir contains the .cx-root marker.
-func IsShareRoot(dir string) bool {
+// statMarker looks at the marker file; tests replace it.
+var statMarker = os.Stat
+
+// look is one look at a share root. A look that hangs cannot be stopped, so
+// later callers wait for the same one instead of starting another: the MCP
+// server would otherwise collect a stuck thread with every tool call.
+type look struct {
+	done chan struct{}
+	is   bool
+}
+
+var (
+	looksMu sync.Mutex
+	looks   = map[string]*look{} // the ones still running
+)
+
+// LookAtShare reports whether dir contains the .cx-root marker. When there is
+// no answer within wait, answered is false.
+func LookAtShare(dir string, wait time.Duration) (is, answered bool) {
 	if dir == "" {
-		return false
+		return false, true
 	}
-	st, err := os.Stat(filepath.Join(dir, MarkerFile))
-	return err == nil && !st.IsDir()
+	looksMu.Lock()
+	l := looks[dir]
+	if l == nil {
+		l = &look{done: make(chan struct{})}
+		looks[dir] = l
+		stat := statMarker
+		go func() {
+			st, err := stat(filepath.Join(dir, MarkerFile))
+			looksMu.Lock()
+			delete(looks, dir)
+			looksMu.Unlock()
+			l.is = err == nil && !st.IsDir()
+			close(l.done)
+		}()
+	}
+	looksMu.Unlock()
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-l.done:
+		return l.is, true
+	case <-t.C:
+		return false, false
+	}
+}
+
+// IsShareRoot reports whether dir contains the .cx-root marker. A folder that
+// does not answer within ShareWait is no share root.
+func IsShareRoot(dir string) bool {
+	is, _ := LookAtShare(dir, ShareWait)
+	return is
+}
+
+// NoAnswer is the error for a share root that did not answer in time.
+func NoAnswer(dir string) error {
+	return &ShareError{Reason: fmt.Sprintf("%s does not answer; the network drive or its server may be gone", dir), NoAnswer: true}
 }
 
 // FindShare locates the share root (DESIGN §1). override (CX_SHARE) is used
 // alone when set, so tests never fall through to a real share. Otherwise the
 // configured root is tried, then, when scan is true, <mount>/claude-exchange
-// on every mounted partition (Linux) or drive D..Z (Windows).
-func FindShare(override, configured string, scan bool) (string, error) {
+// on every mounted partition (Linux) or drive D..Z (Windows). A configured
+// root that does not answer within wait ends the search: the exchange is
+// there, and another one found by the scan would be the wrong one.
+func FindShare(override, configured string, scan bool, wait time.Duration) (string, error) {
 	if override != "" {
-		if IsShareRoot(override) {
+		is, answered := LookAtShare(override, wait)
+		switch {
+		case is:
 			return absClean(override), nil
+		case !answered:
+			return "", NoAnswer(override)
 		}
 		return "", &ShareError{Reason: fmt.Sprintf("CX_SHARE=%s has no %s marker", override, MarkerFile)}
 	}
-	if IsShareRoot(configured) {
+	is, answered := LookAtShare(configured, wait)
+	switch {
+	case is:
 		return absClean(configured), nil
+	case !answered:
+		return "", NoAnswer(configured)
 	}
 	if scan {
 		for _, c := range shareCandidates() {

@@ -1,6 +1,7 @@
 package install
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -63,7 +64,11 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 
 	// Share.
 	shareOK := false
-	if err := env.RequireShare(); err != nil {
+	var shareErr *core.ShareError
+	if err := env.RequireShare(); errors.As(err, &shareErr) && shareErr.NoAnswer {
+		c.bad("exchange not available: "+core.ShareReason(err),
+			"check the network and the server; if the server is gone for good, unmount the network drive and set share_root in "+env.ConfigPath())
+	} else if err != nil {
 		c.bad("exchange not available: "+core.ShareReason(err),
 			"mount the drive or network folder it is on, or set share_root in "+env.ConfigPath())
 	} else if err := env.ShareWritable(); err != nil {
