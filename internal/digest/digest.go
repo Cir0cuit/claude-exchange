@@ -120,11 +120,15 @@ func headerLine(env *core.Env, hosts []core.HostInfo) string {
 func startupNews(env *core.Env, budget time.Duration) string {
 	seen := loadSeen(env)
 	ch := make(chan *news, 1)
+	late := time.Now().Add(budget)
 	go func() { ch <- gatherNews(env, seen) }()
 	var n *news
 	select {
 	case n = <-ch:
 	case <-time.After(budget):
+	}
+	// When both are ready, select picks either: the clock decides.
+	if n == nil || !time.Now().Before(late) {
 		// Tell the hook that this start ran out of time: it then starts a
 		// background sync at once, which warms the cache for the next one.
 		_ = core.AtomicWrite(filepath.Join(env.StateDir, core.NewsLateMarker), []byte("1\n"), 0o644)
