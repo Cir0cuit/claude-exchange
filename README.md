@@ -77,7 +77,8 @@ uv tool install claude-exchange
 ```
 
 If the terminal does not find the command `claude-exchange` afterwards, run `uv tool update-shell` and open a new
-terminal.
+terminal. If uv says `Executable already exists: claude-exchange`, remove the earlier package with
+`pipx uninstall claude-exchange` or `pip uninstall claude-exchange`, and run the command again.
 
 Now decide where the *exchange* goes, the folder that connects your computers. It will hold your conversations and the
 API keys of your MCP servers, so use a place that only you can open.
@@ -189,8 +190,15 @@ uv tool upgrade claude-exchange
 The next sync there puts the new version on the exchange, and all computers update themselves at their next sync. To do
 that at once, run `claude-exchange sync`. With pipx or pip, upgrade it as usual; the rest is the same.
 
-After the upgrade from version 1.4.5 or earlier, run `claude-exchange sync` once on that computer. If you have used
-`uvx claude-exchange` so far, run `uv tool install claude-exchange` first.
+If you installed claude-exchange without uv, or used `uvx claude-exchange` so far, run this once instead:
+
+```bash
+uv tool install claude-exchange
+claude-exchange sync
+```
+
+The package takes the place of the earlier program. Your settings, the name of the computer and the exchange stay. After
+an upgrade from version 1.4.5 or earlier, run `claude-exchange sync` once, too.
 
 Without uv, unpack the new release and run `./claude-exchange-linux-amd64 deploy` in its folder, on Windows
 `.\claude-exchange-windows-amd64.exe deploy`.

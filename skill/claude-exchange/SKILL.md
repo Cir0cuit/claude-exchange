@@ -437,7 +437,9 @@ partition to do this.
   once by hand); never accept a host key, change `known_hosts` or
   `~/.ssh/config`, or store a password without the user's explicit agreement.
 - Update claude-exchange: with uv, run `uv tool upgrade claude-exchange` and
-  then `claude-exchange sync` on one host. Without uv, unpack the new release
+  then `claude-exchange sync` on one host. A host that was set up without uv
+  switches with `uv tool install claude-exchange` and then the same sync; its
+  settings stay. To go on without uv, unpack the new release
   in a folder of its own and run `deploy` with the program in it, for example
   `./claude-exchange-linux-amd64 deploy`. Both put the release on the exchange;
   every host then updates itself at its next session start or sync. With a

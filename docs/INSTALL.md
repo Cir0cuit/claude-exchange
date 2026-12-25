@@ -11,8 +11,14 @@ can read it.
 ## 1. Find the program
 
 With [uv](https://docs.astral.sh/uv/), run `uv tool install claude-exchange`. The command `claude-exchange` then works in
-any folder. When the shell does not find it, run `uv tool update-shell` and open a new shell. `uv tool upgrade --all`
-later brings new versions to every host.
+any folder. When the shell does not find it, run `uv tool update-shell` and open a new shell. When uv says
+`Executable already exists: claude-exchange`, remove the earlier package with `pipx uninstall claude-exchange` or
+`pip uninstall claude-exchange` and run the command again. `uv tool upgrade --all` later brings new versions to every
+host.
+
+When `~/.local/share/claude-exchange/claude-exchange` (Windows: `%LOCALAPPDATA%\claude-exchange\claude-exchange.exe`) is
+there already, this host is set up. Then run `claude-exchange sync` after the install with uv: the new version replaces
+the earlier program and keeps the settings, the name of the host and the exchange. Go on with [Check](#5-check).
 
 Without uv, work in the folder of the unpacked release, the one with this file and `VERSION`. The program is
 
@@ -185,7 +191,8 @@ down fully: hold Shift while choosing Shut down.
 ## Later
 
 - **Update**: run `uv tool upgrade claude-exchange` on one host, or upgrade the package there with pipx or pip. The next
-  sync of that host puts the new version on the exchange; `claude-exchange sync` does it at once. Without a package, run
+  sync of that host puts the new version on the exchange; any command, such as `claude-exchange sync`, does it at once.
+  From version 1.4.5 or earlier, that command is needed once. Without a package, run
   `deploy` with the program of a new release that you unpacked. Every host updates itself at its next session start or
   sync.
 - **Stop using a server**: `claude-exchange install --remote none`. This host goes on with its folder or local copy, and

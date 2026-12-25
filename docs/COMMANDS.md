@@ -15,7 +15,9 @@ A *host* is one Claude Code install. The *exchange* is the folder that connects 
 
 `uv tool install claude-exchange` gives you the command `claude-exchange` in a terminal. When a terminal does not find
 it, run `uv tool update-shell` and open a new one. The hooks, the MCP server and the scheduled sync run the program that
-`init` or `install` put on this host, and the command runs that one too. Without uv, call it by its path:
+`init` or `install` put on this host, and the command runs that one too. When the package has a later version, a command
+in the terminal first replaces the installed program with it, puts the version on the exchange, and says so in one line
+(on stderr). `version`, `help`, `hook` and `mcp` do not do that. Without uv, call the program by its path:
 
 - Linux: `~/.local/share/claude-exchange/claude-exchange`
 - Windows: `%LOCALAPPDATA%\claude-exchange\claude-exchange.exe`
@@ -218,8 +220,12 @@ session start or sync. Run it with the program in the unpacked release, or name 
 With a package of uv, pipx or pip you do not need it. After an upgrade such as `uv tool upgrade --all`, the next sync of
 that host puts the new version on the exchange, and on the server. It does so only for a release that is later than the
 one on the exchange. After you went back to an earlier release with `deploy`, that one stays until the package has a
-newer release. The package counts when you ran the command `claude-exchange` from it once. `uvx claude-exchange` does
-not count, because it runs from a cache.
+newer release.
+
+The sync looks for the package where uv, pipx and `pip install --user` put it, and behind the command `claude-exchange`
+on `PATH`. In another place, or in a virtual environment of your own, it counts after you ran a command of it once. With
+several packages the highest version counts; `doctor` names them all. `uvx claude-exchange` and `pipx run` do not count,
+because they run from a cache.
 
 ### uninstall
 
@@ -268,7 +274,8 @@ The settings of one host, in `~/.config/claude-exchange/`, on Windows `%APPDATA%
   example `["scratch"]`.
 - `self_update`: `false` keeps the program and the skill of this host as they are when the exchange has another
   version. No sync of this host then puts an upgraded package on the exchange either; `claude-exchange deploy` does. An
-  MCP server that you registered with another copy of the program stays too, until you run `claude-exchange install`.
+  MCP server that you registered with another copy of the program stays too, until you run `claude-exchange install`. A
+  package does not replace the program of this host either.
 
 The state folder is `~/.local/state/claude-exchange`, on Windows `%LOCALAPPDATA%\claude-exchange\state`. It holds your
 decisions, what was copied, and with a server the local copy of the exchange.

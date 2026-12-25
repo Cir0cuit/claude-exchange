@@ -1601,9 +1601,10 @@ such a copy (`ours.Copy`) when it is a stdio server and starts
   program and the command of the package, in any folder, with `/` or `\`, in any
   case, with or without `.exe`, there or not, and the arguments are exactly
   `["mcp"]`; or
-- `uvx` or `uv tool run`, also behind `cmd /c`, with `claude-exchange mcp`, a
-  version of it, `--from claude-exchange`, `--python` or options that bring in no
-  other program.
+- `uvx`, `uv tool run` or `pipx run`, also behind `cmd /c` or `python -m`, with
+  `claude-exchange mcp`, a version of it, `--from` or `--spec claude-exchange`,
+  `--python` or options that bring in no other program; or
+- `python`, `python3…` or `py` with `-m claude_exchange mcp`.
 
 Everything else stays foreign: a shell, further arguments, `cx` alone. `init`,
 `install` and `claude-exchange sync` (`install.RepairServer`, called like
@@ -1619,6 +1620,14 @@ when the run is stopped in between, the next sync or install registers it. When
 the CLI refuses it, the earlier entry is put back and a sync tries again after 24
 hours. Doctor names an entry that runs another copy as a problem with its fix,
 `claude-exchange install`.
+
+An entry under another name at user scope is switched by a sync only when it starts
+the program of an unpacked release (the file name says the platform, and no other
+program is called that) and that program answers `version` with an earlier version
+than the installed one: it would go on as a second, older claude-exchange. A later
+one, a development build after this release, and a program that is gone stay. The
+name in `mcp-entry.json` says which entry is on its way. Entries of our package need
+no switch, because its command runs the installed program.
 
 Doctor also warns about every further entry that starts our program, the installed
 one or a copy: under another name at user scope, and under any name in the
@@ -1758,21 +1767,59 @@ the program to the server and then updates this host. A server with a still
 later version wins, as always (§12). Hooks do not look at packages; the sync
 that they start does. A sync without news reads three small files.
 
-*Which package.* The starter always runs the program of the package.
-`install.HandOver` there notes the release folder in `package.json`, at any
-command on a host that is set up, and then runs the installed program in its
-place, except for `init`, `install`, `deploy` and `uninstall`, which need the
-release files. So a package that is installed after an `init` with uvx is
-covered too. At a `sync` it first offers the package itself: the installed
-program can be from before packages were known. The variable
-`CLAUDE_EXCHANGE_PACKAGE_DONE` then tells the installed one not to do it again.
-`init` and `install` note the package that they run from. The folder of the
+*Which package.* uv, pipx and pip run no code of ours, so nothing happens at the
+install itself. Every sync looks for the package (`install/findpackage.go`): in the
+environment `claude-exchange` below `UV_TOOL_DIR`, `$XDG_DATA_HOME/uv/tools` and the
+default of uv (`~/.local/share/uv/tools`; `%APPDATA%\uv\data\tools` and
+`%APPDATA%\uv\tools`), below `venvs` of `PIPX_HOME`, `$XDG_DATA_HOME/pipx` and the
+defaults of pipx, now and formerly (`~/.local/share/pipx`, `~/.local/pipx`;
+`%LOCALAPPDATA%\pipx\pipx`, `~\pipx`), where `pip install --user` puts it, and
+behind the commands `claude-exchange` on `PATH` and in `~/.local/bin`. Such a command
+is only looked at: its real place gives the folder of the Python packages. In a
+virtual environment it counts only as a tool of uv or pipx; the environment of a
+project is on `PATH` while somebody works there. With `CLAUDE_EXCHANGE_HOME` only the
+default places below that folder count. Without a package all of this is a look at
+some names, well below a millisecond. What a sync finds is noted in `package.json`,
+because the variables of a terminal are not those of the timer.
+
+The starter always runs the program of the package. `install.HandOver` there notes
+the release folder in `package.json`, at any command on a host that is set up, and
+then runs the installed program in its place, except for `init`, `install`,
+`deploy` and `uninstall`, which need the release files. So a package in any other
+place is known after one command. `init` and `install` note the package that they
+run from, and `install` puts a later release on the exchange before the first sync:
+a session that starts earlier would take the older one from there. The folder of the
 Python version in the path (`python3.13`) stands for any version, because an
 environment can move to another one. Of several packages the one with the highest
-version counts. One that is gone is no source, and needs no clean-up. A package
-in a cache is never noted (uvx, `pipx run`): above it is a `CACHEDIR.TAG`. The
-environments of uv and pipx have that file as well, beside their `pyvenv.cfg`,
-so it does not count there.
+version counts, and doctor names them all. One that is gone is no source, and needs
+no clean-up. A package in a cache never counts (uvx, `pipx run`): above it is a
+`CACHEDIR.TAG`. The environments of uv and pipx have that file as well, beside
+their `pyvenv.cfg`, so it does not count there.
+
+*An earlier installed program* (`install/takeover.go`). An install with uv takes the
+place of every earlier install. Programs up to 1.4.5 do not look for packages, so
+the command of the package does it. Before it hands over, it asks the installed
+program for its `version`. When a package has a later release:
+
+1. The release goes to the exchange, as a sync does it. This host then follows the
+   exchange, like at every update: a program that skipped it would go back at the
+   next sync. So a still later version there is taken instead, and an earlier one
+   that the user went back to stays.
+2. The installed program and the skill are replaced from the exchange, on a host
+   from before 1.4.0 under the former name.
+3. `Migrate`, `RepairServer` and `RefreshUnits` run as they do in a sync, and a hook
+   of ours that runs another path of the program gets the present one. One that is
+   missing stays away. Config, host name and state are not touched. When the
+   command is stopped here, the next sync does the rest.
+4. One line on stderr says which version has replaced which one, further ones what
+   else was changed. The command then runs in the installed program. With a server,
+   a sync in the background sends the release; until then the line claims nothing
+   about other hosts.
+
+When the exchange is away or locked, or the package cannot be used, nothing is
+replaced: the command runs in the earlier program, and the line says what waits. `hook`,
+`mcp`, `version`, `help` and the last sync (`--wait`) do not look, and `--quiet` prints
+nothing. `"self_update": false` leaves the installed program as it is.
 
 *Which version.* Only a dotted version after the one on the exchange. After a
 development build `1.4.5-dev.…` comes 1.4.5, not 1.4.4. The version is compared
@@ -1808,7 +1855,11 @@ internet.
 
 *Failures* never fail the sync. The report of the sync has one line with the
 reason, `status` and `doctor` show it as long as it lasts, and after two syncs in
-a row the next session start says it, once for each version. A lock that is held
+a row the next session start says it, once for each version. When the note could not
+be saved, `status` and `doctor` check the package themselves, and whether the state
+dir can be written. The line about a release that went to the exchange comes after
+the server part: with a later version on the server there is none, and without an
+answer it says that the server gets the release later. A lock that is held
 is no failure. `claude-exchange uninstall` deletes `package.json`, and without
 an installed program the command of the package notes nothing.
 
@@ -1820,7 +1871,7 @@ fails a build. It packs the folder as `claude-exchange-<version>.tar.gz` and
 `.zip`, copies both to names without the version, and writes `SHA256SUMS`.
 Files get fixed modes and the time of the commit (or `SOURCE_DATE_EPOCH`), so
 the same source, toolchain and packers give the same bytes. The default version
-is `1.4.5-dev.<date and time>`. That is no dotted number, so such a build never
+is `1.4.6-dev.<date and time>`. That is no dotted number, so such a build never
 counts as newer than a release. `go` comes from PATH, or from the environment
 variable `GO`. `build.sh deploy <share root>` puts a source snapshot into
 `src/` and calls `claude-exchange deploy` for the rest. A tag `v<dotted
@@ -1836,12 +1887,15 @@ Version: `core.Version`, set at build time with
   the tests on all three. OS-specific code only in `_unix.go` / `_windows.go`
   files with build tags.
 - Unit tests per package using temp dirs and the `CLAUDE_EXCHANGE_*` overrides;
-  an end-to-end script that plays two hosts against one temp share; the server
-  exchange against SSH servers in containers (§12), in CI on Linux.
+  an end-to-end script that plays two hosts against one temp share, and hosts of
+  earlier versions that get a package; the server exchange against SSH servers in
+  containers (§12), in CI on Linux; `test/upgrade/run.sh`, which installs and
+  upgrades packages from a folder with the real uv, in CI on Linux and Windows. It
+  changes the home folder, so it runs nowhere else.
 - No command may write outside: the share root, the local config/state/bin
   dirs (the state dir includes `<state dir>/review`), the Claude dir
   (install and self-update only: `skills/claude-exchange`; install and the move
-  from the former names only: `settings.json`, `settings.local.json` and their
+  from the former names, and a package that replaces the program, only: `settings.json`, `settings.local.json` and their
   backups, `skills/exchange`) and `~/.config/systemd/user` (install, the move
   from the former names, and the descriptions of our units after an update).
 - Every sorting rule has a table-driven test, and one made-up world with

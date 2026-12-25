@@ -52,6 +52,11 @@ The path may hold letters, digits, spaces and `. _ / + @ -`.
 Run `uv tool update-shell` and open a new terminal; with pipx, `pipx ensurepath`. If the command was never installed, run
 `uv tool install claude-exchange`. Without uv, call the program by its path, as at the top of this page.
 
+**error: Executable already exists: claude-exchange**\
+uv says this when the command is there already, from pipx or pip. It installs nothing then. Run
+`pipx uninstall claude-exchange` or `pip uninstall claude-exchange`, whichever you used, and then
+`uv tool install claude-exchange` again. The setup of this host stays.
+
 **this program has no release files beside it**\
 `deploy`, and an `init` that creates an exchange, need all files of a release. Run them with the command that
 `uv tool install claude-exchange` gives you, or with the program in an unpacked release.
@@ -72,7 +77,8 @@ except with `"self_update": false` in `config.json`.
 **claude-exchange is registered as an MCP server a second time, as …**\
 Claude Code starts the program twice and shows its tools twice, or the entry of a project takes the place of the usual
 one there. If you do not need the entry, run the `claude mcp remove` command that the message gives. Nothing removes it
-for you, because it can have settings of its own.
+for you, because it can have settings of its own. When it runs the program of an earlier unpacked release, a sync lets it
+run the installed program.
 
 **systemd user services are not available here**\
 There is no sync every 15 minutes on this host. The hooks still sync when a session starts and ends.
@@ -297,9 +303,19 @@ The next session start or sync updates this host. With `"self_update": false` in
 you run `install` with the program in `bin/` of the exchange.
 
 **Hosts stay at the old version after `uv tool upgrade`**\
-Run `claude-exchange sync` on the host with the upgrade, then `claude-exchange status`. The line "Package on this
-computer" says which version the package has and why it does not go to the exchange. Without that line the program does
-not know the package: `uvx` does not count, so run `uv tool install claude-exchange` and then `claude-exchange sync`.
+Run `claude-exchange sync` on the host with the upgrade, then `claude-exchange status`. With version 1.4.5 or earlier
+that command is needed once; later ones find the package by themselves. The line "Package on this computer" says which
+version the package has and why it does not go to the exchange. Without that line there is no package that counts: `uvx`
+does not, so run `uv tool install claude-exchange` and then `claude-exchange sync`.
+
+**claude-exchange … from the package on this computer waits, and … goes on: …**\
+The command worked, with the version that was installed before. The end of the message says what is in the way, for
+example an exchange that is not mounted. Run `claude-exchange sync` when that is settled.
+
+**… packages are installed; the one with the highest version counts, …**\
+claude-exchange is installed with more than one of uv, pipx and pip. That works. To have only one that you upgrade, run
+the commands in the message. When the command `claude-exchange` is gone after that, run
+`uv tool install --force claude-exchange`.
 
 **The package of claude-exchange … on this computer was not put on the exchange: …**\
 The sync itself worked, and the next one tries again.

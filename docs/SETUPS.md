@@ -11,7 +11,8 @@ How to connect your hosts, step by step. A *host* is one Claude Code install: an
 - [A folder that is also synced with a server](#a-folder-that-is-also-synced-with-a-server)
 - [Later changes](#later-changes): add a host, change its name, move the exchange, leave
 
-With [uv](https://docs.astral.sh/uv/), run `uv tool install claude-exchange` on every host first. Without uv,
+With [uv](https://docs.astral.sh/uv/), run `uv tool install claude-exchange` on every host first. On a host that is set
+up already, also run `claude-exchange sync` once: the package replaces the earlier program, and the settings stay. Without uv,
 `claude-exchange` in the commands below stands for the program in an unpacked
 [release](https://github.com/Cir0cuit/claude-exchange/releases): `./claude-exchange-linux-amd64`,
 `./claude-exchange-linux-arm64` or `.\claude-exchange-windows-amd64.exe`.
@@ -322,9 +323,9 @@ These commands work with the installed program too: `~/.local/share/claude-excha
 
 ### Add a host
 
-Run `uv tool install claude-exchange` there, or unpack the release, and then the same `install` as on the others. The name of the
-host is its operating system, for example `fedora` or `windows`. When that name is taken, the name of the computer is added, or a number. Choose
-your own with `--host NAME`: lower-case letters, digits and `-`.
+Run `uv tool install claude-exchange` there, or unpack the release, and then the same `install` as on the others. The
+name of the host is its operating system, for example `fedora` or `windows`. When that name is taken, the name of the
+computer is added, or a number. Choose your own with `--host NAME`: lower-case letters, digits and `-`.
 
 ### Change the name of a host
 
