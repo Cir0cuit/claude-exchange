@@ -195,7 +195,8 @@ func TestTakeOverFormerNames(t *testing.T) {
 }
 
 func TestFindReleases(t *testing.T) {
-	home := t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir()) // without the short names of Windows
+	must(t, err)
 	slash := func(paths []string) (out []string) {
 		for _, p := range paths {
 			rel, err := filepath.Rel(home, p)

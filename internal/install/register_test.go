@@ -130,7 +130,9 @@ func TestSwitchServerFails(t *testing.T) {
 			t.Errorf("%s, next sync: %q, calls %q", fail, line, h.calls)
 		}
 		t.Setenv("CLAUDE_EXCHANGE_NOW", testNow.Add(25*time.Hour).Format(time.RFC3339))
-		h.env = h.load(t)
+		later := h.load(t)
+		later.LocalBin, later.LocalBinW = h.env.LocalBin, h.env.LocalBinW // of the system that is played
+		h.env = later
 		if h.repair(); h.read(h.claudeJSON) != h.present() {
 			t.Errorf("%s, a day later: %s", fail, h.read(h.claudeJSON))
 		}
