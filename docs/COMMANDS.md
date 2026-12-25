@@ -55,7 +55,8 @@ applied by Claude with its usual tools.
 ### status
 
 Hosts and their last sync, the server and how files go there (rsync or scp), conflicts, free space, what is to review,
-open handoffs, inbox, versions, and the package of uv, pipx or pip on this host with its version. A `PROBLEM` line names files that could not be copied in more than one sync in a row.
+open handoffs, inbox, versions, and the package of uv, pipx or pip on this host with its version. A `PROBLEM` line names
+files that could not be copied in more than one sync in a row.
 
 ### sync
 
@@ -228,9 +229,9 @@ removed. The command of uv goes with `uv tool uninstall claude-exchange`.
 
 ### doctor
 
-Checks the settings, the exchange, the server, the program, the package, the skill, the hooks, the MCP server and the scheduled
-sync, and names files that the last sync could not copy. It repairs nothing itself. Each `PROBLEM` comes with its fix.
-The exit code is 1 when there is one.
+Checks the settings, the exchange, the server, the program, the package, the skill, the hooks, the MCP server and the
+scheduled sync, and names files that the last sync could not copy. It repairs nothing itself. Each `PROBLEM` comes with
+its fix. The exit code is 1 when there is one.
 
 ### mcp, hook, version
 

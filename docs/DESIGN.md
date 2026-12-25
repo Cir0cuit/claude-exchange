@@ -1546,11 +1546,12 @@ with the four commands that do it, or with the one that joins the exchange on a
 mounted partition (§1). `claude-exchange doctor` says only that.
 
 `claude-exchange uninstall` removes the hooks, the MCP registration, the
-note about packages, the scheduler units (and the `.wants` links `enable` made, also when `systemctl
---user` cannot run; a failed `disable` is reported), the local binary copy
-(with any `.old` copies) and the skill; it leaves the share and the local
-config/state and the backups of `settings.json` alone. It names each of them,
-the server too, and the host's folder that the other hosts go on listing.
+note about packages, the scheduler units (and the `.wants` links `enable` made,
+also when `systemctl --user` cannot run; a failed `disable` is reported), the
+local binary copy (with any `.old` copies) and the skill; it leaves the share
+and the local config/state and the backups of `settings.json` alone. It names
+each of them, the server too, and the host's folder that the other hosts go on
+listing.
 
 `claude-exchange doctor` treats a missing scheduler (no unit files at all, or
 no systemd user session) as a warning; partial or outdated units, units not
