@@ -90,7 +90,9 @@ sorting.
 Records what you decided about the items of `diff`. It applies nothing.
 
 - `--merged`, `--declined`, `--later`: lists of ids. For an item that another host removed, `--merged` means that it is
-  removed here too, and `--declined` that this host keeps it
+  removed here too, and `--declined` that this host keeps it. When hosts have different versions of an item,
+  `--merged ID@HOST` names the one that was brought here, and the others are settled with it; `--declined ID` covers them
+  all
 - `--note TEXT`: a reason, kept with every decision of this call
 - `--dismiss-info`: note the items *For information* as seen
 - `--kind memory` with `--rest declined` or `--rest later`: the lists hold memory notes, and this is recorded for all
@@ -102,8 +104,8 @@ Records what you decided about the items of `diff`. It applies nothing.
 Shows what is to review on one page in the browser and prints the answer. Not an MCP tool.
 
 - `--notes FILE`: a JSON file with a note and a recommendation for each item:
-  `{"skill:pdf-tools": {"note": "…", "suggest": "merge"}}`. `suggest` is `merge`, `adapt`, `decline` or `later`; for
-  `adapt`, `adapted` holds the changed text.
+  `{"skill:pdf-tools": {"note": "…", "suggest": "merge"}}`. `suggest` is `merge`, `merge@HOST` for the version of one
+  host, `adapt`, `decline` or `later`; for `adapt`, `adapted` holds the changed text.
 - `--timeout 30m`: how long the page waits, 60 minutes at most
 - `--no-open`: print the address and start no browser
 

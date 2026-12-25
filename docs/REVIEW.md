@@ -16,7 +16,8 @@ Nothing is applied before you answer. No other host changes: there you run the c
 - hook scripts
 
 What belongs together is one item: a skill with the hooks, agents and status line that run its files, a plugin with
-the setting that switches it on and its marketplace. Several hosts that have the same thing are one item too.
+the setting that switches it on and its marketplace. Several hosts that have the same thing are one item too, also when
+their versions of it differ: the item then shows how.
 
 This is how the list looks in the terminal (`claude-exchange diff`), without its last line:
 
@@ -103,8 +104,17 @@ An item without an answer counts as Later, never as Decline.
 Your own rules for installing skills, plugins and MCP servers, for example in `CLAUDE.md`, still hold for what you
 approve. MCP servers are added with the `claude` command and are there in the next session.
 
-An answer holds for the version you saw, on every host that has it. When another host has another version, that one is
-listed by itself.
+When hosts have different versions of an item, it is one question. The list shows how they differ:
+
+```
+- claude_md:style — new section "Style" [linux-pc; laptop has another version]
+    laptop (+) next to linux-pc (-):
+    - Use tabs.
+    + Use four spaces.
+```
+
+You choose which version comes here, and the others are settled with that. Decline declines them all. A version that
+you did not see, or that changes later, is a new question.
 
 To see what you declined or left for later, and to put an item back on the list:
 
@@ -126,7 +136,8 @@ where they are.
 ## The local page
 
 `claude-exchange review` shows all items on one page, with the full texts and differences, Claude's recommendation,
-and the answers Merge, Adapt, Decline and Later. What another host removed stands in groups of its own. No answer is
+and the answers Merge, Adapt, Decline and Later. An item with several versions has one Merge for each. What another
+host removed stands in groups of its own. No answer is
 selected beforehand; *As recommended* takes the recommendations of a group or of the whole page.
 
 - The page comes from your own computer, at `127.0.0.1` and an address with a random part. It loads nothing from the

@@ -505,7 +505,7 @@ type Item struct {
     Detail      string    // the particulars of Why: "windows 1.4.113, here 1.4.102", "~/harbour"
     Summary     string    // what it is, for the list line; short values inline, secrets hidden
     Sources     []string  // hosts with exactly this content
-    Variants    []Variant // {Host, Hash, Disposition, Reason}: same id, other content
+    Variants    []Variant // {Host, Hosts, Hash, Disposition, Reason, Why, Aside, Parts, Diff, Files}: same id, other content
     Parts       []Part    // {ID, Source, Hash, Title, ExistsHere}: what comes with it
     PartOf      string    // head id, only on an item Find returned for a part
     Adds        string    // adds_entries: pretty JSON of only the entries missing here
@@ -513,7 +513,7 @@ type Item struct {
     Decided     bool      // a final decision covers it; only with IncludeDecided
     Tier        string    // memory notes: likely | other | in_bank
     MemType     string    // memory notes: the type the note names, lower case
-    Records     []Record  // {ID, Host, Hash, Part, Elems}: what one decision on it writes
+    Records     []Record  // {ID, Host, Hash, Part, Elems, Variant, Aside, Took}: every instance and part a decision can write
 }
 type Decision struct{ Decision, Hash, At, Note string; Elems []string } // merged | declined | later
 type Summary struct {
@@ -721,7 +721,7 @@ column is `Item.Why`.
 | Q1 | `declined_changed` / `declined_before` | Status `changed_since_decision`, earlier decision `declined` (not one that only noted information as seen), not text, not `adds_entries`. | ask becomes info; info becomes hidden. Text is asked again with the earlier decision shown. | "declined on 2026-12-19; changed on windows since" / "declined on 2026-12-19; windows has another version" / "declined before; still not for this host" |
 | Q1a | (seen) | An `info` item carries the mark that it was noted as seen (`Decision.seen`) with its current content and for its current reason. | not listed (shown with `include_decided`). With other content, another reason, or once the item is a choice, the mark does not count. | "noted as seen 2026-12-19" |
 | Q2 | `marketplace_alone` | Marketplace missing here: a part of an asked plugin `*@<name>`, of the same host before any other host; when no host offers such a plugin, alone. | part, or info | "known on fedora; no plugin from it is offered" |
-| Q3 | (fold) | Group by id; CLAUDE.md sections and rule files that are to review and have the same body are one group under the id of the instance that speaks for them (flag `also_as:<host>: <title>`). The instance that speaks for the item: ask before info before hidden, a fresh one before one left for later, a host with this host's OS before the others, then host name. Same hash: `Sources`. Other hash: `Variants`. Lists that gain entries: see "List settings entry by entry". An item is decided when every instance is. | one item per id | `[fedora, windows]` / "windows has another version" |
+| Q3 | (fold) | Group by id; CLAUDE.md sections and rule files that are to review and have the same body are one group under the id of the instance that speaks for them (flag `also_as:<host>: <title>`), and other texts to review under one of these headings join that group. The instance that speaks for the item: ask before info before hidden, a fresh one before one left for later, a host with this host's OS before the others, then host name. Same hash: `Sources`. Other hash: `Variants`. Lists that gain entries: see "List settings entry by entry". An item is decided when every instance is. | one item per id | `[fedora, windows]` / "windows has another version" |
 
 **Removed there** (`removed_there`). What another host has no longer is no
 entry of its mirror; the settled pair still names it. It is listed when the
@@ -792,14 +792,39 @@ hook script with the hooks that run it; a plugin with the setting that
 switches it on and its marketplace. A part that also exists here (the status
 line) is still attached, with `ExistsHere`.
 
-A decision covers what was shown: every source (the hosts that have exactly
-the content of the instance that speaks for the item) and the parts that
-come with those. `Records` lists them; the records of other versions and
-their parts are marked `Variant` and are written only by `later`, which
-decides nothing. After `merged` the item exists here and rules 13 and 14
-judge the other version; after `declined` a text is asked on its own and
-anything else is one line of information (rule Q1, "has another version").
-Only the parts of the content shown are listed with an item.
+One item is one question, also when hosts have different versions of it
+(`versions.go`). The list, the detail and the review page name the version of
+the instance that speaks for the item, and show each other version by its line
+diff against that one (`Variant.Diff`; the files of a skill that differ in
+`Variant.Files`; lists that gain entries: by the entries they would add).
+`BriefDiff` cuts what two long lines have in common; it runs after the
+redaction. A version that would be hidden on its own (this host's own older
+text, a hook script for another OS) is no part of the question
+(`Variant.Aside`), except next to a removal, because it would be new once the
+item is removed here.
+
+An answer covers every version that was shown, with its parts:
+
+- `declined` declines them all.
+- `merged` is written for the version that was taken, on every host that has
+  it, and settles the others that were shown. `<id>@<host>` names that version.
+  Without a host it is the one that is now the same here (or gone here, for a
+  removal), when that one was shown, else the one that speaks for the item. A
+  list that still offers entries is not settled (`Incomplete`).
+- `later` covers everything, as it decides nothing.
+
+A settled version is recorded as `declined` with `only` and `took` (the host
+whose version was taken), never as `merged`: its host would conclude that its
+version is the one in use here (rule 3). When it changes, it is judged afresh,
+not as something that was declined (rule Q1 does not apply).
+
+What was shown is kept in `<state dir>/shown.json` (`"<record id> <hash>"` →
+the last time, for 30 days), written by the list, the detail and the review
+page (`MarkShown`, best effort). A version that is not in it, because it arrived
+or changed between the question and the answer or was filtered out with
+`host`, stays a question; `DecideMany` names its hosts in `Recorded.Unseen`.
+When none of the item's versions is in it (a decision without a list before
+it), the answer covers the version that speaks for the item.
 
 ### List settings entry by entry
 
@@ -814,7 +839,7 @@ forward on later decisions.
 The entries that several hosts would add to one list (or the members they
 would add to `modelSettings`) are one item: every entry once, the hosts as
 `Sources`, and each host's record holds the `elems` it offered. A host
-whose member has another value than the one shown stays another version.
+whose member has another value than the one shown is another version.
 `merged` is not written for a host whose entries are not all here; the
 call names such an item under `Incomplete`. The detail and the review page
 show only the entries to add, never the whole list or a diff.
@@ -850,11 +875,12 @@ such an item is then `exists_here`, hidden. It is never mirrored.
 ### Decisions
 
 `<state dir>/decisions.json`: `{"<item id>@<source host>": {decision, hash, at,
-note, elems?, hook?, only?, seen?, seen_hash?, seen_at?}}`. Keys, the first
+note, elems?, hook?, only?, took?, seen?, seen_hash?, seen_at?}}`. Keys, the first
 four fields and the three decision values are those of earlier versions of
 claude-exchange; the other fields are optional and those versions ignore them:
 `hook` names what a hook entry does (the hash of its hook key), `only` marks a
-decision made for one host's copy, and `seen`, `seen_hash`, `seen_at` mark
+decision made for one host's copy, `took` a version that was settled because the
+one of another host was brought here, and `seen`, `seen_hash`, `seen_at` mark
 information that was noted as seen (the reason code, the content hash, the
 time). A file that holds `null` is empty, and a record whose value is `null` is
 no record. All writes go through one function: lock `decisions` (retried every
@@ -865,8 +891,9 @@ no record. All writes go through one function: lock `decisions` (retried every
   keeps it listed but out of the counts.
 - `DecideMany(env, []Choice{ID, Host, Decision, Note}, DecideOptions{MemoryRest, DismissInfo})`
   records a whole review with one comparison and one write: per id one
-  record for every source and part of the content shown (note "part of
-  <id>"); other versions only with `later`. The id of a part is not
+  record for every host and part of every version that the answer covers (see
+  "Parts, sources, versions"; parts have the note "part of <id>"). The id of a
+  part is not
   recorded and goes to `Parts` with its head ("setting:statusLine comes
   with skill:gauge and is decided with it: name skill:gauge"): a decision
   on a part would decide the whole item. Only an id that names the same
@@ -904,6 +931,7 @@ returns their keys.
 |---|---|---|
 | `decisions.json` | as above; more keys per decision call | read unchanged; `elems` is dropped only if an earlier version rewrites the file on that host |
 | `baseline.json`, `baseline.json.bak` | settled pairs, and the generation before the last save | never read |
+| `shown.json` | which versions of the items to review the user was shown | never read |
 | `news-late` | left by a session start whose digest ran out of time; the hook then syncs at once (§10) | — |
 | `hash-cache-2.json` | file hashes with home folder references and a skill's OS marker counts | keeps its own `hash-cache.json` |
 | `seen.json` | `announced_keys` hold `ask <id> <hash>` (§7) | a host put back on an earlier version announces once |
@@ -1198,6 +1226,11 @@ One item in full: diff item=<id>. Ask the user once, in groups (skill /claude-ex
   or programs of another OS", "changed there since both were the same", "windows has
   another version", "left for later on <date>", "declined on <date>,
   changed since".
+- Under an item with several versions: `    windows (+) next to fedora (-):`,
+  with what the rules or the file list say about that version, then its changed
+  lines, at most 8 of 160 characters each. The closing line then says that a no
+  declines all of them and that the one brought here is recorded as
+  `merged=<id@host>`.
 - The information line is cut at 600 characters with `… (+N more:
   show=all)`. It names a hook by its event and matcher (`hooks PostToolUse
   "Bash", PreCompact`), not by the hash in its id.
@@ -1211,7 +1244,8 @@ One item in full: diff item=<id>. Ask the user once, in groups (skill /claude-ex
   and its parts; notes; `Source:`; `Apply to:` or `Apply with:`, or `No
   command:` when a name or source from the other host has characters that mean
   something in a shell; for
-  `adds_entries` a block `--- adds (only these entries are new here) ---`;
+  `adds_entries` a block `--- adds (only these entries are new here) ---`; for
+  each other version a block `--- version of windows (- fedora, + windows) ---`;
   then `--- theirs (<host>) ---` and, when both sides exist, `--- diff (`.
   These substrings are stable: `--- theirs (<host>) ---`, `--- diff (`,
   `Apply to: `, `Apply with: claude mcp add-json`, `never edit
@@ -1229,7 +1263,9 @@ One item in full: diff item=<id>. Ask the user once, in groups (skill /claude-ex
 ### Output of `decide`
 
 ```
-Recorded 5 items: 4 merged, 1 declined (9 records: every host that has the item as shown, and its parts).
+Recorded 5 items: 4 merged, 1 declined (9 records: every host and version that was shown, with their parts).
+Other versions, settled because one was brought here (1): claude_md:style of fedora.
+Another version that was not shown, still to review (1): setting:b of windows.
 Noted 2 information items as seen.
 Already the same here, nothing to record (1): claude_md:code-comments.
 Not recorded (1): setting:statusLine comes with skill:gauge and is decided with it: name skill:gauge.
@@ -1265,8 +1301,10 @@ questions of four options, and a page is the form that works for a long list.
   `RedactDetail`). Answers: Merge, Decline, Later, and Adapt on a card whose
   notes hold an adapted text; per group "Set all". Items that another host
   removed stand in groups of their own after the others, with the text of this
-  host and the answers Remove here (`merge`), Keep (`decline`) and Later. The suggestion from the
-  notes file is shown as text ("Claude recommends: …") and is never selected:
+  host and the answers Remove here (`merge`), Keep (`decline`) and Later. A card
+  whose item has several versions shows their differences and has one Merge for
+  each (`merge@<host>`); "Set all: Merge" does not choose between them. The suggestion
+  from the notes file is shown as text ("Claude recommends: …") and is never selected:
   an answer counts only after a click on it, or on an "As recommended" button
   (one per group, one for the whole page). An item without an answer stays
   undecided. The page shows its closing time next to Send and warns five
@@ -1277,7 +1315,7 @@ questions of four options, and a page is the form that works for a long list.
   the page (one closing line counts them). The page is one embedded
   `html/template` with no outside resources.
 - **Notes file**: `{"<id>": {"note": "…", "suggest":
-  "merge|adapt|decline|later", "adapted": "…"}}`; ids that are not on the
+  "merge|merge@<host>|adapt|decline|later", "adapted": "…"}}`; ids that are not on the
   page are ignored. `merge` with an adapted text recommends Adapt; `adapt`
   without one is no suggestion.
 - **Run.** Nothing to review: prints "Nothing to review." and exits 0
@@ -1304,8 +1342,7 @@ questions of four options, and a page is the form that works for a long list.
   must be `127.0.0.1:<port>`; on POST, `Origin` (when present) must be the
   page's own, `Sec-Fetch-Site` (when present) `same-origin`, the content
   type `application/json`, the body at most 1 MiB, every id a card of the
-  page and every value one of the four answers (Adapt only for a card that
-  offers it), all checked before anything
+  page and every value an answer that its card offers, all checked before anything
   is recorded; one answer only, a later one gets 410. Headers:
   `Cache-Control: no-store`, a CSP that allows only the page's own script
   (by nonce) and inline style, `X-Content-Type-Options: nosniff`,
