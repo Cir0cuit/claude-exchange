@@ -414,6 +414,29 @@ check "a broken exchange.json is reported and stops nothing" "$out" \
 	eval 'has "$out" "Synced alpha" && test "$(grep -c "exchange.json is not a valid JSON object" <<<"$out")" -eq 3'
 rm "$SHARE/exchange.json"
 
+# A folder that no sync can read. Root can read everything.
+if [ "$(id -u)" -ne 0 ]; then
+	REFS=$A/skills/alpha-skill/references
+	mkdir -p "$REFS"; echo one >"$REFS/one.md"
+	prog alpha sync >/dev/null
+	chmod 0 "$REFS"; echo "more notes" >>"$A/skills/alpha-skill/notes.txt"
+	out=$(prog alpha sync --quiet); rc=$?
+	check "an unreadable folder stops nothing else, and its copy stays" "$out" \
+		eval 'test $rc -eq 1 && has "$out" "$REFS" && grep -q "more notes" "$SHARE/hosts/alpha/claude/skills/alpha-skill/notes.txt" &&
+		test -f "$SHARE/hosts/alpha/claude/skills/alpha-skill/references/one.md"'
+	out=$(prog alpha doctor; prog alpha status)
+	check "after one sync only doctor names it" "$out" \
+		eval 'has "$out" "fix: its mode does not let your user read it. Run: chmod -R u+rX $REFS" && lacks "$out" "in a row"'
+	prog alpha sync --quiet >/dev/null
+	out=$(prog alpha status; echo '{"source":"startup"}' | prog alpha hook session-start)
+	check "after two syncs status and the session start name it" "$out" \
+		eval 'test "$(grep -c "PROBLEM.*2 syncs in a row, since .*could not mirror $REFS;" <<<"$out")" -eq 2'
+	wait_syncs
+	chmod 755 "$REFS"
+	out=$(prog alpha sync; prog alpha status; prog alpha doctor)
+	check "a sync that works settles it" "$out" eval 'has "$out" " 0 errors" && lacks "$out" "$REFS" && lacks "$out" "PROBLEM: "'
+fi
+
 # Exchange unavailable.
 SHARE_OVERRIDE=$ROOT/no-such-share
 export SHARE_OVERRIDE
