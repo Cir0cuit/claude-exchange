@@ -728,7 +728,7 @@ entry of its mirror; the settled pair still names it. It is listed when the
 pair's `m` equals the hash of this host's item (a CLAUDE.md section also under
 another heading) and the source has no entry of that id. Settings, CLAUDE.md
 sections and rule files: **ask**. Other kinds: info. Text: "removed on fedora
-since both were the same; this host still has it, and so do kali and windows".
+since both were the same; this host still has it, and so do debian and windows".
 The rules above do not judge it. It is not listed when
 
 - the mirror does not prove it: `host.json`, `settings.json` (every install has
