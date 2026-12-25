@@ -59,6 +59,10 @@ jobs:
       - name: End-to-end test
         if: runner.os == 'Linux'
         run: test/e2e.sh
+      - name: Upgrade with uv
+        if: matrix.name != 'Linux ARM64'
+        shell: bash
+        run: test/upgrade/run.sh
       - name: Server exchange in containers
         if: matrix.name == 'Linux'
         run: test/remote/run.sh
