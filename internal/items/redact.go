@@ -437,8 +437,20 @@ func RedactDetail(id, text string) string {
 		return hiddenMark
 	}
 	lines := strings.Split(text, "\n")
-	prevFlag := ""
+	prevFlag, removedFlag := "", ""
 	for i, line := range lines {
+		// In a diff, the value that was added stands after the one that was
+		// removed, not after the flag they both belong to.
+		switch {
+		case strings.HasPrefix(line, "-"):
+			if prevFlag != "" {
+				removedFlag = prevFlag
+			}
+		case strings.HasPrefix(line, "+") && prevFlag == "":
+			prevFlag, removedFlag = removedFlag, ""
+		default:
+			removedFlag = ""
+		}
 		if prevFlag != "" {
 			if m := stringLineRE.FindStringSubmatch(line); m != nil && m[2] != "" {
 				switch {
