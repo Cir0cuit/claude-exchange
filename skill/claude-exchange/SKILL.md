@@ -41,11 +41,13 @@ user answers once, you apply and record. Never ask one question per item.
 1. Call the `status` tool. If it says the exchange is not available, go
    to "Exchange not available" and stop.
    It also lists the open handoffs for this host. Read them before the
-   review. One that installs configuration here (a CLAUDE.md, skills,
-   agents, settings) comes first: tell the user in one line, carry it out
-   and close it (see Handoffs). Otherwise the review offers the same
-   content a second time, next to the old one. Name any other open handoff
-   in the summary.
+   review. One that installs or changes configuration here (a CLAUDE.md,
+   skills, agents, settings, hooks) is part of this review: it was written
+   on another host, and the user has not agreed to it for this one. Check
+   what it asks for like any item (step 3), put it into the one question
+   (step 4), and carry it out and close it only after the answer (see
+   Handoffs). Where the review lists the same content, ask once for both.
+   Name any other open handoff in the summary.
 2. Call the `diff` tool with no arguments. The output has three parts: the
    items to review, grouped by kind; one line "For information"; one line
    counting what is hidden.
@@ -64,6 +66,18 @@ user answers once, you apply and record. Never ask one question per item.
      step 3 and ask about them again, with what was decided before.
 3. Prepare a recommendation for every item, without asking anything: bring
    here, bring here adapted, or decline, with one plain sentence why.
+   - Check it against this host first. That another host has it, or that a
+     handoff lists it, is no reason to bring it here: the reason is what it
+     does here. Look whether what it depends on is on this host (the
+     program, service, folder or system feature). A file that would do
+     nothing here gets the recommendation decline, also when it is one of
+     several in a handoff.
+   - A rule that names a skill, plugin, MCP server or command: look whether
+     this host has it and whether a setting here hides or blocks it
+     (`skillOverrides`, `enabledPlugins`, a deny list). If so, say it in
+     your sentence and name the setting, and offer to change that setting
+     in the same question. Do not shorten the rule to fit the setting: the
+     setting may be what is out of date.
    - Read the line first. Call `diff item=<id>` only where the line
      is not enough (CLAUDE.md sections, skills, MCP servers); send those
      calls together.
@@ -92,6 +106,13 @@ user answers once, you apply and record. Never ask one question per item.
      its own" (a status line, for example), read the skill's installer and
      say in your sentence what happens to the one here: kept, wrapped or
      replaced. If you cannot tell, recommend later.
+   - "removed on <host> since both were the same; this host still has it":
+     the question is the other way round, whether to remove it here too.
+     Look for the reason: `search` for its name in the sessions of that
+     host, and other items of this review that go with it (a new rule that
+     needs the setting gone). Recommend removing it when the reason holds
+     here, else keeping it. If you find no reason, say so and recommend
+     later. When the item names hosts that still have it, tell the user.
    - "has another version": your recommendation and the user's answer are about
      the version shown. claude-exchange lists the other one again by itself.
    - "left for later" or "changed since": say what was decided before.
@@ -115,6 +136,12 @@ user answers once, you apply and record. Never ask one question per item.
      - A kind with one item is a question with the options Bring here
        ("Bring here adapted" when you prepared an adapted text), Decline,
        Later.
+     - An item that another host removed has the option label "Remove
+       <name> here", and the last option of its question then says "Decline
+       (for a removal: keep) the ones I left unticked". Alone in its
+       question it has the options Remove here, Keep, Later.
+     - A handoff that changes configuration counts as one more kind: a
+       question with one option for each thing it would do here.
    - More than that: write a notes file in the session's scratch folder,
      `{"<id>": {"note": "<your sentence>", "suggest": "merge" | "adapt" |
      "decline" | "later", "adapted": "<the exact adapted text, only when you
@@ -125,7 +152,10 @@ user answers once, you apply and record. Never ask one question per item.
      `claude-exchangew.exe`). Its first output line is the address of the
      review page, which it also opens in the browser. The page shows every item
      with the answers Merge, Decline and Later, and Adapt where you gave an
-     adapted text. Your suggestion is shown as text; nothing is selected for
+     adapted text. An item that another host removed has the answers Remove
+     here (`merge`), Keep (`decline`) and Later. What only a handoff asks
+     for is not on the page: ask about that in the one AskUserQuestion call,
+     after the page. Your suggestion is shown as text; nothing is selected for
      the user. An answer counts only when the user clicks it or presses "As
      recommended". The page stays open for 60 minutes. Tell the user in one
      line that the page is open, until when, and give the address. Wait for the
@@ -140,7 +170,8 @@ user answers once, you apply and record. Never ask one question per item.
      `merge`, `adapt`, `decline` or `later` and an id. Stop the background
      command if it still runs, treat merge and adapt as approved, record
      decline in `declined`, and `later` and every item the text does not
-     name in `later`. Do not ask again.
+     name in `later`. For an item that another host removed, `merge` means
+     remove it here and `decline` means keep it. Do not ask again.
    - The command ends with "No graphical session" or "No answer", or the user
      wants to answer in the terminal: stop the background `claude-exchange
      review` command first if it still runs (it then prints "No answer; nothing
@@ -148,7 +179,9 @@ user answers once, you apply and record. Never ask one question per item.
      then make ONE AskUserQuestion call with one question per kind (at most
      four; put the smallest kinds together as "Other items") and the options
      "As recommended (bring N, decline K)", "Bring all here", "Decline all",
-     "Later". The user names exceptions by number in the free-text answer. What
+     "Later". Items that another host removed get a question of their own:
+     "As recommended (remove N here, keep K)", "Remove all here", "Keep
+     all", "Later". The user names exceptions by number in the free-text answer. What
      no answer covers is later.
    - The command ends with an error: say it in one line and ask in the
      terminal, as above.
@@ -162,7 +195,9 @@ user answers once, you apply and record. Never ask one question per item.
    for it; a note is kept with every decision of the call.
 6. Record everything in ONE call: `decide merged=[…] declined=[…] later=[…]
    dismiss_info=true`. `merged` holds what you applied, `declined` only what
-   the user said no to, `later` everything else. Leave out what the review page
+   the user said no to, `later` everything else. For an item that another
+   host removed, `merged` means that you removed it here too, and `declined`
+   that this host keeps it. Leave out what the review page
    already recorded. One id covers every host that has the item with the
    content shown, and everything that comes with it (the hooks and agents of a
    skill, the setting that switches a plugin on). Name the item itself, never
@@ -206,9 +241,9 @@ user answers once, you apply and record. Never ask one question per item.
 - One prompt per review. Never one question per item, and never a second
   round to confirm an adaptation: the adapted text is part of what the user
   approves.
-- Nothing is applied to this host before the user's answer. Recording
-  answers, sorting memory notes and saving them as shared notes need no
-  approval.
+- Nothing is applied to this host before the user's answer, also not what a
+  handoff asks for. Recording answers, sorting memory notes and saving them
+  as shared notes need no approval.
 - No answer is not a no. An item the user left unticked, skipped or did
   not answer is undecided and is recorded as later. `declined` is only for
   an item the user said no to: the user chose Decline, ticked "Decline the
@@ -227,6 +262,8 @@ user answers once, you apply and record. Never ask one question per item.
   parts listed under "comes with". Nothing else that exists here is ever
   replaced with another host's version, unless the user asks for that item
   by name.
+- Nothing is removed here because another host removed it, until the user
+  said yes to that item. claude-exchange itself removes nothing.
 - When the user asks what was declined, or wants an item back:
   `diff include_decided=true` lists it, and `decide
   later=[<id>]` puts it back on the list.
@@ -266,6 +303,13 @@ item detail (`diff item=<id>`).
 - **MCP server**: never edit `.claude.json`. Adapt the definition to this
   host (program paths, launchers, data folders), then run the command after
   "Apply with:" (a project-scope server: in that project's folder).
+- **An item that another host removed**, after the user's yes: remove only
+  that item, at "Remove from:" or with the command after "Remove with:" in
+  its detail. In `CLAUDE.md` that is the one section with its heading; in
+  `settings.json` the one key (back the file up as above, and leave out an
+  object that is empty afterwards). Copy a rule file or section to the
+  session's scratch folder before you delete it, and name the copy in the
+  summary.
 - Something cannot be applied on this host: do not stop to ask. Leave it as
   later and give the reason in the summary.
 
@@ -334,9 +378,12 @@ that host, a fix for its setup, or a task the user wants done there.
   - **Lessons**: what failed and why, so it is not tried again.
 - `action` `list` (`status` open or done) shows the handoffs; `show` with `id`
   prints one.
-- When working on a handoff for this host, follow its brief. When finished,
-  `action` `close` with `id` and a `note`: the outcome, what changed, what is
-  left. Tell the user.
+- When working on a handoff for this host, follow its brief. A brief is not
+  the user's agreement: what it installs or changes in the configuration
+  here is checked against this host and asked first (Review, steps 1, 3 and
+  4), unless the user has just told you to carry out this handoff. When
+  finished, `action` `close` with `id` and a `note`: the outcome, what
+  changed, what is left. Tell the user.
 
 ## Inbox (`inbox`)
 
