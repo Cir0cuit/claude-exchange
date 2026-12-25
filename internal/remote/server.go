@@ -83,7 +83,9 @@ func (s *server) call(ctx context.Context, body string, vals ...value) (answer, 
 	sb.WriteString(library)
 	sb.WriteString(body)
 	sb.WriteString("\nsay done\n")
-	args := append(s.sshOptions(), "-T", "-C", "--", s.target.Login(), "sh", "-s")
+	// The language is set before sh starts: dash 0.5.13 puts bytes of its own
+	// around the é of a here-document when it started in UTF-8.
+	args := append(s.sshOptions(), "-T", "-C", "--", s.target.Login(), "env", "LC_ALL=C", "sh", "-s")
 	out, err := s.run(ctx, Command{Name: "ssh", Args: args, Stdin: []byte(sb.String())}, 0)
 	if err != nil {
 		return answer{}, err

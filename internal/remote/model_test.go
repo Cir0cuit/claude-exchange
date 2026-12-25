@@ -65,7 +65,7 @@ func (s *mrun) Run(ctx context.Context, c Command) (Output, error) {
 	var cmd *exec.Cmd
 	switch c.Name {
 	case "ssh":
-		cmd = exec.Command("sh", "-s")
+		cmd = exec.Command(args[1], args[2:]...)
 		pre := "sync() { :; }\n"
 		if !s.rsync {
 			pre += "command() { case $2 in rsync) return 1;; *) return 0;; esac; }\n"

@@ -1794,7 +1794,7 @@ first. Then the sync waits for the other one (2 minutes with `--quiet`, 30 s
 without, the last sync until the time is over) and does its server part, because
 what it just mirrored may have come too late for the other one.
 
-**Transport.** `ssh … host sh -s` with the script on stdin, values as
+**Transport.** `ssh … host env LC_ALL=C sh -s` with the script on stdin, values as
 single-quoted assignments or here-document lines, output marked with a random
 word (`script.go`, `server.go`). rsync sends host mirrors straight into the
 tree, with `--files-from` from our own plan; it never deletes. scp moves a flat

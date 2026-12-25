@@ -61,10 +61,10 @@ func (s *fakeServer) Run(ctx context.Context, c Command) (Output, error) {
 	var cmd *exec.Cmd
 	switch c.Name {
 	case "ssh":
-		if !reflect.DeepEqual(args, []string{"nas", "sh", "-s"}) {
+		if !reflect.DeepEqual(args, []string{"nas", "env", "LC_ALL=C", "sh", "-s"}) {
 			s.t.Errorf("ssh got %q", args)
 		}
-		cmd = exec.Command("sh", "-s")
+		cmd = exec.Command(args[1], args[2:]...)
 		c.Stdin = append([]byte("sync() { :; }\n"), c.Stdin...) // slow on a busy computer
 		if !s.rsync {
 			// Not all of PATH: a server without rsync.
