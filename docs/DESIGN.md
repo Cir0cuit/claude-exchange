@@ -1686,7 +1686,7 @@ fails a build. It packs the folder as `claude-exchange-<version>.tar.gz` and
 `.zip`, copies both to names without the version, and writes `SHA256SUMS`.
 Files get fixed modes and the time of the commit (or `SOURCE_DATE_EPOCH`), so
 the same source, toolchain and packers give the same bytes. The default version
-is `1.4.3-dev.<date and time>`. That is no dotted number, so such a build never
+is `1.4.4-dev.<date and time>`. That is no dotted number, so such a build never
 counts as newer than a release. `go` comes from PATH, or from the environment
 variable `GO`. `build.sh deploy <share root>` puts a source snapshot into
 `src/` and calls `claude-exchange deploy` for the rest. A tag `v<dotted
