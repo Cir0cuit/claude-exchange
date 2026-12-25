@@ -331,7 +331,7 @@ func TestProblem(t *testing.T) {
 	}
 	env := f.env(t)
 	for _, err := range []error{ErrBusy, ErrInterrupted, &core.ShareError{Reason: "not mounted"}} {
-		if recordOutcome(env, err); Problem(env) != first {
+		if recordOutcome(env, Report{}, false, err); Problem(env) != first {
 			t.Errorf("after %v: %q", err, Problem(env))
 		}
 	}

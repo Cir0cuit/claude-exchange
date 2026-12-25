@@ -157,8 +157,7 @@ func (w *walker) dir(path, rel, key string, stack []string) {
 			return
 		}
 		r.keepPrefix(key)
-		r.rep.Errors++
-		r.detail("error: cannot read the folder %s: %v", path, err)
+		r.failed(path, true, err, "cannot read the folder %s: %v", path, err)
 		return
 	}
 	for _, d := range entries {
@@ -185,6 +184,10 @@ func (w *walker) dir(path, rel, key string, stack []string) {
 		case typ.IsRegular():
 			info, err := d.Info()
 			if err != nil {
+				if !gone(err) { // the folder can be listed, but not entered
+					r.keepPrefix(ckey)
+					r.failed(path, true, err, "cannot read the files in %s: %v", path, err)
+				}
 				continue // vanished since the listing
 			}
 			if r.jsonInfo != nil && os.SameFile(info, r.jsonInfo) {
@@ -214,7 +217,15 @@ func (w *walker) link(path, parentRel, rel, key string, stack []string) {
 		return
 	}
 	target, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, fs.ErrPermission) {
+		r.keepPrefix(key)
+		r.failed(path, true, err, "cannot read what the link %s leads to: %v", path, err)
+		return
+	}
 	if err != nil {
+		if !gone(err) {
+			r.keepPrefix(key)
+		}
 		skip()
 		return
 	}
@@ -246,8 +257,7 @@ func (r *run) mirrorClaudeDir() {
 		// Keep the existing mirror: a missing Claude dir is a setup problem,
 		// not a reason to delete everything mirrored so far.
 		r.keepPrefix("claude")
-		r.rep.Errors++
-		r.detail("error: the Claude folder %s is missing; set claude_dir in %s", root, r.env.ConfigPath())
+		r.failed(root, true, err, "the Claude folder %s is missing; set claude_dir in %s", root, r.env.ConfigPath())
 		return
 	}
 	w := &walker{

@@ -45,6 +45,8 @@ type Options struct {
 	// TakeOver mirrors into hosts/<host>/ even when its host.json describes
 	// another install (claude-exchange install --host NAME given explicitly).
 	TakeOver bool
+	// Background is true for a run of the timer or a session hook.
+	Background bool
 }
 
 // Report counts what a run did. Details lists errors, deletions and copies,
@@ -54,6 +56,8 @@ type Report struct {
 	Bytes                                                 int64
 	Duration                                              time.Duration
 	Details                                               []string
+	// Failed are the files and folders behind Errors, each once.
+	Failed []FailedPath
 	// LeftOut is what the scratch archive does not hold.
 	LeftOut LeftOut
 }
@@ -153,6 +157,8 @@ type run struct {
 	room      int64 // bytes scratch may still use on the share
 	roomKnown bool
 	full      bool // the exchange ran full during this run
+
+	failing map[string]bool // the paths in rep.Failed
 }
 
 // Run mirrors this host's Claude data to hosts/<host>/ on the share.
@@ -174,7 +180,7 @@ func Run(env *core.Env, opts Options) (rep Report, err error) {
 			return rep, lockErr
 		}
 		defer unlock()
-		defer func() { recordOutcome(env, err) }()
+		defer func() { recordOutcome(env, rep, opts.Background, err) }()
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -437,6 +443,27 @@ func (r *run) detail(format string, args ...any) {
 	r.rep.Details = append(r.rep.Details, fmt.Sprintf(format, args...))
 }
 
+// failed counts an error with one file or folder. A path counts once in a run.
+func (r *run) failed(path string, folder bool, err error, format string, args ...any) {
+	if r.failing[path] {
+		return
+	}
+	if r.failing == nil {
+		r.failing = map[string]bool{}
+	}
+	r.failing[path] = true
+	r.rep.Errors++
+	text := fmt.Sprintf(format, args...)
+	r.detail("error: %s", text)
+	r.rep.Failed = append(r.rep.Failed, FailedPath{Path: path, Error: oneLine(text), Folder: folder, Denied: errors.Is(err, fs.ErrPermission)})
+}
+
+// gone reports whether err says that a source does not exist. Any other error
+// says nothing about it, and what was mirrored from it stays.
+func gone(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
 func (r *run) keepPrefix(key string) {
 	r.keep = append(r.keep, key)
 }
@@ -625,17 +652,22 @@ func (r *run) fail(src, key string, err error, silent bool) {
 		r.rep.Skipped++
 		return
 	}
-	r.rep.Errors++
 	if core.IsNoSpace(err) {
 		// Smaller files may still fit, so the run goes on; one line tells
 		// what is wrong instead of one for every file.
-		if !r.full {
-			r.full = true
-			r.detail("error: the exchange is full, so not everything was copied: %v", err)
+		if r.full {
+			r.rep.Errors++
+			return
 		}
+		r.full = true
+		r.failed(r.shareRoot, true, err, "the exchange is full, so not everything was copied: %v", err)
 		return
 	}
-	r.detail("error: %v", err)
+	at := src
+	if !sourceErr {
+		at = r.dest(key)
+	}
+	r.failed(at, false, err, "%v", err)
 	if !sourceErr && !r.shareChecked {
 		r.shareChecked = true
 		if werr := r.env.ShareWritable(); werr != nil {
@@ -717,8 +749,7 @@ func (r *run) deleteVanished() {
 		}
 		if err := os.Remove(dst); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			r.files[key] = old
-			r.rep.Errors++
-			r.detail("error: cannot delete %s: %v", dst, err)
+			r.failed(dst, false, err, "cannot delete %s: %v", dst, err)
 			continue
 		}
 		r.rep.Deleted++
@@ -789,8 +820,7 @@ func (r *run) remove(key, why string) {
 	}
 	dst := r.dest(key)
 	if err := os.Remove(dst); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		r.rep.Errors++
-		r.detail("error: cannot delete %s: %v", dst, err)
+		r.failed(dst, false, err, "cannot delete %s: %v", dst, err)
 		return
 	}
 	r.rep.Deleted++

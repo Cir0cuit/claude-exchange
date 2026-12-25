@@ -84,8 +84,7 @@ func (r *run) dropSkipped() {
 				}
 				if !r.opts.DryRun {
 					if err := os.Remove(path); err != nil {
-						r.rep.Errors++
-						r.detail("error: cannot delete %s: %v", path, err)
+						r.failed(path, false, err, "cannot delete %s: %v", path, err)
 						return nil
 					}
 					delete(r.old, key)

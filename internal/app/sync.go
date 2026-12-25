@@ -27,6 +27,8 @@ type syncMode struct {
 	// migrate moves a host from the names before 1.4.0 (install.Migrate) and
 	// brings its systemd units up to date (install.RefreshUnits).
 	migrate bool
+	// background is true for the timer and the session hooks.
+	background bool
 }
 
 // toolSync is the mode of the MCP tool, whose caller waits for the answer.
@@ -45,7 +47,7 @@ const (
 // Sync runs "claude-exchange sync" with the options of the command line. progress gets a
 // line now and then during a long transfer; nil prints nothing.
 func Sync(env *core.Env, c CLIArgs, progress func(string)) (string, error) {
-	mode := syncMode{again: 30 * time.Second, progress: progress, migrate: !c.Wait}
+	mode := syncMode{again: 30 * time.Second, progress: progress, migrate: !c.Wait, background: c.Quiet}
 	switch {
 	case c.Wait:
 		mode.deadline = time.Now().Add(lastSyncTime)
@@ -72,11 +74,16 @@ func runSync(env *core.Env, a request) (string, error) { return syncNow(env, a.a
 
 func syncNow(env *core.Env, a args, mode syncMode) (string, error) {
 	var rep mirror.Report
+	ran := false
 	run := func() (err error) {
-		rep, err = mirror.Run(env, mirror.Options{Verify: a.flag("verify")})
+		ran = true
+		rep, err = mirror.Run(env, mirror.Options{Verify: a.flag("verify"), Background: mode.background})
 		return err
 	}
 	res, err := syncBoth(env, run, a.flag("local"), mode)
+	if err != nil && !ran {
+		mirror.RecordFailure(env, mode.background, err)
+	}
 	busy := errors.Is(err, mirror.ErrBusy)
 	if err != nil && !busy {
 		if errors.Is(err, core.ErrShareUnavailable) {

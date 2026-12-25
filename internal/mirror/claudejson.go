@@ -85,8 +85,7 @@ func (r *run) mirrorClaudeJSON() (projects []string, ok bool) {
 		if old, ok := r.old[claudeJSONKey]; ok {
 			r.files[claudeJSONKey] = old
 		}
-		r.rep.Errors++
-		r.detail("error: %v", err)
+		r.failed(src, false, err, "%v", err)
 		return nil, false
 	}
 	if err != nil {
@@ -163,10 +162,20 @@ func (r *run) mirrorProjects(projects []string, ok bool) {
 	claudeDir := resolve(r.env.ClaudeDir)
 	for _, p := range projects {
 		dir := filepath.FromSlash(p)
-		if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		slug := core.Slug(p)
+		st, err := os.Stat(dir)
+		if err != nil && !gone(err) {
+			// A drive that is locked or not connected is no error.
+			r.keepPrefix("project-files/" + slug)
+			index[slug] = p
+			if errors.Is(err, fs.ErrPermission) {
+				r.failed(dir, true, err, "cannot read the project folder %s: %v", dir, err)
+			}
 			continue
 		}
-		slug := core.Slug(p)
+		if err != nil || !st.IsDir() {
+			continue
+		}
 		// Windows paths are case-insensitive: C:/Users/x and c:/users/x
 		// are one project (C:\Users\x has the same slug already).
 		dedup := slug
@@ -186,7 +195,8 @@ func (r *run) mirrorProjects(projects []string, ok bool) {
 			if isClaudeDir && strings.HasPrefix(f, ".claude/") {
 				continue
 			}
-			path, ok := r.inProject(dir, f)
+			key := prefix + "/" + filepath.ToSlash(core.ShareSafeRel(f))
+			path, ok := r.inProject(dir, f, key)
 			if !ok {
 				continue
 			}
@@ -194,14 +204,14 @@ func (r *run) mirrorProjects(projects []string, ok bool) {
 			if err != nil || !info.Mode().IsRegular() {
 				continue
 			}
-			r.mirrorFile(path, prefix+"/"+filepath.ToSlash(core.ShareSafeRel(f)), info, false)
+			r.mirrorFile(path, key, info, false)
 		}
 		w := &walker{r: r, skip: func(_, name string, isDir bool) bool { return skipAnywhere(name, isDir) }}
 		for _, t := range projectTrees {
 			if isClaudeDir {
 				break
 			}
-			if root, ok := r.inProject(dir, t); ok {
+			if root, ok := r.inProject(dir, t, prefix+"/"+t); ok {
 				w.tree(root, prefix+"/"+t)
 			}
 		}
@@ -223,11 +233,17 @@ func (r *run) mirrorProjects(projects []string, ok bool) {
 // login token or a key. So a link is followed only to something of the same
 // name inside the project, and from an instruction file to another .md file
 // (a linked CLAUDE.md is still the project's instructions). ok is false for
-// any other link, which the report names, and for a missing path.
-func (r *run) inProject(dir, rel string) (path string, ok bool) {
+// any other link, which the report names, and for a missing path. The copy at
+// key stays when a folder on the way cannot be read.
+func (r *run) inProject(dir, rel, key string) (path string, ok bool) {
 	path = filepath.Join(dir, filepath.FromSlash(rel))
 	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
+		if !gone(err) {
+			r.keepPrefix(key)
+			at := filepath.Dir(path)
+			r.failed(at, true, err, "cannot read the folder %s: %v", at, err)
+		}
 		return "", false
 	}
 	project := resolve(dir)
