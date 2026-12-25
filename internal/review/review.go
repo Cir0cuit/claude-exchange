@@ -56,7 +56,7 @@ const lockName = "review"
 // Options are the arguments of `claude-exchange review`.
 type Options struct {
 	// NotesPath names a JSON file with the session's recommendations:
-	// {"<id>": {"note": "…", "suggest": "merge|adapt|decline|later",
+	// {"<id>": {"note": "…", "suggest": "merge|merge@<host>|adapt|decline|later",
 	// "adapted": "…"}}. Ids that are not on the page are ignored.
 	NotesPath string
 	// Timeout is how long the page waits for an answer: 60 minutes when
@@ -110,15 +110,16 @@ func loadNotes(path string) (map[string]note, error) {
 // "" when it suggests nothing the page offers. A suggestion to bring an item
 // here that comes with an adapted text is a suggestion to adapt it. Adapt
 // without an adapted text is no suggestion: the page offers Adapt only for a
-// text the user can read.
+// text the user can read. "merge@<host>" suggests the version of that host.
 func suggestion(n note) string {
 	adapted := strings.TrimSpace(n.Adapted) != ""
-	switch strings.ToLower(strings.TrimSpace(n.Suggest)) {
+	word, host, _ := strings.Cut(strings.TrimSpace(n.Suggest), "@")
+	switch strings.ToLower(word) {
 	case "merge", "merged":
 		if adapted {
 			return answerAdapt
 		}
-		return answerMerge
+		return mergeFrom(host)
 	case "adapt", "adapted":
 		if !adapted {
 			return ""
@@ -132,16 +133,24 @@ func suggestion(n note) string {
 	return ""
 }
 
-// choice is one answer the page offers.
-type choice struct{ Value, Label string }
+// mergeFrom is the answer that brings the version of host here; "" names none.
+func mergeFrom(host string) string {
+	if host == "" {
+		return answerMerge
+	}
+	return answerMerge + "@" + host
+}
+
+// choice is one answer the page offers. Kind is the answer without a host.
+type choice struct{ Kind, Value, Label string }
 
 var choices = []choice{
-	{answerMerge, "Merge"}, {answerAdapt, "Adapt"}, {answerDecline, "Decline"}, {answerLater, "Later"},
+	{answerMerge, answerMerge, "Merge"}, {answerAdapt, answerAdapt, "Adapt"}, {answerDecline, answerDecline, "Decline"}, {answerLater, answerLater, "Later"},
 }
 
 // removedChoices are the answers for an item that other hosts removed.
 var removedChoices = []choice{
-	{answerMerge, "Remove here"}, {answerDecline, "Keep"}, {answerLater, "Later"},
+	{answerMerge, answerMerge, "Remove here"}, {answerDecline, answerDecline, "Keep"}, {answerLater, answerLater, "Later"},
 }
 
 // choicesFor returns the answers offered for an item.
@@ -152,13 +161,58 @@ func choicesFor(removed bool) []choice {
 	return choices
 }
 
-func choiceLabel(value string, removed bool) string {
-	for _, c := range choicesFor(removed) {
-		if c.Value == value {
-			return c.Label
+// cardChoices returns the answers one card offers. When there is more than
+// one version to bring here, every Merge names its host, so that "Set all"
+// never chooses between them for the user. A version that would be hidden on
+// its own is not offered: this host has the item already.
+func cardChoices(it items.Item, adapt bool) []choice {
+	var merges []choice
+	for _, v := range it.Versions() {
+		if v.Disposition != items.DispHidden {
+			merges = append(merges, choice{answerMerge, mergeFrom(v.Host), "Merge from " + andList(v.Hosts)})
+		}
+	}
+	for _, f := range it.Flags {
+		if h, ok := strings.CutPrefix(f, items.FlagRemovedOn); ok {
+			merges = append(merges, choice{answerMerge, mergeFrom(h), "Remove here, as on " + h})
+		}
+	}
+	var out []choice
+	for _, c := range choicesFor(it.Removed) {
+		switch {
+		case c.Kind == answerAdapt && !adapt:
+		case c.Kind == answerMerge && len(merges) > 0:
+			c.Value = mergeFrom(it.Source)
+			if !it.Removed {
+				c.Label = "Merge from " + andList(it.Sources)
+			}
+			out = append(append(out, c), merges...)
+		default:
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// label is the text of the answer value on this card, "" when it is not
+// offered.
+func (c *card) label(value string) string {
+	for _, o := range c.Choices {
+		if o.Value == value {
+			return o.Label
 		}
 	}
 	return ""
+}
+
+// version is another version of an item, by how it differs from the one the
+// card names first.
+type version struct {
+	Host, Hosts, Base string
+	Notes             string
+	Diff              string
+	Truncated         bool
+	comesWith         string
 }
 
 // card is one item on the page.
@@ -177,6 +231,9 @@ type card struct {
 	SuggestLabel string
 	Adapted      string // the session's adapted text
 
+	Choices  []choice
+	Versions []version
+
 	Parts     []items.Part
 	Adds      string // a list setting: only the entries that are new here
 	Diff      string // both sides exist: what would change here
@@ -188,11 +245,13 @@ type card struct {
 	// records. An answer for a card whose stamp no longer matches is
 	// dropped: the user answered something else than what is there now.
 	stamp     string
-	Removed   bool   // other hosts removed it: Merge means remove it here, Decline means keep it
-	Mine      string // a removed item: the text on this host
-	comesWith string // for the result: "3 hooks and a status line"
-	installer string // for the result: the skill's own installer
-	HasText   bool   // the notes file holds an adapted text: Adapt is offered
+	Removed   bool            // other hosts removed it: Merge means remove it here, Decline means keep it
+	Mine      string          // a removed item: the text on this host
+	hosts     []string        // every host that has a version of it
+	removedOn map[string]bool // choosing the version of this host removes the item here
+	comesWith string          // for the result: "3 hooks and a status line"
+	installer string          // for the result: the skill's own installer
+	HasText   bool            // the notes file holds an adapted text: Adapt is offered
 }
 
 // group is the cards of one kind.
@@ -216,9 +275,11 @@ type pageData struct {
 	Nonce      string
 	HasSuggest bool
 	HasRemoved bool
-	Groups     []group
-	Rest       string // one line about what is not on the page
-	HiddenMark string
+	// HasVersions: a card shows more than one version of its item.
+	HasVersions bool
+	Groups      []group
+	Rest        string // one line about what is not on the page
+	HiddenMark  string
 }
 
 // stamp hashes what a decision on the item would record.
@@ -299,6 +360,20 @@ func buildCards(all []items.Item, notes map[string]note) []*card {
 			stamp:     stamp(it),
 			comesWith: app.ComesWith(it),
 			HasText:   strings.TrimSpace(n.Adapted) != "",
+			hosts:     it.VersionHosts(),
+			removedOn: map[string]bool{},
+		}
+		c.Choices = cardChoices(it, c.HasText)
+		for _, v := range it.Versions() {
+			ver := version{Host: v.Host, Hosts: andList(v.Hosts), Base: "the text on " + it.Source, Truncated: v.Truncated,
+				Notes:     sentence(items.Redact(strings.Join(app.VersionNotes(it, v), "; "))),
+				Diff:      items.BriefDiff(items.RedactDetail(it.ID, strings.TrimRight(v.Diff, "\n"))),
+				comesWith: app.ComesWith(items.Item{ID: it.ID, Kind: it.Kind, Parts: v.Parts})}
+			if it.Removed {
+				ver.Base = "what is here"
+			}
+			c.Versions = append(c.Versions, ver)
+			c.Masked = c.Masked || strings.Contains(ver.Diff, items.HiddenMark)
 		}
 		if it.Removed {
 			c.Mine = items.RedactDetail(it.ID, strings.TrimRight(it.Mine, "\n"))
@@ -308,7 +383,14 @@ func buildCards(all []items.Item, notes map[string]note) []*card {
 		if it.Reason == items.ReasonAddsEntries && c.Adds != "" {
 			c.Diff, c.Theirs = "", ""
 		}
-		c.SuggestLabel = choiceLabel(c.Suggest, c.Removed)
+		// The version the card names first has a host in its answer only where
+		// there is another one to choose.
+		if c.label(c.Suggest) == "" && (c.Suggest == answerMerge || c.Suggest == mergeFrom(it.Source)) {
+			c.Suggest = c.Choices[0].Value
+		}
+		if c.SuggestLabel = c.label(c.Suggest); c.SuggestLabel == "" {
+			c.Suggest = ""
+		}
 		for _, p := range app.Parts(it) {
 			p.Title = items.Redact(p.Title)
 			c.Parts = append(c.Parts, p)
@@ -316,6 +398,9 @@ func buildCards(all []items.Item, notes map[string]note) []*card {
 		for _, f := range it.Flags {
 			if rel, ok := strings.CutPrefix(f, items.FlagOwnInstaller); ok {
 				c.installer = rel
+			}
+			if h, ok := strings.CutPrefix(f, items.FlagRemovedOn); ok {
+				c.removedOn[h] = true
 			}
 		}
 		for _, s := range []string{c.Summary, c.Notes, c.Note, c.Adapted, c.Adds, c.Diff, c.Theirs, c.Mine} {
@@ -378,7 +463,7 @@ func render(env *core.Env, cards []*card, rest string, until time.Time, nonce st
 	data := pageData{Host: env.Host, Total: len(cards), Until: until.Format("15:04"), UntilMs: until.UnixMilli(), Nonce: nonce, Rest: rest, HiddenMark: items.HiddenMark}
 	hosts := map[string]bool{}
 	for _, c := range cards {
-		for _, h := range strings.Split(c.Sources, ", ") {
+		for _, h := range c.hosts {
 			hosts[h] = true
 		}
 		if n := len(data.Groups); n == 0 || data.Groups[n-1].Cards[0].Kind != c.Kind || data.Groups[n-1].Removed != c.Removed {
@@ -395,6 +480,7 @@ func render(env *core.Env, cards []*card, rest string, until time.Time, nonce st
 		g.HasSuggest = g.HasSuggest || c.Suggest != ""
 		g.HasAdapted = g.HasAdapted || c.HasText
 		data.HasSuggest = data.HasSuggest || c.Suggest != ""
+		data.HasVersions = data.HasVersions || len(c.Versions) > 0
 	}
 	names := make([]string, 0, len(hosts))
 	for h := range hosts {
@@ -474,10 +560,19 @@ func run(env *core.Env, opt Options, stdout io.Writer) (int, error) {
 	defer release()
 
 	until := time.Now().Add(timeout)
-	ids := map[string]bool{}
+	ids := map[string][]string{}
 	for _, c := range cards {
-		ids[c.ID] = c.HasText
+		for _, o := range c.Choices {
+			ids[c.ID] = append(ids[c.ID], o.Value)
+		}
 	}
+	var onPage []items.Item
+	for _, it := range all {
+		if open(it) {
+			onPage = append(onPage, it)
+		}
+	}
+	items.MarkShown(env, onPage)
 	s, err := newServer(ids, func(nonce string) ([]byte, error) {
 		return render(env, cards, restLine(all), until, nonce)
 	})
@@ -584,7 +679,8 @@ type Outcome struct {
 	Host string `json:"host"`
 	// Merge and Adapt are what the user approved: to bring here as it is,
 	// or changed to fit this host. The page records neither; the session does
-	// after it applied them.
+	// after it applied them. Where the user chose between versions, an id in
+	// Merge ends with "@<host>".
 	Merge []string `json:"merge"`
 	Adapt []string `json:"adapt"`
 	// Declined and Later are what the user chose so. Unanswered are the
@@ -631,11 +727,13 @@ func finish(env *core.Env, cards []*card, answers map[string]string, stdout io.W
 		}
 	}
 
-	byID := map[string]*card{}
 	var record []items.Choice
+	merge := map[string]string{} // the merged items → the id to record, with the host of the version
+	from := map[string]string{}  // → that host, "" when there was no choice
+	remove := 0
 	for _, c := range cards {
-		byID[c.ID] = c
 		answer, answered := answers[c.ID]
+		answer, host, _ := strings.Cut(answer, "@")
 		if checkErr == nil && current[c.ID] != c.stamp {
 			out.Changed = append(out.Changed, c.ID)
 			continue
@@ -645,7 +743,14 @@ func finish(env *core.Env, cards []*card, answers map[string]string, stdout io.W
 			out.Unanswered = append(out.Unanswered, c.ID)
 			record = append(record, items.Choice{ID: c.ID, Decision: items.DecisionLater, Note: noteUnanswered})
 		case answer == answerMerge:
-			out.Merge = append(out.Merge, c.ID)
+			merge[c.ID], from[c.ID] = c.ID, host
+			if host != "" {
+				merge[c.ID] += "@" + host
+			}
+			out.Merge = append(out.Merge, merge[c.ID])
+			if c.removes(host) {
+				remove++
+			}
 		case answer == answerAdapt:
 			out.Adapt = append(out.Adapt, c.ID)
 		case answer == answerDecline:
@@ -704,12 +809,6 @@ func finish(env *core.Env, cards []*card, answers map[string]string, stdout io.W
 	approved := len(out.Merge) + len(out.Adapt)
 	later := len(out.Later) + len(out.Unanswered)
 	total := approved + len(out.Declined) + later + len(out.Changed)
-	remove := 0
-	for _, id := range out.Merge {
-		if byID[id].Removed {
-			remove++
-		}
-	}
 	removals := ""
 	if remove > 0 {
 		removals = fmt.Sprintf(" %d to remove here,", remove)
@@ -722,27 +821,39 @@ func finish(env *core.Env, cards []*card, answers map[string]string, stdout io.W
 		installs := false
 		for _, c := range cards {
 			var remarks []string
+			id, merged := merge[c.ID]
+			comesWith, installer := c.comesWith, c.installer
+			for _, v := range c.Versions {
+				if from[c.ID] != "" && from[c.ID] == v.Host {
+					remarks = append(remarks, "the version of "+v.Host)
+					comesWith, installer = v.comesWith, ""
+				}
+			}
 			switch {
 			case contains(out.Adapt, c.ID):
+				id = c.ID
 				remarks = append(remarks, "adapted: use the adapted text from your notes")
-			case contains(out.Merge, c.ID) && c.Removed:
+				if len(c.Versions) > 0 {
+					remarks = append(remarks, "record it with @ and the host whose version you adapted")
+				}
+			case merged && c.removes(from[c.ID]):
 				remarks = append(remarks, "remove it from this host")
-			case contains(out.Merge, c.ID) && c.HasText:
+			case merged && c.HasText:
 				remarks = append(remarks, "as it is, not your adapted text")
-			case !contains(out.Merge, c.ID):
+			case !merged:
 				continue
 			}
-			if c.comesWith != "" {
-				remarks = append(remarks, "comes with "+c.comesWith)
+			if comesWith != "" {
+				remarks = append(remarks, "comes with "+comesWith)
 			}
-			if c.installer != "" {
-				remarks = append(remarks, "use its installer "+c.installer)
+			if installer != "" {
+				remarks = append(remarks, "use its installer "+installer)
 			}
 			switch c.Kind {
 			case items.KindSkill, items.KindPlugin, items.KindMarketplace, items.KindMCP:
 				installs = true
 			}
-			line := "- " + items.Printable(c.ID)
+			line := "- " + items.Printable(id)
 			if len(remarks) > 0 {
 				line += " (" + strings.Join(remarks, "; ") + ")"
 			}
@@ -782,6 +893,12 @@ func finish(env *core.Env, cards []*card, answers map[string]string, stdout io.W
 		fmt.Fprintf(&b, "Result file: %s\n", path)
 	}
 	io.WriteString(stdout, b.String())
+}
+
+// removes reports whether merging the version of host ("" for the one the card
+// names first) means removing the item here.
+func (c *card) removes(host string) bool {
+	return c.Removed && (host == "" || host == c.Source) || c.removedOn[host]
 }
 
 // listArg writes one list argument of decide, "" for an empty list.

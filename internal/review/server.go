@@ -27,7 +27,8 @@ const (
 	shutdownWait  = 3 * time.Second
 )
 
-// The answers the page can send for an item.
+// The answers the page can send for an item. Merge has "@<host>" after it
+// where the user chose between the versions of several hosts.
 const (
 	answerMerge   = "merge"
 	answerAdapt   = "adapt"
@@ -54,10 +55,10 @@ const (
 //
 // It cannot apply anything and it has no other function.
 type server struct {
-	secret string          // 128 random bits, hex
-	nonce  string          // for the page's one script
-	page   []byte          // the rendered page
-	ids    map[string]bool // the items on the page; true when the item offers Adapt
+	secret string              // 128 random bits, hex
+	nonce  string              // for the page's one script
+	page   []byte              // the rendered page
+	ids    map[string][]string // the items on the page, with the answers each one offers
 
 	// host is "127.0.0.1:<port>", the only Host a request may name. It is
 	// set once, before the first request is served.
@@ -79,10 +80,9 @@ func randomHex(n int) (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
-// newServer prepares a server for the items with these ids; the value says
-// whether the item's card offers Adapt. render gets the script nonce and
-// returns the page.
-func newServer(ids map[string]bool, render func(nonce string) ([]byte, error)) (*server, error) {
+// newServer prepares a server for the items with these ids and the answers
+// each card offers. render gets the script nonce and returns the page.
+func newServer(ids map[string][]string, render func(nonce string) ([]byte, error)) (*server, error) {
 	secret, err := randomHex(16)
 	if err != nil {
 		return nil, err
@@ -95,9 +95,9 @@ func newServer(ids map[string]bool, render func(nonce string) ([]byte, error)) (
 	if err != nil {
 		return nil, err
 	}
-	s := &server{secret: secret, nonce: nonce, page: page, ids: map[string]bool{}, answers: make(chan map[string]string, 1)}
-	for id, adapt := range ids {
-		s.ids[id] = adapt
+	s := &server{secret: secret, nonce: nonce, page: page, ids: map[string][]string{}, answers: make(chan map[string]string, 1)}
+	for id, offered := range ids {
+		s.ids[id] = offered
 	}
 	return s, nil
 }
@@ -208,18 +208,19 @@ func (s *server) serveSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for id, a := range answers {
-		adapt, known := s.ids[id]
+		offered, known := s.ids[id]
 		if !known {
 			refuse(w, http.StatusBadRequest, "The answer names an item that is not on the page.")
 			return
 		}
-		if !validAnswer(a) {
+		if kind, _, _ := strings.Cut(a, "@"); !validAnswer(kind) {
 			refuse(w, http.StatusBadRequest, "An answer must be merge, adapt, decline or later.")
 			return
 		}
-		// Adapt is an answer only where the page showed the adapted text.
-		if a == answerAdapt && !adapt {
-			refuse(w, http.StatusBadRequest, "Adapt was not offered for one of the items.")
+		// Adapt is an answer only where the page showed the adapted text, and
+		// a version only where it showed that one.
+		if !contains(offered, a) {
+			refuse(w, http.StatusBadRequest, "An answer was not offered for one of the items.")
 			return
 		}
 	}

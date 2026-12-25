@@ -540,10 +540,11 @@ func TestPageHidesPasswords(t *testing.T) {
 // httptest, without Run.
 func startHandler(t *testing.T, w *world) (*server, *httptest.Server) {
 	t.Helper()
-	ids := map[string]bool{}
+	ids := map[string][]string{}
 	for _, id := range w.asks() {
-		ids[id] = id == idComments // the one card with an adapted text
+		ids[id] = []string{answerMerge, answerDecline, answerLater}
 	}
+	ids[idComments] = append(ids[idComments], answerAdapt) // the one card with an adapted text
 	s, err := newServer(ids, func(nonce string) ([]byte, error) { return []byte("<!doctype html><title>page</title>"), nil })
 	if err != nil {
 		t.Fatal(err)
