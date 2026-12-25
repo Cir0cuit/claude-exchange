@@ -4,6 +4,7 @@ package install
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,6 +54,25 @@ func setup(t *testing.T, f func(Options, *bytes.Buffer) error, o Options) (strin
 
 func doInit(o Options, w *bytes.Buffer) error    { return Init(o, w) }
 func doInstall(o Options, w *bytes.Buffer) error { return Install(o, w) }
+
+func TestNotSent(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		res  remote.Result
+		want bool
+	}{
+		{"done", remote.Result{}, false},
+		{"error", remote.Result{Err: errors.New("x")}, true},
+		{"the other sync does it", remote.Result{Busy: true}, false},
+		{"a lock here", remote.Result{Busy: true, Waiting: 1}, true},
+		{"a lock on the server", remote.Result{Held: "x", Waiting: 1}, true},
+		{"held, and nothing waits", remote.Result{Held: "x"}, false},
+	} {
+		if got := notSent(tt.res); got != tt.want {
+			t.Errorf("%s: %v", tt.name, got)
+		}
+	}
+}
 
 // A server: one install creates the exchange, another joins it, both with a
 // local copy.

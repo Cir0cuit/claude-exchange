@@ -306,9 +306,16 @@ func (in *installer) firstSync() {
 		}
 	}
 	in.serverLines(res)
-	if res.Err != nil && (err == nil || errors.Is(err, mirror.ErrBusy)) {
+	if (err == nil || errors.Is(err, mirror.ErrBusy)) && notSent(res) {
 		in.problems = append(in.problems, "server")
 	}
+}
+
+// notSent reports whether the server lacks something of this host after its
+// first sync. A sync that found another one at work has done nothing wrong, but
+// the lock can be left over from a run that was killed.
+func notSent(res remote.Result) bool {
+	return res.Err != nil || ((res.Busy || res.Held != "") && res.Waiting > 0)
 }
 
 // checkServerVersion refuses a release that the server would replace again: the

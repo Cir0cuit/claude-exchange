@@ -1763,7 +1763,8 @@ and never `Late`: the script on the server tells a step that found another
 version (`no`) from one that failed (`cannot`), and a message of rsync about a
 file that is gone counts apart from its other ones. The other files go on. After
 such a message the files in the staging folder are compared by checksum, because
-a broken sync can have left older ones there. A sync that is stopped, or whose time is over, is an
+a broken sync can have left older ones there. `init` and `install` end with a
+problem when something of this host waits. A sync that is stopped, or whose time is over, is an
 error also when that happens between two commands. What cannot be read on the
 server, and a list that lacks its end, is an error and never an empty plan. The
 state is `unfinished` until one sync did everything; `claude-exchange install`
