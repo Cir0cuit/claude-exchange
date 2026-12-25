@@ -9,3 +9,27 @@ func TestVersionBefore(t *testing.T) {
 		}
 	}
 }
+
+func TestNewerRelease(t *testing.T) {
+	for _, tt := range []struct {
+		version, there string
+		want           bool
+	}{
+		{"1.4.5", "1.4.4", true},
+		{"1.10", "1.9.9", true},
+		{"1.4.5", "1.4.5", false},
+		{"1.4.5.0", "1.4.5", false},
+		{"1.4.4", "1.4.5", false},
+		{"1.4.5", "1.4.5-dev.202612251900", true},
+		{"1.4.4", "1.4.5-dev.202612251900", false},
+		{"1.4.5-dev.202612251900", "1.4.4", false},
+		{"dev", "1.4.4", false},
+		{"1.4.5", "dev", false},
+		{"1.4.5", "", false},
+		{"", "", false},
+	} {
+		if got := NewerRelease(tt.version, tt.there); got != tt.want {
+			t.Errorf("NewerRelease(%q, %q) = %v", tt.version, tt.there, got)
+		}
+	}
+}

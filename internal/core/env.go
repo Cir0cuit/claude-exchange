@@ -93,18 +93,27 @@ func ValidHost(name string) bool {
 // is recorded in ShareErr.
 func Load() (*Env, error) { return LoadWithin(ShareWait) }
 
-// LoadWithin is Load with another limit for the first look at the share.
-func LoadWithin(wait time.Duration) (*Env, error) {
+// Paths resolves only where this host keeps its things: home, config, state and
+// program. It reads no config and does not look at the exchange.
+func Paths() (*Env, error) {
 	e := &Env{OS: runtime.GOOS, shared: &sharedCache{}}
-
 	if err := e.findHome(); err != nil {
 		return nil, err
 	}
 	d := defaultDirs(e.Home, e.Isolated)
-
 	e.ConfigDir = firstNonEmpty(os.Getenv("CLAUDE_EXCHANGE_CONFIG_DIR"), d.config)
 	e.StateDir = firstNonEmpty(os.Getenv("CLAUDE_EXCHANGE_STATE_DIR"), d.state)
 	e.LocalBin, e.LocalBinW, e.FormerBins = d.bin, d.binW, d.former
+	return e, nil
+}
+
+// LoadWithin is Load with another limit for the first look at the share.
+func LoadWithin(wait time.Duration) (*Env, error) {
+	e, err := Paths()
+	if err != nil {
+		return nil, err
+	}
+	d := defaultDirs(e.Home, e.Isolated)
 
 	cfg, err := readConfig(e.ConfigPath())
 	if err != nil {
@@ -198,12 +207,10 @@ func (e *Env) findHome() error {
 // one of the former programs of this host, else "". It reads no config and
 // does not look at the exchange.
 func Successor(exe string) string {
-	var e Env
-	if e.findHome() != nil {
+	e, err := Paths()
+	if err != nil {
 		return ""
 	}
-	d := defaultDirs(e.Home, e.Isolated)
-	e.LocalBin, e.LocalBinW, e.FormerBins = d.bin, d.binW, d.former
 	return e.Successor(exe)
 }
 

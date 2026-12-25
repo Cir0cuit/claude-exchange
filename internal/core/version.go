@@ -33,3 +33,18 @@ func DottedVersion(v string) ([]int, bool) {
 	}
 	return out, true
 }
+
+// NewerRelease reports whether version is a release that comes after there, the
+// version on an exchange. A development build is never one. It is named after the
+// release that it leads to (1.4.5-dev.202612251900), so that release and later
+// ones come after it. Nothing comes after a version that cannot be read.
+func NewerRelease(version, there string) bool {
+	v, ok := DottedVersion(version)
+	base, _, dev := strings.Cut(there, "-")
+	t, okt := DottedVersion(base)
+	if !ok || !okt {
+		return false
+	}
+	c := slices.Compare(v, t)
+	return c > 0 || (c == 0 && dev)
+}
