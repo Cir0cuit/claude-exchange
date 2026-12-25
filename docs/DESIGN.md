@@ -65,7 +65,7 @@ install` give a host that has no name yet the first of `<system>`,
 `<system>-<computer name>`, `<computer name>`, `<system>-2`, `<system>-3` …
 that has no folder on the exchange. A candidate whose mirror id is in the local
 manifest is this install's own and wins. A folder that only looks the same
-(system, user, computer name) counts as taken: it can be another computer. The
+(`core.SameInstall`, §2) counts as taken: it can be another computer. The
 installer says which name it took and why, and for such a folder how a computer
 that was installed again takes its entry back: `claude-exchange install --host
 NAME`. A name in the config is never changed without `--host`.
@@ -111,15 +111,21 @@ point in `/proc/self/mounts` + `/claude-exchange`. A candidate counts only if
 that was found by looking at the mounts and is not the configured one can be on
 any drive that somebody plugged in. A host that is set up uses it only when
 `hosts/<host>/.mirror-id` there is in its own manifest: the same exchange in
-another place. Discovery skips network mounts; one is used only when it is
+another place. A host that was never set up, with no `config.json` and no mirror
+id in its state, never uses an exchange it found (`Env.neverSetUp`), neither to
+write nor to read: a second home folder, also one of a test, would otherwise
+write into the exchange of the first. Every command, hook and timer run then
+says where the exchange is and how to join it. Only `install` takes it from
+there (`Env.FoundShare`). A `config.json` without `share_root` leaves the place
+to the scan. Discovery skips network mounts; one is used only when it is
 configured. A look at a share root runs with a limit of 2 s (1 s in the session
-hooks), because a network mount whose server is gone can hang for minutes.
-After that the root "does not answer", and no other place is searched: an
-exchange found elsewhere would be another one. Looks at the same root share one
-attempt, so a program that runs for long never collects stuck ones. Every
-command must degrade gracefully when the share is unavailable or read-only:
-hooks print at most one short line and exit 0; tools return a clear one-line
-explanation; nothing hangs or panics.
+hooks), because a network mount whose server is gone can hang for minutes. After
+that the root "does not answer", and no other place is searched: an exchange
+found elsewhere would be another one. Looks at the same root share one attempt,
+so a program that runs for long never collects stuck ones. Every command must
+degrade gracefully when the share is unavailable or read-only: hooks print at
+most one short line and exit 0; tools return a clear one-line explanation;
+nothing hangs or panics.
 
 ## 2. Share layout
 
@@ -158,13 +164,18 @@ before writing, `mirror.Run` checks that the folder is its own.
 long as only one install has that state dir. The manifest also keeps the ids of
 the mirrors this install wrote earlier or took over (`earlier_ids`). A folder
 with another id is refused, pointing to `claude-exchange install --host NAME`,
-unless `Options.TakeOver` is set (explicit `claude-exchange install --host`).
-An install without a manifest, because its state was lost, may go on with a
-folder whose `host.json` describes it (`core.SameInstall`: os, user, first word
-of os_pretty, hostname; empty fields are not compared); two computers can look
-the same, so that is no proof. Whoever goes on with a mirror that is not proven
-gives it a new id before anything else is written. A former owner that still
-runs is refused from then on and does not take the name back.
+unless `Options.TakeOver` is set (explicit `claude-exchange install --host`). An
+install without a manifest, because its state was lost, may go on with a folder
+whose `host.json` describes it (`core.SameInstall`: os, user, first word of
+os_pretty, hostname, home folder, Claude folder; empty fields are not compared;
+on Windows letter case and the kind of slash do not count, and two paths that
+lead to one folder here are the same). So a second home folder on one computer
+is another install and is refused, with both folders in the message. An install
+whose manifest proves the folder may move its home and Claude folder. Two
+computers can look the same, so `SameInstall` is no proof. Whoever goes on with
+a mirror that is not proven gives it a new id before anything else is written. A
+former owner that still runs is refused from then on and does not take the name
+back.
 
 **Copied computers.** After a copied home folder or a cloned disk two computers
 have one state dir, so the ids prove nothing. The manifest therefore also keeps
@@ -215,17 +226,22 @@ same (§12).
 
 **Locks for every host: `.locks/`.** Two computers can write to one exchange at
 the same moment. Every writer of a shared area (`memory/ tools/ handoffs/
-inbox/`) holds `core.ShareLock(env, "bank")` meanwhile; `claude-exchange
-deploy` holds `deploy`. The lock is a file `.locks/<name>`, created with
-`O_EXCL`, with the host, the pid and the time on three lines. A writer waits up
-to 5 s for it, then fails with a sentence that names the holder. The holder
-writes the file again every 30 s, which gives it a new time. A lock older than
-2 minutes was left behind and is taken over; its age is measured with a file
-created now on the same share, never with the local clock. Whoever takes it
-over first creates `.locks/.<name>.break` with `O_EXCL`, so two hosts never do
-that at once. Versions before 1.4.0 do not know these locks. A host mirror has
-one writer and needs none. `.locks` and `exchange.json` are never listed as
-content.
+inbox/`) holds `core.ShareLock(env, "bank")` meanwhile; `claude-exchange deploy`
+holds `deploy`. The lock is a file `.locks/<name>`, created with `O_EXCL`, with
+the host, the pid and the time on three lines and, since 1.4.4, a name for the
+running system on a fourth (`core.runningSystem`; Linux: boot id and pid
+namespace, Windows: machine id, computer name and boot time; hashed). Earlier
+versions read only the first three. A writer waits up to 5 s for it, then fails
+with a sentence that names the holder. The holder writes the file again every 30
+s, which gives it a new time. A lock older than 2 minutes was left behind and is
+taken over; its age is measured with a file created now on the same share, never
+with the local clock. When the fourth line names the system that runs here and
+the process is not there any more, the holder was killed, and the lock is taken
+over at once. Programs that the holder started must not go on then: on Linux
+ssh, scp and rsync end with the sync that started them. Whoever takes it over
+first creates `.locks/.<name>.break` with `O_EXCL`, so two hosts never do that
+at once. Versions before 1.4.0 do not know these locks. A host mirror has one
+writer and needs none. `.locks` and `exchange.json` are never listed as content.
 
 **Settings for every host: `exchange.json`.**
 
@@ -1413,26 +1429,26 @@ NAME] [--no-scheduler] [--dry-run]` joins an exchange, without options when run
 from it (`<share>/bin/claude-exchange-…`). Steps, each idempotent, each printed
 with its result:
 
-1. Resolve the share root (walk up from the executable to `.cx-root`, or
-   `--share`); pick the host name (`--host`, else existing config, else the
-   default of §1). Refuse a configured name that is used on the share by a
-   different install (`core.SameInstall` on `hosts/<name>/host.json`: os,
-   user, distribution, computer name) unless `--host` was given explicitly;
+1. Resolve the share root (`--share`, else walk up from the executable to
+   `.cx-root`, else the configured one or the one on a mounted partition); pick
+   the host name (`--host`, else existing config, else the default of §1).
+   Refuse a configured name that is used on the share by a different install
+   (`core.SameInstall` on `hosts/<name>/host.json`: os, user, distribution,
+   computer name, home and Claude folder) unless `--host` was given explicitly;
    an explicit `--host` also lets the first sync take the folder over, and the
-   output names the install it is taken from. After a change of the name it says
-   what stays under the old one: the folder, open handoffs, inbox entries.
+   output names the install it is taken from. After a change of the name it
+   says what stays under the old one: the folder, open handoffs, inbox entries.
    With a server that this folder was never synced with, `remote.Fetch` runs
-   before the name is chosen, in the foreground with progress lines: the names in
-   use are on the server. When it fails, the install stops and has written no
-   config. Later installs do not need the server for this step.
-   `--remote` and `--method` go into `config.json`; without them its `remote`
-   stays. A folder that was never synced with the configured server is refused
-   unless `--remote` is given with it: two exchanges would become one.
-   `--remote none` ends the use of the server: `remote` goes from the config, the
-   exchange stays where it is on this side, also when that is the local copy (its
-   path becomes `share_root`), and nothing is deleted anywhere. When
-   another host syncs the folder with a server, the install names the command
-   for that.
+   before the name is chosen, in the foreground with progress lines: the names
+   in use are on the server. When it fails, the install stops and has written
+   no config. Later installs do not need the server for this step. `--remote`
+   and `--method` go into `config.json`; without them its `remote` stays. A
+   folder that was never synced with the configured server is refused unless
+   `--remote` is given with it: two exchanges would become one. `--remote none`
+   ends the use of the server: `remote` goes from the config, the exchange
+   stays where it is on this side, also when that is the local copy (its path
+   becomes `share_root`), and nothing is deleted anywhere. When another host
+   syncs the folder with a server, the install names the command for that.
 2. Write config; copy the binary to the local bin (Windows: also
    `claude-exchangew.exe`); copy `skill/claude-exchange` to `<claude
    dir>/skills/claude-exchange`. The skill is also embedded in the program, for
@@ -1515,7 +1531,8 @@ added, `Before=` for a mount unit, a line for a mount that is not in fstab, or
 
 On a host without a config and without an exchange, every command, the MCP
 server and the hooks give the same reason: claude-exchange is not set up yet,
-with the four commands that do it. `claude-exchange doctor` says only that.
+with the four commands that do it, or with the one that joins the exchange on a
+mounted partition (§1). `claude-exchange doctor` says only that.
 
 `claude-exchange uninstall` removes the hooks, the MCP registration, the
 scheduler units (and the `.wants` links `enable` made, also when `systemctl

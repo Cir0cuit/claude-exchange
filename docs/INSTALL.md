@@ -169,8 +169,9 @@ down fully: hold Shift while choosing Shut down.
 - **The server refuses the login**: the program cannot type a password or a passphrase. The user needs a key that
   works without a question, or ssh-agent.
 - **The server is not known to ssh**: the user connects once by hand and compares the key.
-- **"belongs to another install" or "is already used on the exchange"**: another host has this name. Use `--host` with
-  a new one, or with the same one when the other install is gone.
+- **"belongs to another install" or "is already used on the exchange"**: another host has this name; that
+  can be another home folder on this computer. Use `--host` with a new one, or with the same one when the other
+  install is gone.
 - **"another computer writes … as this same host"**: a copied home folder or a cloned disk. Run
   `claude-exchange install --host NAME` with a new name on the copy, and then with the old name on the computer that
   keeps it.

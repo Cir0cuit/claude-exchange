@@ -27,7 +27,9 @@ path.
 ## Setting up
 
 **claude-exchange is not set up on this host yet**\
-Run `init` or `install` with the program in an unpacked release. The message lists the four forms.
+Run `init` or `install` with the program in an unpacked release. The message lists the four forms, or names the
+exchange that is on a drive of this computer and the command that joins it. Until then nothing is read from it or
+written to it.
 
 **… is not empty and is not an exchange**\
 `init` takes a new or empty folder. If an exchange should be there, its drive is not mounted, or you named the folder
@@ -168,8 +170,9 @@ Another host has this name, so this one got another. If that entry is this compu
 take it back with the command in the message.
 
 **the host name … is already used on the exchange by …**, **… belongs to another install**\
-Give this host its own name with `claude-exchange install --host NAME`. Or take the name over with `--host` and that
-name, when the other install is gone.
+Another computer, another user or another home folder on this computer has the name; the message says which. Give this
+host its own name with `claude-exchange install --host NAME`. Or take the name over with `--host` and that name, when
+the other install is gone or its home folder has moved.
 
 **another computer writes … as this same host**\
 One of the two is a copy of the other, for example a cloned disk. On the copy, run
@@ -233,7 +236,8 @@ The originals are gone, so these copies may be the last ones. Delete them by han
 ## Shared files and conflicts
 
 **the host … is writing to the exchange right now**\
-Try again in a moment. A lock that was left behind is taken over after 2 minutes.
+Try again in a moment. A lock that was left behind is taken over after 2 minutes, or at once when the
+program that held it was killed on this computer.
 
 **… was changed on two hosts at once; the other version is in …**, **changed on both sides: …**\
 The later version is used, the other one is kept in `.conflicts/`. Run `/claude-exchange status` and let Claude merge
