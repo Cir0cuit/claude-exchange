@@ -190,6 +190,11 @@ func deployOver(env *core.Env, rel release, w io.Writer, over func(there string)
 			return err
 		}
 	}
+	// What a stopped deploy left half written: nobody else writes here now.
+	halves, _ := filepath.Glob(filepath.Join(globQuote(bin), ".*.tmp"))
+	for _, p := range halves {
+		_ = os.Remove(p)
+	}
 	formerHosts := hasFormerHosts(env)
 	for _, name := range releasePrograms {
 		names := []string{name}

@@ -1698,8 +1698,10 @@ release has them, `skill/VERSION`, the skill, and `bin/VERSION` last. The other
 hosts update the program when `bin/VERSION` changes, so by then everything of
 that version is in place, and they take the skill only when `skill/VERSION`
 equals `bin/VERSION`: a deploy that fails, or is half way, leaves the old
-program with the old skill everywhere. This is how all hosts are updated:
-unpack a release once, `claude-exchange deploy`, and every host updates itself.
+program with the old skill everywhere, and the next one removes the temp files.
+This is how all hosts are updated: unpack a release once, `claude-exchange
+deploy`, and every host updates itself. A package does it without `deploy`
+(below).
 With a server, `claude-exchange deploy` then sends the release there (a sync
 without a mirror run); the other computers fetch it with their next sync and
 update themselves in the same run. A server keeps the higher version, and the

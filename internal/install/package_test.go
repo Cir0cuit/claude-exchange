@@ -70,6 +70,8 @@ func packageHost(t *testing.T, there, version string) (env *core.Env, venv, dir 
 
 func TestOfferPackage(t *testing.T) {
 	env, venv, _ := packageHost(t, "3.0.0", "3.0.0")
+	half := env.SharePath("bin", "."+releasePrograms[0]+".123.tmp")
+	writeFile(t, half, "3.")
 	if line := OfferPackage(env); line != "" || shareVersion(env) != "3.0.0" {
 		t.Fatalf("the same version: %q", line)
 	}
@@ -88,6 +90,9 @@ func TestOfferPackage(t *testing.T) {
 	if shareVersion(env) != "3.1.0" || readFile(t, env.SharePath("skill", "VERSION")) != "3.1.0\n" ||
 		readFile(t, env.SharePath("skill", "claude-exchange", "SKILL.md")) != skillText("3.1.0") {
 		t.Error("the exchange has not all of the release")
+	}
+	if fileExists(half) {
+		t.Error("half a file of a deploy that was stopped stays")
 	}
 	before, err := os.Stat(filepath.Join(env.StateDir, packageFile))
 	must(t, err)
