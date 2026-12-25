@@ -61,6 +61,7 @@ func (e *ShareLockError) Unwrap() error { return ErrLocked }
 // for another holder, then returns a *ShareLockError. A lock that was not
 // renewed for 2 minutes is taken over; its age is measured with a file
 // created now on the same share, because the clocks of two computers differ.
+// One whose holder ran on this very system and is gone is taken over at once.
 // While the lock is held it is renewed in the background, so a long copy
 // keeps it. unlock may be called more than once.
 func ShareLock(env *Env, name string) (unlock func(), err error) {
@@ -76,6 +77,9 @@ func ShareLock(env *Env, name string) (unlock func(), err error) {
 	}
 	path := filepath.Join(dir, name)
 	content := fmt.Sprintf("%s\n%d\n%s\n", env.Host, os.Getpid(), time.Now().Format(time.RFC3339Nano))
+	if id := runningSystem(); id != "" {
+		content += id + "\n" // versions before 1.4.4 read three lines
+	}
 
 	deadline := time.Now().Add(shareLockWait)
 	var judged time.Time
@@ -197,7 +201,7 @@ func removeOwnFile(path, content string) {
 // the first has just taken. So whoever breaks a lock first creates a guard
 // file with O_EXCL, and judges the lock again while it holds that.
 func breakStaleShareLock(path string) bool {
-	if _, old := shareFileAge(path); !old {
+	if !leftBehind(path) {
 		return false
 	}
 	guard := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".break")
@@ -209,11 +213,34 @@ func breakStaleShareLock(path string) bool {
 		return false
 	}
 	defer os.Remove(guard)
-	if _, old := shareFileAge(path); !old {
+	if !leftBehind(path) {
 		return false
 	}
 	err := os.Remove(path)
 	return err == nil || errors.Is(err, fs.ErrNotExist)
+}
+
+// leftBehind reports whether nobody holds the lock file at path any more.
+func leftBehind(path string) bool {
+	if holderGone(path) {
+		return true
+	}
+	_, old := shareFileAge(path)
+	return old
+}
+
+// holderGone reports whether the holder of the lock file at path is certain to
+// be gone: it ran on this computer since its last start, where this process can
+// see it, and is not there any more. Nothing is certain about a file without
+// the fourth line, or with one that is not complete yet.
+func holderGone(path string) bool {
+	data, err := ReadFileShared(path)
+	lines := strings.Split(string(data), "\n")
+	if err != nil || len(lines) < 5 || lines[3] == "" || lines[3] != runningSystem() {
+		return false
+	}
+	pid, err := strconv.Atoi(lines[1])
+	return err == nil && pid > 0 && !processAlive(pid)
 }
 
 // shareFileAge returns how old the file at path is by the clock of the file

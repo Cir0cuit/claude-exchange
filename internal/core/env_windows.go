@@ -38,25 +38,29 @@ func defaultDirs(home string, isolated bool) dirs {
 
 func defaultHostName() string { return "windows" }
 
+// registryText reads the text name in the key path of the local machine, "" when
+// there is none.
+func registryText(path, name string) string {
+	var key syscall.Handle
+	p, _ := syscall.UTF16PtrFromString(path)
+	if syscall.RegOpenKeyEx(syscall.HKEY_LOCAL_MACHINE, p, 0, syscall.KEY_READ, &key) != nil {
+		return ""
+	}
+	defer syscall.RegCloseKey(key)
+	n, _ := syscall.UTF16PtrFromString(name)
+	buf := make([]uint16, 256)
+	size := uint32(len(buf) * 2)
+	var typ uint32
+	if syscall.RegQueryValueEx(key, n, nil, &typ, (*byte)(unsafe.Pointer(&buf[0])), &size) != nil {
+		return ""
+	}
+	return syscall.UTF16ToString(buf)
+}
+
 // osPretty reads the product name from the registry. Windows 11 still
 // reports "Windows 10" there; the build number tells them apart.
 func osPretty() string {
-	var key syscall.Handle
-	path, _ := syscall.UTF16PtrFromString(`SOFTWARE\Microsoft\Windows NT\CurrentVersion`)
-	if syscall.RegOpenKeyEx(syscall.HKEY_LOCAL_MACHINE, path, 0, syscall.KEY_READ, &key) != nil {
-		return "Windows"
-	}
-	defer syscall.RegCloseKey(key)
-	read := func(name string) string {
-		n, _ := syscall.UTF16PtrFromString(name)
-		buf := make([]uint16, 256)
-		size := uint32(len(buf) * 2)
-		var typ uint32
-		if syscall.RegQueryValueEx(key, n, nil, &typ, (*byte)(unsafe.Pointer(&buf[0])), &size) != nil {
-			return ""
-		}
-		return syscall.UTF16ToString(buf)
-	}
+	read := func(name string) string { return registryText(`SOFTWARE\Microsoft\Windows NT\CurrentVersion`, name) }
 	product := read("ProductName")
 	if product == "" {
 		return "Windows"
