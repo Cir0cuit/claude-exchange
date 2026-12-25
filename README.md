@@ -15,6 +15,7 @@ tools.
 [![Platforms: Linux x86-64 and ARM64, Windows x86-64](https://img.shields.io/badge/platforms-Linux%20%7C%20Linux%20ARM64%20%7C%20Windows-lightgrey)](https://github.com/Cir0cuit/claude-exchange#install)
 [![Server sync over SSH with rsync or scp](https://img.shields.io/badge/server%20sync-rsync%20%7C%20scp-orange)](https://github.com/Cir0cuit/claude-exchange/blob/main/docs/SETUPS.md)
 [![Latest release](https://img.shields.io/github/v/release/Cir0cuit/claude-exchange)](https://github.com/Cir0cuit/claude-exchange/releases)
+[![Version on PyPI](https://img.shields.io/pypi/v/claude-exchange?logo=pypi&logoColor=white)](https://pypi.org/project/claude-exchange/)
 [![Build status](https://img.shields.io/github/actions/workflow/status/Cir0cuit/claude-exchange/ci.yml?branch=main&event=push&label=build&logo=github&logoColor=white)](https://github.com/Cir0cuit/claude-exchange/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/Cir0cuit/claude-exchange/blob/main/LICENSE)
 
@@ -103,6 +104,9 @@ Pick what fits; you can start with a folder and add a server later.
 
 You need Claude Code on every host. For a server, `ssh NAME` must log in without asking for anything.
 
+With [uv](https://docs.astral.sh/uv/) there is nothing to download by hand: skip step 1, and write `uvx claude-exchange`
+instead of `./claude-exchange-linux-amd64` in the steps below, on Windows too. `pip install claude-exchange` works as well.
+
 **1. Download and unpack the release on every host**
 
 Linux:
@@ -164,8 +168,8 @@ You can also leave the work to Claude: unpack the release, start Claude Code in 
 - **A server that is away is no problem.** Work goes on with the local copy; the next sync catches up. When two hosts
   change the same shared note or tool in between, the later version is used and the other one is kept as a conflict
   copy that `/claude-exchange` helps to settle.
-- **Updates reach every host.** Unpack a new release on one host and run `./claude-exchange-linux-amd64 deploy` in it;
-  the others update themselves from the exchange.
+- **Updates reach every host.** Unpack a new release on one host and run `./claude-exchange-linux-amd64 deploy` in it,
+  or run `uvx claude-exchange@latest deploy`; the others update themselves from the exchange.
 
 ## What is copied, and who can read it
 
