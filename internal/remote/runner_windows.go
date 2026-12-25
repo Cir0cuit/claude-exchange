@@ -3,6 +3,7 @@
 package remote
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,11 +12,13 @@ import (
 )
 
 const (
-	createNoWindow    = 0x08000000
-	jobExtendedLimits = 9      // JobObjectExtendedLimitInformation
-	jobKillOnClose    = 0x2000 // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	processTerminate  = 0x0001
-	processSetQuota   = 0x0100
+	createNoWindow       = 0x08000000
+	createSuspended      = 0x00000004
+	jobExtendedLimits    = 9      // JobObjectExtendedLimitInformation
+	jobKillOnClose       = 0x2000 // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	processTerminate     = 0x0001
+	processSetQuota      = 0x0100
+	processSuspendResume = 0x0800
 )
 
 var (
@@ -24,6 +27,7 @@ var (
 	procSetJob       = kernel32.NewProc("SetInformationJobObject")
 	procAssignJob    = kernel32.NewProc("AssignProcessToJobObject")
 	procTerminateJob = kernel32.NewProc("TerminateJobObject")
+	procResume       = syscall.NewLazyDLL("ntdll.dll").NewProc("NtResumeProcess")
 )
 
 // jobLimits is JOBOBJECT_EXTENDED_LIMIT_INFORMATION.
@@ -63,7 +67,8 @@ func prepare(cmd *exec.Cmd) {
 // end when the sync is stopped, and also when it is killed: Windows then closes
 // the job. The next sync takes the lock over at once and must not find a
 // transfer that still writes into the staging folder. Without a job, which only
-// very old systems refuse, the program runs all the same.
+// very old systems refuse, the program runs all the same. It starts suspended
+// and goes on when it is in the job, so that nothing it starts is left out.
 func run(cmd *exec.Cmd) error {
 	job, _, _ := procCreateJob.Call(0, 0)
 	if job == 0 {
@@ -79,14 +84,30 @@ func run(cmd *exec.Cmd) error {
 		_, _, _ = procTerminateJob.Call(job, 1)
 		return cmd.Process.Kill()
 	}
+	cmd.SysProcAttr.CreationFlags |= createSuspended
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	if p, err := syscall.OpenProcess(processTerminate|processSetQuota, false, uint32(cmd.Process.Pid)); err == nil {
-		_, _, _ = procAssignJob.Call(job, uintptr(p))
-		_ = syscall.CloseHandle(p)
+	if err := release(cmd.Process.Pid, job); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return err
 	}
 	err := cmd.Wait()
 	limit(0) // what goes on after the end, a shared connection of ssh, may stay
 	return err
+}
+
+// release puts the suspended process pid into the job and lets it go on.
+func release(pid int, job uintptr) error {
+	p, err := syscall.OpenProcess(processTerminate|processSetQuota|processSuspendResume, false, uint32(pid))
+	if err != nil {
+		return fmt.Errorf("cannot open the started program: %w", err)
+	}
+	defer syscall.CloseHandle(p)
+	_, _, _ = procAssignJob.Call(job, uintptr(p))
+	if status, _, _ := procResume.Call(uintptr(p)); status != 0 {
+		return fmt.Errorf("cannot continue the started program (status %#x)", status)
+	}
+	return nil
 }

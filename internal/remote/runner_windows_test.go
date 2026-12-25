@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,8 +10,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 // The test program is copied to rsync.exe and plays a transfer: it starts a
@@ -138,5 +141,21 @@ func TestRunnerStopsChildren(t *testing.T) {
 	ended(t, all)
 	if err := <-result; !errors.Is(err, context.Canceled) {
 		t.Errorf("Run = %v", err)
+	}
+}
+
+// A program in a job gives its output and exit code like any other.
+func TestRunInJob(t *testing.T) {
+	if size := unsafe.Sizeof(jobLimits{}); unsafe.Sizeof(uintptr(0)) == 8 && size != 144 {
+		t.Fatalf("jobLimits has %d bytes, Windows wants 144", size)
+	}
+	cmd := exec.CommandContext(t.Context(), "cmd", "/c", "echo hello& exit 7")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	prepare(cmd)
+	err := run(cmd)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 7 || strings.TrimSpace(out.String()) != "hello" {
+		t.Errorf("output %q, error %v", out.String(), err)
 	}
 }
