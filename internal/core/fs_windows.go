@@ -54,6 +54,7 @@ func OpenShared(path string) (*os.File, error) {
 
 const (
 	errSharingViolation syscall.Errno = 32
+	errLockViolation    syscall.Errno = 33
 	renameRetryFor                    = 500 * time.Millisecond
 	// A file that is being replaced can also say "access denied" for a
 	// moment. So does one without permission, which no waiting helps.
@@ -69,7 +70,7 @@ func ReadFile(path string) ([]byte, error) {
 		data, err := readOnce(path)
 		waited := time.Since(start)
 		switch {
-		case errors.Is(err, errSharingViolation) && waited < renameRetryFor:
+		case (errors.Is(err, errSharingViolation) || errors.Is(err, errLockViolation)) && waited < renameRetryFor:
 		case errors.Is(err, syscall.ERROR_ACCESS_DENIED) && waited < deniedRetryFor:
 		default:
 			return data, err
@@ -78,7 +79,8 @@ func ReadFile(path string) ([]byte, error) {
 	}
 }
 
-func readOnce(path string) ([]byte, error) {
+// readOnce is a variable so that tests can play a file that is in use.
+var readOnce = func(path string) ([]byte, error) {
 	f, err := OpenShared(path)
 	if err != nil {
 		return nil, err

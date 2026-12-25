@@ -11,27 +11,42 @@ import (
 	"time"
 )
 
-// A file that another process has open without sharing it is read once that
-// process is done.
+// A file that is in use is read once it is free. One without permission is
+// given up soon, and a missing one at once.
 func TestReadFileWaits(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	if err := os.WriteFile(path, []byte("content"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	p, _ := syscall.UTF16PtrFromString(path)
-	h, err := syscall.CreateFile(p, syscall.GENERIC_READ, 0, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
-	if err != nil {
-		t.Fatal(err)
+	real := readOnce
+	defer func() { readOnce = real }()
+	refuse := func(code syscall.Errno, times int) *int {
+		calls := 0
+		readOnce = func(p string) ([]byte, error) {
+			if calls++; calls <= times {
+				return nil, &fs.PathError{Op: "open", Path: p, Err: code}
+			}
+			return real(p)
+		}
+		return &calls
 	}
-	if _, err := os.ReadFile(path); !errors.Is(err, errSharingViolation) {
-		t.Fatalf("the file is not locked: %v", err)
+	for _, code := range []syscall.Errno{errSharingViolation, errLockViolation, syscall.ERROR_ACCESS_DENIED} {
+		refuse(code, 2)
+		if data, err := ReadFile(path); err != nil || string(data) != "content" {
+			t.Errorf("after %v: read %q, %v", code, data, err)
+		}
 	}
-	time.AfterFunc(100*time.Millisecond, func() { syscall.CloseHandle(h) })
-	if data, err := ReadFile(path); err != nil || string(data) != "content" {
-		t.Errorf("read %q, %v", data, err)
+	start := time.Now()
+	refuse(syscall.ERROR_ACCESS_DENIED, 1<<30)
+	if _, err := ReadFile(path); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("no permission: %v", err)
 	}
-	if _, err := ReadFile(path + ".none"); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("a missing file: %v", err)
+	if d := time.Since(start); d > renameRetryFor {
+		t.Errorf("waited %v for a file without permission", d)
+	}
+	calls := refuse(0, 0)
+	if _, err := ReadFile(path + ".none"); !errors.Is(err, fs.ErrNotExist) || *calls != 1 {
+		t.Errorf("a missing file: %v after %d tries", err, *calls)
 	}
 }
 
