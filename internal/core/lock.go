@@ -31,8 +31,18 @@ var (
 	held   = map[string]bool{}
 )
 
-// removeLockFile removes a lock file; tests replace it.
-var removeLockFile = os.Remove
+// removeLockFile removes a lock file and openLockFile creates one; tests
+// replace them.
+var (
+	removeLockFile = os.Remove
+	openLockFile   = func(path string) (*os.File, error) {
+		return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	}
+)
+
+// Windows refuses a lock file for a moment while the one before it is being
+// removed. Lock tries again for this long.
+const lockBusyFor = 500 * time.Millisecond
 
 // Removing a lock file can fail for a moment on Windows, while another
 // process has it open to look at it. The removal is tried again for this
@@ -86,11 +96,12 @@ func Lock(stateDir, name string) (unlock func(), err error) {
 	path := lockPath(stateDir, name)
 	content := fmt.Sprintf("%d\n%s\n", os.Getpid(), time.Now().Format(time.RFC3339Nano))
 
-	for attempt := 0; attempt < 2; attempt++ {
+	deadline := time.Now().Add(lockBusyFor)
+	for attempt := 0; attempt < 2; {
 		// Creating the file and noting that this process holds it is one
 		// step for the other goroutines of this process (lockIsStale).
 		heldMu.Lock()
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		f, err := openLockFile(path)
 		if err == nil {
 			_, werr := f.WriteString(content)
 			cerr := f.Close()
@@ -106,6 +117,10 @@ func Lock(stateDir, name string) (unlock func(), err error) {
 		}
 		if !errors.Is(err, os.ErrExist) {
 			heldMu.Unlock()
+			if fileBusy(err) && time.Now().Before(deadline) {
+				time.Sleep(unlockRetryWait)
+				continue
+			}
 			return nil, fmt.Errorf("cannot create the lock file %s: %w", path, err)
 		}
 		// Judging the file and removing it is one step too, so two
@@ -113,11 +128,15 @@ func Lock(stateDir, name string) (unlock func(), err error) {
 		gone, err := removeIfStale(path)
 		heldMu.Unlock()
 		switch {
+		case err != nil && fileBusy(err) && time.Now().Before(deadline):
+			time.Sleep(unlockRetryWait)
+			continue
 		case err != nil:
 			return nil, err
 		case !gone:
 			return nil, fmt.Errorf("%w %q (%s)", ErrLocked, name, path)
 		}
+		attempt++
 	}
 	return nil, fmt.Errorf("%w %q (%s)", ErrLocked, name, path)
 }

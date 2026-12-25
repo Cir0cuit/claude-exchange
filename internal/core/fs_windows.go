@@ -112,6 +112,12 @@ func renameOver(from, to string) error {
 	return root.Rename(filepath.Base(from), filepath.Base(to))
 }
 
+// fileBusy reports whether err can come from another process that is using or
+// removing the file at this moment.
+func fileBusy(err error) bool {
+	return errors.Is(err, syscall.ERROR_ACCESS_DENIED) || errors.Is(err, errSharingViolation)
+}
+
 // renameReplace renames from over to, retrying for a short while when
 // another program (Claude Code, an indexer, a virus scanner) has the target
 // open: Windows refuses the rename then instead of waiting.
@@ -123,8 +129,7 @@ func renameReplace(from, to string) error {
 	wait := 10 * time.Millisecond
 	for {
 		err := renameOver(from, to)
-		if err == nil || time.Now().After(deadline) ||
-			!(errors.Is(err, syscall.ERROR_ACCESS_DENIED) || errors.Is(err, errSharingViolation)) {
+		if err == nil || time.Now().After(deadline) || !fileBusy(err) {
 			return err
 		}
 		time.Sleep(wait)

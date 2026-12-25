@@ -134,6 +134,9 @@ func ReadFile(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
+// fileBusy is only ever true on Windows.
+func fileBusy(error) bool { return false }
+
 func renameReplace(from, to string) error {
 	return os.Rename(from, to)
 }
