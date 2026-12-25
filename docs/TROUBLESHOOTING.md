@@ -27,7 +27,7 @@ path.
 ## Setting up
 
 **claude-exchange is not set up on this host yet**\
-Run `init` or `install` with the program in an unpacked release. The message lists the four forms, or names the
+Run `claude-exchange init` or `claude-exchange install`. The message lists the four forms, or names the
 exchange that is on a drive of this computer and the command that joins it. Until then nothing is read from it or
 written to it.
 
@@ -48,8 +48,13 @@ Use `--remote` for a server.
 The form is `nas:/share/claude-exchange` or `alex@nas:/share/claude-exchange`. A port belongs in `~/.ssh/config`.
 The path may hold letters, digits, spaces and `. _ / + @ -`.
 
+**claude-exchange: command not found**, **A terminal does not find the command claude-exchange yet**\
+Run `uv tool update-shell` and open a new terminal; with pipx, `pipx ensurepath`. If the command was never installed, run
+`uv tool install claude-exchange`. Without uv, call the program by its path, as at the top of this page.
+
 **this program has no release files beside it**\
-`deploy`, and an `init` that creates an exchange, need the unpacked release. Run the program in that folder.
+`deploy`, and an `init` that creates an exchange, need all files of a release. Run them with the command that
+`uv tool install claude-exchange` gives you, or with the program in an unpacked release.
 
 **the claude command was not found; register the server by running: …**\
 Run the printed line in a terminal where `claude` works. In PowerShell, type `claude --%` and then the rest of the
@@ -280,6 +285,19 @@ Answer that one, or stop the command that shows it.
 **the exchange has version …, this program is …**\
 The next session start or sync updates this host. With `"self_update": false` in `config.json` it stays as it is until
 you run `install` with the program in `bin/` of the exchange.
+
+**Hosts stay at the old version after `uv tool upgrade`**\
+Run `claude-exchange sync` on the host with the upgrade, then `claude-exchange status`. The line "Package on this
+computer" says which version the package has and why it does not go to the exchange. Without that line the program does
+not know the package: `uvx` does not count, so run `uv tool install claude-exchange` and then `claude-exchange sync`.
+
+**The package of claude-exchange … on this computer was not put on the exchange: …**\
+The sync itself worked, and the next one tries again.
+- *it is not complete*: an upgrade was running at that moment. If the message stays, install the package again, with uv
+  `uv tool install --force claude-exchange`.
+- *other users can write to …*: every host would run a program that somebody else can change. Run the `chmod` in the
+  message. On Windows, install the package in a folder of your user, where uv puts it by default.
+- *… belongs to another user*: install the package with your own user.
 
 **the server … has claude-exchange …, and the next sync would bring that back**\
 You tried to deploy an older release. A server keeps the higher version.

@@ -964,6 +964,7 @@ returns their keys.
 | `news-late` | left by a session start whose digest ran out of time; the hook then syncs at once (§10) | — |
 | `hash-cache-2.json` | file hashes with home folder references and a skill's OS marker counts | keeps its own `hash-cache.json` |
 | `seen.json` | `announced_keys` hold `ask <id> <hash>` (§7) | a host put back on an earlier version announces once |
+| `package.json`, `package-release/` | the Python packages on this host and what the last sync did with them; the copy of one while a sync deploys it (§10, Package) | — |
 | `names.json`, `former-skill/` | the move to the present names (§10, Former names) | — |
 | `sync-error.json`, `sync-error-elevated.json` | what keeps failing in the syncs of this host (§2) | an earlier version reads only `error`, and removes the first file after a sync that ended |
 | `review/last.json` | result of the last review page, mode 0600 | — |
@@ -1510,8 +1511,10 @@ with its result:
 7. Run a first sync, with the server too, and print `status`. A server that does
    not answer then is a problem of the install, and the next sync goes on.
 8. Say what is left for the user: restart Claude Code, after `claude-exchange
-   init` how the other hosts join, and the path of the program when
-   `claude-exchange` is not on PATH.
+   init` how the other hosts join, and when a terminal does not find the
+   command `claude-exchange`, how it will (`uv tool update-shell`, `pipx
+   ensurepath`, `uv tool install` after a run with uvx) or the path of the
+   program.
 
 **Last sync** (`install/lastsync.go`). `claude-exchange-final.service` syncs in
 its `ExecStop`, when the user's systemd (`user@<uid>.service`) stops: at
@@ -1543,7 +1546,7 @@ with the four commands that do it, or with the one that joins the exchange on a
 mounted partition (§1). `claude-exchange doctor` says only that.
 
 `claude-exchange uninstall` removes the hooks, the MCP registration, the
-scheduler units (and the `.wants` links `enable` made, also when `systemctl
+note about packages, the scheduler units (and the `.wants` links `enable` made, also when `systemctl
 --user` cannot run; a failed `disable` is reported), the local binary copy
 (with any `.old` copies) and the skill; it leaves the share and the local
 config/state and the backups of `settings.json` alone. It names each of them,
@@ -1704,6 +1707,68 @@ an older release or a development build; older code goes out under a higher
 number. So does a changed build of a version that the server has already: it is
 not sent. When the server did not get the program, or the deploy was
 interrupted, the command ends with an error after the folder part.
+
+**Package** (`install/package.go`, `packaging/pypi`). The wheel on PyPI holds a
+whole release in `claude_exchange/release` and a starter in Python. Whoever
+installed it with `uv tool install`, pipx or pip upgrades it with that tool, and
+the next sync does the rest: `install.OfferPackage`, called by every sync but
+the last one at logout, deploys the release of the package when it is a later
+one than `bin/VERSION`. It runs before the server part, so the same sync sends
+the program to the server and then updates this host. A server with a still
+later version wins, as always (§12). Hooks do not look at packages; the sync
+that they start does. A sync without news reads three small files.
+
+*Which package.* The starter always runs the program of the package.
+`install.HandOver` there notes the release folder in `package.json`, at any
+command on a host that is set up, and then runs the installed program in its
+place, except for `init`, `install`, `deploy` and `uninstall`, which need the
+release files. So a package that is installed after an `init` with uvx is
+covered too. At a `sync` it first offers the package itself: the installed
+program can be from before packages were known. The variable
+`CLAUDE_EXCHANGE_PACKAGE_DONE` then tells the installed one not to do it again.
+`init` and `install` note the package that they run from. The folder of the
+Python version in the path (`python3.13`) stands for any version, because an
+environment can move to another one. Of several packages the one with the highest
+version counts. One that is gone is no source, and needs no clean-up. A package
+in a cache is never noted (uvx, `pipx run`): above it is a `CACHEDIR.TAG`. The
+environments of uv and pipx have that file as well, beside their `pyvenv.cfg`,
+so it does not count there.
+
+*Which version.* Only a dotted version after the one on the exchange. After a
+development build `1.4.5-dev.…` comes 1.4.5, not 1.4.4. The version is compared
+again under the lock `deploy`, so two hosts with different packages end at the
+later one. `package.json` also holds the highest version that this host saw on
+this exchange (`seen`). An exchange with a lower one was put back by the user, so
+only a release after `seen` goes out by itself. `"self_update": false` switches
+all of this off: on such a host nothing about the program changes by itself, and
+a package that nobody runs there should not reach the others from it. `claude-exchange
+deploy` works in both cases.
+
+*Half an upgrade.* uv and pip delete and write the files one by one while a sync
+may read them. So the release is copied to `package-release/` in the state dir
+first, and each file must have the SHA-256 that the list of the package
+(`claude_exchange-<version>.dist-info/RECORD`) names for it. That list must be
+the one of the version in `VERSION`, and all programs and the skill must be in
+the copy. Only the copy is deployed.
+
+*Trust.* Every host runs what is on the exchange, so the package must be as safe
+as the user's own programs. `core.OnlyMine` wants the release folder, its files,
+the list and every folder above them to belong to this user or root, and no other
+user to be able to write there. The group of the user counts as the user when it
+has no other member. A folder above may be open when it is like `/tmp`, and what
+is open below a closed folder is closed. On Windows the owner and the access list
+must leave the right to change it to this user, the administrators and the
+system. A package of another user is not even noted: root that runs the command
+of a user does not take over that user's program. The checksums only show that
+the package is complete. Where it came from is the matter of uv or pip, which
+compare the download with the index. claude-exchange makes no request to the
+internet.
+
+*Failures* never fail the sync. The report of the sync has one line with the
+reason, `status` and `doctor` show it as long as it lasts, and after two syncs in
+a row the next session start says it, once for each version. A lock that is held
+is no failure. `claude-exchange uninstall` deletes `package.json`, and without
+an installed program the command of the package notes nothing.
 
 **Release** (`build.sh [VERSION]`): builds the folder `dist/claude-exchange`
 with the four programs, `skill/claude-exchange/`, `INSTALL.md`, `README.md`,

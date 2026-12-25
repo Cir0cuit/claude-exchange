@@ -10,8 +10,11 @@ can read it.
 
 ## 1. Find the program
 
-With [uv](https://docs.astral.sh/uv/), `uvx claude-exchange` runs the program from any folder. Without it, work in the
-folder of the unpacked release, the one with this file and `VERSION`. The program is
+With [uv](https://docs.astral.sh/uv/), run `uv tool install claude-exchange`. The command `claude-exchange` then works in
+any folder. When the shell does not find it, run `uv tool update-shell` and open a new shell. `uv tool upgrade --all`
+later brings new versions to every host.
+
+Without uv, work in the folder of the unpacked release, the one with this file and `VERSION`. The program is
 
 - Linux on x86-64: `./claude-exchange-linux-amd64`
 - Linux on ARM64: `./claude-exchange-linux-arm64`
@@ -180,11 +183,13 @@ down fully: hold Shift while choosing Shut down.
 
 ## Later
 
-- **Update**: run `uvx claude-exchange@latest deploy` on one host, or `claude-exchange deploy` in a new release that you
-  unpacked. Every host updates itself at its next session start or sync.
+- **Update**: run `uv tool upgrade claude-exchange` on one host, or upgrade the package there with pipx or pip. The next
+  sync of that host puts the new version on the exchange; `claude-exchange sync` does it at once. Without a package, run
+  `deploy` with the program of a new release that you unpacked. Every host updates itself at its next session start or
+  sync.
 - **Stop using a server**: `claude-exchange install --remote none`. This host goes on with its folder or local copy, and
   nothing is deleted.
 - **Leave out more**: a file `exchange.json` at the top of the exchange, for example `{"skip": ["skills/private"]}`,
   with paths of the Claude folder that no host copies.
-- **Uninstall**: `claude-exchange uninstall` with the installed program. The exchange, the settings, the state and the
-  backups of `settings.json` stay; the output names them.
+- **Uninstall**: `claude-exchange uninstall`, then `uv tool uninstall claude-exchange`. The exchange, the settings, the
+  state and the backups of `settings.json` stay; the output names them.

@@ -13,13 +13,14 @@ A *host* is one Claude Code install. The *exchange* is the folder that connects 
 
 ## The program
 
-The installer does not change your PATH. The program is
+`uv tool install claude-exchange` gives you the command `claude-exchange` in a terminal. When a terminal does not find
+it, run `uv tool update-shell` and open a new one. The hooks, the MCP server and the scheduled sync run the program that
+`init` or `install` put on this host, and the command runs that one too. Without uv, call it by its path:
 
 - Linux: `~/.local/share/claude-exchange/claude-exchange`
 - Windows: `%LOCALAPPDATA%\claude-exchange\claude-exchange.exe`
 
-This page writes `claude-exchange` for it. `claude-exchange help` lists the commands, `claude-exchange help COMMAND`
-the options of one.
+`claude-exchange help` lists the commands, `claude-exchange help COMMAND` the options of one.
 
 Options are written `--name value` or `--name=value`. A list takes commas or the option several times. `--json '{…}'`
 passes all options of a daily command as one JSON object.
@@ -54,7 +55,7 @@ applied by Claude with its usual tools.
 ### status
 
 Hosts and their last sync, the server and how files go there (rsync or scp), conflicts, free space, what is to review,
-open handoffs, inbox, versions. A `PROBLEM` line names files that could not be copied in more than one sync in a row.
+open handoffs, inbox, versions, and the package of uv, pipx or pip on this host with its version. A `PROBLEM` line names files that could not be copied in more than one sync in a row.
 
 ### sync
 
@@ -213,15 +214,21 @@ server; the host goes on with its folder or local copy. Every step checks first,
 Puts a release on the exchange, and on the server when there is one. Every host then updates itself at its next
 session start or sync. Run it with the program in the unpacked release, or name that folder with `--from DIR`.
 
+With a package of uv, pipx or pip you do not need it. After an upgrade such as `uv tool upgrade --all`, the next sync of
+that host puts the new version on the exchange, and on the server. It does so only for a release that is later than the
+one on the exchange. After you went back to an earlier release with `deploy`, that one stays until the package has a
+newer release. The package counts when you ran the command `claude-exchange` from it once. `uvx claude-exchange` does
+not count, because it runs from a cache.
+
 ### uninstall
 
 Removes the hooks, the MCP server, the scheduled sync, the skill and the program from this host. The exchange, the
 settings, the state and the backups of `settings.json` stay; the output names them. `--dry-run` shows what would be
-removed.
+removed. The command of uv goes with `uv tool uninstall claude-exchange`.
 
 ### doctor
 
-Checks the settings, the exchange, the server, the program, the skill, the hooks, the MCP server and the scheduled
+Checks the settings, the exchange, the server, the program, the package, the skill, the hooks, the MCP server and the scheduled
 sync, and names files that the last sync could not copy. It repairs nothing itself. Each `PROBLEM` comes with its fix.
 The exit code is 1 when there is one.
 
@@ -259,7 +266,7 @@ The settings of one host, in `~/.config/claude-exchange/`, on Windows `%APPDATA%
 - `remote`: only with a server. `skip_on_pull` names folders in the mirrors of other hosts that are not fetched, for
   example `["scratch"]`.
 - `self_update`: `false` keeps the program and the skill of this host as they are when the exchange has another
-  version.
+  version. No sync of this host then puts an upgraded package on the exchange either; `claude-exchange deploy` does.
 
 The state folder is `~/.local/state/claude-exchange`, on Windows `%LOCALAPPDATA%\claude-exchange\state`. It holds your
 decisions, what was copied, and with a server the local copy of the exchange.

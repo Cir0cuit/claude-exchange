@@ -436,11 +436,12 @@ partition to do this.
   or an unknown host key is settled by the user in a terminal (`ssh <server>`
   once by hand); never accept a host key, change `known_hosts` or
   `~/.ssh/config`, or store a password without the user's explicit agreement.
-- Update claude-exchange: when the user has a new release, unpack its archive
+- Update claude-exchange: with uv, run `uv tool upgrade claude-exchange` and
+  then `claude-exchange sync` on one host. Without uv, unpack the new release
   in a folder of its own and run `deploy` with the program in it, for example
-  `./claude-exchange-linux-amd64 deploy`. It puts the release on the exchange;
+  `./claude-exchange-linux-amd64 deploy`. Both put the release on the exchange;
   every host then updates itself at its next session start or sync. With a
-  server it also sends the release there.
+  server the release goes there too.
 - Stop using the server on this host: `install --remote none`. This host goes on
   with its folder or local copy, and nothing is deleted.
 

@@ -11,13 +11,13 @@ How to connect your hosts, step by step. A *host* is one Claude Code install: an
 - [A folder that is also synced with a server](#a-folder-that-is-also-synced-with-a-server)
 - [Later changes](#later-changes): add a host, change its name, move the exchange, leave
 
-`init` creates an exchange, once. `install` joins it, on every other host. In the commands below, `claude-exchange`
-stands for `uvx claude-exchange`. Without [uv](https://docs.astral.sh/uv/) it stands for the program in an unpacked
+With [uv](https://docs.astral.sh/uv/), run `uv tool install claude-exchange` on every host first. Without uv,
+`claude-exchange` in the commands below stands for the program in an unpacked
 [release](https://github.com/Cir0cuit/claude-exchange/releases): `./claude-exchange-linux-amd64`,
 `./claude-exchange-linux-arm64` or `.\claude-exchange-windows-amd64.exe`.
 
-With `--dry-run` at the end, both say what they would do and change nothing. Both can be run again at any time.
-Restart Claude Code afterwards: a session that runs already has neither the hooks nor the MCP server.
+`init` creates an exchange, once. `install` joins it, on every other host. With `--dry-run` at the end, both say what
+they would do and change nothing. Both can be run again at any time. Restart Claude Code afterwards: a session that runs already has neither the hooks nor the MCP server.
 
 ## A partition for the operating systems of one computer
 
@@ -321,7 +321,7 @@ These commands work with the installed program too: `~/.local/share/claude-excha
 
 ### Add a host
 
-Unpack the release there and run the same `install` as on the others. The name of the host is its operating system,
+Run `uv tool install claude-exchange` there, or unpack the release, and then the same `install` as on the others. The name of the host is its operating system,
 for example `fedora` or `windows`. When that name is taken, the name of the computer is added, or a number. Choose
 your own with `--host NAME`: lower-case letters, digits and `-`.
 
@@ -397,9 +397,13 @@ This host goes on with its folder or local copy, and nothing is deleted. The oth
 
 ```bash
 claude-exchange uninstall
+uv tool uninstall claude-exchange
 ```
 
-This removes the hooks, the MCP server, the scheduled sync, the skill and the program from this host. The exchange,
+The first command removes the hooks, the MCP server, the scheduled sync, the skill and the program from this host. The
+second one removes the command `claude-exchange`; leave it out without uv. When you have removed the command first, run
+`~/.local/share/claude-exchange/claude-exchange uninstall`, on Windows
+`%LOCALAPPDATA%\claude-exchange\claude-exchange.exe uninstall`. The exchange,
 the settings, the state and the backups of `settings.json` stay; the output names each of them. With a server the
 state folder also holds the local copy of the exchange, with the conversations of all hosts.
 

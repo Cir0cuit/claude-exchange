@@ -70,6 +70,15 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 winget install --id=astral-sh.uv -e
 ```
 
+Then install claude-exchange on every computer:
+
+```bash
+uv tool install claude-exchange
+```
+
+If the terminal does not find the command `claude-exchange` afterwards, run `uv tool update-shell` and open a new
+terminal.
+
 Now decide where the *exchange* goes, the folder that connects your computers. It will hold your conversations and the
 API keys of your MCP servers, so use a place that only you can open.
 
@@ -94,13 +103,13 @@ In the commands, `/mnt/shared` is the place where it is mounted. On Windows the 
 **On the first system**, create the exchange. This makes the folder `claude-exchange` in it:
 
 ```bash
-uvx claude-exchange init --share /mnt/shared/claude-exchange
+claude-exchange init --share /mnt/shared/claude-exchange
 ```
 
 **On every other system**, join it:
 
 ```bash
-uvx claude-exchange install --share /mnt/shared/claude-exchange
+claude-exchange install --share /mnt/shared/claude-exchange
 ```
 
 ### B. With a server
@@ -119,13 +128,13 @@ first. Nothing has to be installed on the server.
 server; for another place write its full path, for example `nas:/share/claude-exchange`:
 
 ```bash
-uvx claude-exchange init --remote nas:claude-exchange
+claude-exchange init --remote nas:claude-exchange
 ```
 
 **On every other computer**, join it:
 
 ```bash
-uvx claude-exchange install --remote nas:claude-exchange
+claude-exchange install --remote nas:claude-exchange
 ```
 
 ### After that
@@ -133,7 +142,7 @@ uvx claude-exchange install --remote nas:claude-exchange
 Restart Claude Code on every computer. As soon as two of them have joined, type `/claude-exchange` in Claude Code for the
 first comparison.
 
-If something does not work, `uvx claude-exchange doctor` finds the problem and says how to repair it.
+If something does not work, `claude-exchange doctor` finds the problem and says how to repair it.
 
 ### What the install does
 
@@ -171,11 +180,17 @@ INSTALL.md*.
 
 ## Update
 
-Run this on one computer. The others update themselves at their next sync.
+Run this on one computer, or your usual `uv tool upgrade --all`:
 
 ```bash
-uvx claude-exchange@latest deploy
+uv tool upgrade claude-exchange
 ```
+
+The next sync there puts the new version on the exchange, and all computers update themselves at their next sync. To do
+that at once, run `claude-exchange sync`. With pipx or pip, upgrade it as usual; the rest is the same.
+
+If you have used `uvx claude-exchange` so far, run `uv tool install claude-exchange` and `claude-exchange sync` once on
+one computer.
 
 Without uv, unpack the new release and run `./claude-exchange-linux-amd64 deploy` in its folder, on Windows
 `.\claude-exchange-windows-amd64.exe deploy`.
@@ -183,11 +198,12 @@ Without uv, unpack the new release and run `./claude-exchange-linux-amd64 deploy
 ## Remove
 
 ```bash
-uvx claude-exchange uninstall
+claude-exchange uninstall
+uv tool uninstall claude-exchange
 ```
 
-This removes the program, the skill, the MCP server, the hooks and the sync from this computer. Its data stays, and so
-does the exchange; the output names the folders that you can delete.
+The first command removes the program, the skill, the MCP server, the hooks and the sync from this computer. Its data
+stays, and so does the exchange; the output names the folders that you can delete. The second one removes the command.
 
 ## How it works
 
@@ -218,14 +234,14 @@ Claude uses these functions by itself, and you can run them in a terminal. The p
 *host*.
 
 ```bash
-uvx claude-exchange status             # all hosts, their last sync and what waits for you
-uvx claude-exchange sync               # sync now
-uvx claude-exchange search "timeout"   # search all conversations, notes and tools
-uvx claude-exchange diff               # what other hosts have and this one lacks
-uvx claude-exchange doctor             # check the setup
+claude-exchange status             # all hosts, their last sync and what waits for you
+claude-exchange sync               # sync now
+claude-exchange search "timeout"   # search all conversations, notes and tools
+claude-exchange diff               # what other hosts have and this one lacks
+claude-exchange doctor             # check the setup
 ```
 
-Where messages and other pages say `claude-exchange`, type `uvx claude-exchange`. Without uv, use the installed program:
+Without uv, write the path of the installed program instead of `claude-exchange`:
 `~/.local/share/claude-exchange/claude-exchange`, on Windows
 `& "$env:LOCALAPPDATA\claude-exchange\claude-exchange.exe"`.
 
