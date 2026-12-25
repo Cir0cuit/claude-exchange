@@ -196,6 +196,7 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 	doctorScheduler(env, c, run, goos)
 
 	// Last sync.
+	doctorFiles(env, c, goos)
 	if shareOK {
 		if s := mirror.Problem(env); s != "" {
 			c.bad(s, "do what the message says; it is settled when claude-exchange sync works")

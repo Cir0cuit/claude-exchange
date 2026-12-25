@@ -131,3 +131,16 @@ func OpenShared(path string) (*os.File, error) {
 func renameReplace(from, to string) error {
 	return os.Rename(from, to)
 }
+
+// Owner is the user id that path belongs to.
+func Owner(path string) (uid uint32, ok bool) {
+	st, err := os.Lstat(path)
+	if err != nil {
+		return 0, false
+	}
+	s, ok := st.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return s.Uid, true
+}

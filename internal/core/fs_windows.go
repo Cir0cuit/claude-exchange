@@ -105,3 +105,6 @@ func DiskFree(path string) (uint64, error) {
 	}
 	return free, nil
 }
+
+// Owner is the user id that path belongs to; Windows has none.
+func Owner(string) (uid uint32, ok bool) { return 0, false }
