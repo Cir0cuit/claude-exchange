@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -311,5 +313,18 @@ func TestShareLockWithoutShare(t *testing.T) {
 	}
 	if _, err := ShareLock(lockEnv(t), "../bank"); err == nil {
 		t.Error("a name with a path was accepted")
+	}
+}
+
+func TestCannotWrite(t *testing.T) {
+	if got := CannotWrite("cannot create x", fs.ErrPermission).Reason; !strings.HasSuffix(got, "it may be mounted read-only") {
+		t.Error(got)
+	}
+	full := error(syscall.ENOSPC)
+	if runtime.GOOS == "windows" {
+		full = syscall.Errno(112) // ERROR_DISK_FULL
+	}
+	if got := CannotWrite("cannot create x", full).Reason; !strings.HasSuffix(got, "its disk is full") {
+		t.Error(got)
 	}
 }

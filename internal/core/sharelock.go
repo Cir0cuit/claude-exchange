@@ -73,7 +73,7 @@ func ShareLock(env *Env, name string) (unlock func(), err error) {
 	}
 	dir := env.SharePath(LocksDir)
 	if err := MkdirShare(dir); err != nil {
-		return nil, &ShareError{Reason: fmt.Sprintf("cannot write in %s (%v); it may be mounted read-only", env.ShareRoot, err)}
+		return nil, CannotWrite("cannot write in "+env.ShareRoot, err)
 	}
 	path := filepath.Join(dir, name)
 	content := fmt.Sprintf("%s\n%d\n%s\n", env.Host, os.Getpid(), time.Now().Format(time.RFC3339Nano))
@@ -92,7 +92,7 @@ func ShareLock(env *Env, name string) (unlock func(), err error) {
 		// that was just removed is still open elsewhere.
 		busy := errors.Is(err, fs.ErrExist) || (runtime.GOOS == "windows" && errors.Is(err, fs.ErrPermission))
 		if !busy {
-			return nil, &ShareError{Reason: fmt.Sprintf("cannot create %s (%v); it may be mounted read-only", path, err)}
+			return nil, CannotWrite("cannot create "+path, err)
 		}
 		if errors.Is(err, fs.ErrExist) && time.Since(judged) >= shareLockJudge {
 			judged = time.Now()

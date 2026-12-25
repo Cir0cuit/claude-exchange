@@ -211,7 +211,7 @@ func Run(env *core.Env, opts Options) (rep Report, err error) {
 	}
 	if !opts.DryRun {
 		if err := core.MkdirShare(r.hostDir); err != nil {
-			return rep, &core.ShareError{Reason: fmt.Sprintf("cannot create %s (%v); it may be mounted read-only", r.hostDir, err)}
+			return rep, core.CannotWrite("cannot create "+r.hostDir, err)
 		}
 		if err := r.takeOver(); err != nil {
 			return rep, err

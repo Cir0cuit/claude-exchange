@@ -404,6 +404,15 @@ func (e *Env) HostDir(host string) string {
 	return e.SharePath("hosts", host)
 }
 
+// CannotWrite is the error of a write to the exchange that failed with err.
+func CannotWrite(what string, err error) *ShareError {
+	why := "it may be mounted read-only"
+	if IsNoSpace(err) {
+		why = "its disk is full"
+	}
+	return &ShareError{Reason: fmt.Sprintf("%s (%v); %s", what, err, why)}
+}
+
 // ShareWritable checks that this host can write to its own area of the share
 // by creating and removing a temporary file in hosts/<host>/.
 func (e *Env) ShareWritable() error {
@@ -412,11 +421,11 @@ func (e *Env) ShareWritable() error {
 	}
 	dir := e.HostDir(e.Host)
 	if err := MkdirShare(dir); err != nil {
-		return &ShareError{Reason: fmt.Sprintf("cannot create %s (%v); it may be mounted read-only", dir, err)}
+		return CannotWrite("cannot create "+dir, err)
 	}
 	f, err := os.CreateTemp(dir, ".cx-write-test-*.tmp")
 	if err != nil {
-		return &ShareError{Reason: fmt.Sprintf("cannot write in %s (%v); it may be mounted read-only", dir, err)}
+		return CannotWrite("cannot write in "+dir, err)
 	}
 	name := f.Name()
 	f.Close()
