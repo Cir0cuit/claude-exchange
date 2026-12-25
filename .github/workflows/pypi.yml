@@ -79,9 +79,9 @@ jobs:
           mkdir "$CLAUDE_EXCHANGE_HOME"
           uv tool install --no-index --find-links wheels claude-exchange
           claude-exchange init --share "$HERE/exchange" --no-scheduler
-          # As if the exchange had an earlier release and this host had not seen a later one
+          # As if the exchange had an earlier release and never a later one
           echo 1.4.0 >"$HERE/exchange/bin/VERSION"
-          rm "$CLAUDE_EXCHANGE_HOME/.local/state/claude-exchange/package.json"
+          rm "$HERE/exchange/.highest-version"
           claude-exchange sync
           test "$(cat "$HERE/exchange/bin/VERSION")" = "${TAG#v}"
 

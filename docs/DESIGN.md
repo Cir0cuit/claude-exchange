@@ -136,6 +136,7 @@ nothing hangs or panics.
   bin/claude-exchange-linux-amd64  bin/claude-exchange-linux-arm64
   bin/claude-exchange-windows-amd64.exe  bin/claude-exchangew-windows-amd64.exe
   bin/VERSION
+  .highest-version            the highest version that bin/VERSION ever had (§10, Package)
   bin/cx-linux-amd64  bin/cx-windows-amd64.exe  bin/cxw-windows-amd64.exe
                               the same programs for hosts from before 1.4.0 (§10, Former names)
   skill/claude-exchange/SKILL.md   canonical copy of the skill; skill/VERSION beside it
@@ -1740,9 +1741,11 @@ so it does not count there.
 *Which version.* Only a dotted version after the one on the exchange. After a
 development build `1.4.5-dev.…` comes 1.4.5, not 1.4.4. The version is compared
 again under the lock `deploy`, so two hosts with different packages end at the
-later one. `package.json` also holds the highest version that this host saw on
-this exchange (`seen`). An exchange with a lower one was put back by the user, so
-only a release after `seen` goes out by itself. `"self_update": false` switches
+later one. Every deploy keeps the highest version that the exchange ever had in
+`.highest-version`. When `bin/VERSION` is lower, the user went back, and only a
+release after the highest goes out by itself, on every host: one that was off
+meanwhile knows it from the exchange. The file does not go to a server, which
+always keeps the higher version (§12). `"self_update": false` switches
 all of this off: on such a host nothing about the program changes by itself, and
 a package that nobody runs there should not reach the others from it. `claude-exchange
 deploy` works in both cases.

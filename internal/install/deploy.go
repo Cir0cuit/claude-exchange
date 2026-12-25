@@ -46,6 +46,31 @@ var releaseDocs = []string{"INSTALL.md", "README.md", "LICENSE"}
 
 const deployLock = "deploy"
 
+// highestFile, at the top of the exchange, holds the highest version that the
+// exchange ever had. With an earlier one in bin/VERSION the user went back, and
+// no host puts the later one there again from its package (wentBack).
+const highestFile = ".highest-version"
+
+func highestVersion(env *core.Env) string {
+	data, _ := core.ReadFile(env.SharePath(highestFile))
+	return strings.TrimSpace(string(data))
+}
+
+// noteHighest brings highestFile up to date for a deploy of version over there.
+func noteHighest(env *core.Env, version, there string) error {
+	was := highestVersion(env)
+	highest := was
+	for _, v := range []string{there, version} {
+		if _, dotted := core.DottedVersion(v); dotted && (highest == "" || core.NewerRelease(v, highest)) {
+			highest = v
+		}
+	}
+	if highest == was {
+		return nil
+	}
+	return core.AtomicWrite(env.SharePath(highestFile), []byte(highest+"\n"), 0o666)
+}
+
 // release is an unpacked release archive.
 type release struct{ dir, version string }
 
@@ -251,12 +276,14 @@ func deployOver(env *core.Env, rel release, w io.Writer, over func(there string)
 	}
 	step("skill", "%s", skillTo)
 
-	versionFile := filepath.Join(bin, "VERSION")
-	old, _ := core.ReadFile(versionFile)
-	if err := core.AtomicWrite(versionFile, version, 0o666); err != nil {
+	was := shareVersion(env)
+	if err := noteHighest(env, rel.version, was); err != nil {
 		return err
 	}
-	if was := strings.TrimSpace(string(old)); was != "" && was != rel.version {
+	if err := core.AtomicWrite(filepath.Join(bin, "VERSION"), version, 0o666); err != nil {
+		return err
+	}
+	if was != "" && was != rel.version {
 		step("version", "%s, before that %s", rel.version, was)
 	} else {
 		step("version", "%s", rel.version)

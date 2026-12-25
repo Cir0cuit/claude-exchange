@@ -240,6 +240,16 @@ func TestOfferPackageAfterGoingBack(t *testing.T) {
 	if OfferPackage(env); shareVersion(env) != "3.1.1" {
 		t.Error("the next release does not go out")
 	}
+	// A host that was off meanwhile and never saw 3.1.1 does not undo it either.
+	// The exchange can have got 3.1.1 from a version that kept no such note.
+	must(t, os.Remove(env.SharePath(highestFile)))
+	must(t, Deploy(env, newRelease(t, "3.0.0"), &bytes.Buffer{}))
+	two := *env
+	two.StateDir = filepath.Join(t.TempDir(), "state")
+	rememberPackage(two.StateDir, newPackage(t, filepath.Join(t.TempDir(), "venv"), "python3.13", "3.1.1"))
+	if line := OfferPackage(&two); line != "" || shareVersion(env) != "3.0.0" {
+		t.Errorf("another host brings the package back: %q", line)
+	}
 	// Another exchange has its own history.
 	other := filepath.Join(t.TempDir(), "other")
 	writeFile(t, filepath.Join(other, "bin", "VERSION"), "3.0.0\n")

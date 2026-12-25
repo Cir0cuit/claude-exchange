@@ -40,10 +40,6 @@ const (
 type packageState struct {
 	// Folders are the release folders of the packages on this computer.
 	Folders []string `json:"folders"`
-	// Seen is the highest version that this host saw on the exchange in SeenOn.
-	// An exchange with a lower one went back to it because the user wanted that.
-	Seen   string `json:"seen,omitempty"`
-	SeenOn string `json:"seen_on,omitempty"`
 	// Problem is why the package could not be put on the exchange.
 	Problem *packageProblem `json:"problem,omitempty"`
 }
@@ -209,9 +205,10 @@ func shareVersion(env *core.Env) string {
 }
 
 // wentBack reports whether the exchange had version, or a later one, before it
-// got the one that it has now.
-func (st packageState) wentBack(env *core.Env, version string) bool {
-	return st.Seen != "" && st.SeenOn == env.ShareRoot && !core.NewerRelease(version, st.Seen)
+// got the one that it has now. Then the user went back on purpose.
+func wentBack(env *core.Env, version string) bool {
+	highest := highestVersion(env)
+	return core.NewerRelease(highest, shareVersion(env)) && !core.NewerRelease(version, highest)
 }
 
 var (
@@ -240,13 +237,10 @@ func offerPackage(env *core.Env) string {
 	if len(st.Folders) == 0 {
 		return ""
 	}
-	there := shareVersion(env)
 	pkg, ok := st.newest()
-	offer := ok && core.NewerRelease(pkg.version, there) && !st.wentBack(env, pkg.version)
-	_, dotted := core.DottedVersion(there)
-	news := dotted && (st.SeenOn != env.ShareRoot || core.NewerRelease(there, st.Seen))
+	offer := ok && core.NewerRelease(pkg.version, shareVersion(env)) && !wentBack(env, pkg.version)
 	staged := filepath.Join(env.StateDir, packageStaged) // there now: its sync was stopped
-	if !offer && !news && st.Problem == nil && !core.Exists(staged) {
+	if !offer && st.Problem == nil && !core.Exists(staged) {
 		return ""
 	}
 	unlock, err := core.Lock(env.StateDir, packageLock)
@@ -256,9 +250,6 @@ func offerPackage(env *core.Env) string {
 	defer unlock()
 	defer os.RemoveAll(staged)
 	st = readPackages(env.StateDir)
-	if news {
-		st.Seen, st.SeenOn = there, env.ShareRoot
-	}
 	line := ""
 	if offer {
 		err = offerRelease(env, pkg, staged)
@@ -276,7 +267,7 @@ func offerPackage(env *core.Env) string {
 		st.Problem = &p
 		line = "The package of claude-exchange " + pkg.version + " on this computer was not put on the exchange: " + p.Text + ". The next sync tries again."
 	default:
-		st.Seen, st.SeenOn, st.Problem = pkg.version, env.ShareRoot, nil
+		st.Problem = nil
 		line = "Put claude-exchange " + pkg.version + " on the exchange, from the package on this computer; every host updates itself."
 	}
 	_ = st.save(env.StateDir)
@@ -302,7 +293,9 @@ func offerRelease(env *core.Env, pkg localPackage, staged string) error {
 	if err != nil {
 		return fmt.Errorf("%w: a program, the skill or VERSION is not in it. If no upgrade is running right now, install the package again", errIncomplete)
 	}
-	return deployOver(env, rel, io.Discard, func(there string) bool { return core.NewerRelease(rel.version, there) })
+	return deployOver(env, rel, io.Discard, func(there string) bool {
+		return core.NewerRelease(rel.version, there) && !wentBack(env, rel.version)
+	})
 }
 
 // stagePackage copies the release in pkg to the folder to. Every file must have
@@ -396,7 +389,7 @@ func PackageStatus(env *core.Env) (text string, fine bool) {
 	case !core.NewerRelease(pkg.version, there):
 	case !env.Config.UpdatesItself():
 		text += "; the exchange has " + there + ". self_update is off, so no sync puts the package there; claude-exchange deploy does"
-	case st.wentBack(env, pkg.version):
+	case wentBack(env, pkg.version):
 		text += "; the exchange went back to " + there + ", so no sync puts the package there again; claude-exchange deploy does"
 	case st.Problem != nil && st.Problem.Version == pkg.version:
 		return text + "; it was not put on the exchange: " + st.Problem.Text + ". The next sync tries again", false
@@ -421,7 +414,7 @@ func packageNews(env *core.Env, source string) string {
 	if st.save(env.StateDir) != nil {
 		return "" // it would be said at every start
 	}
-	return core.Truncate(oneLine(fmt.Sprintf("[claude-exchange] The package of claude-exchange %s on this computer could not be put on the exchange, so the hosts do not get this version; tell the user once. %s.",
+	return core.Truncate(oneLine(fmt.Sprintf("[claude-exchange] The package of claude-exchange %s on this computer could not be put on the exchange, so the hosts do not get this version; tell the user once: %s.",
 		p.Version, p.Text)), 1000)
 }
 
