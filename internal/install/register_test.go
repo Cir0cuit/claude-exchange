@@ -163,6 +163,49 @@ func TestSwitchServerStopped(t *testing.T) {
 	}
 }
 
+// An entry under another name that runs an earlier unpacked release is switched
+// too, whatever stops the first try. One that runs a later program, one that is
+// gone or something else stays.
+func TestSwitchOtherServers(t *testing.T) {
+	dl := t.TempDir()
+	older, later := filepath.Join(dl, "claude-exchange-linux-amd64"), filepath.Join(dl, "new", "claude-exchange-linux-amd64")
+	writeFile(t, older, "claude-exchange 1.3.9")
+	writeFile(t, later, "claude-exchange 1.4.1-dev.202612251900")
+	file := func(second string) string {
+		return servers(`"claude-exchange":` + entry("LOCAL") + `,"exchange2":` + entry(second) + `,"dev":` + entry(later) + `,"gone":` + entry(goneCopy) + `,"other":` + mailServer)
+	}
+	for stopAt := 0; stopAt <= 4; stopAt++ {
+		h := handHost(t, "linux", entry(goneCopy))
+		text := strings.ReplaceAll(file(older), "LOCAL", filepath.ToSlash(h.env.LocalBin))
+		writeFile(t, h.claudeJSON, text)
+		h.calls, h.stopAt = nil, stopAt
+		line, stopped := h.repair()
+		if stopped != (stopAt > 0) {
+			t.Fatalf("stopped at %d: %v", stopAt, stopped)
+		}
+		if h.stopAt = 0; stopped {
+			line, _ = h.repair()
+		}
+		list, err := readServers(h.claudeJSON)
+		must(t, err)
+		def := list.Object("exchange2")
+		if !strings.Contains(line, `the MCP server "exchange2"`) || !samePath(def.String("command"), h.env.LocalBin) || def.Object("env").String("A") != "b" || fileExists(filepath.Join(h.stateDir, switchFile)) {
+			t.Errorf("stopped at %d: %q\n%s", stopAt, line, h.read(h.claudeJSON))
+		}
+		for _, name := range []string{"dev", "gone", "other", mcpName} {
+			if before, err := readServers(h.claudeJSON); err != nil || before.Object(name) == nil {
+				t.Errorf("%s is gone", name)
+			}
+		}
+		if got := list.Object("dev").String("command"); got != later {
+			t.Errorf("a later program was switched to %s", got)
+		}
+		if line, _ := h.repair(); line != "" {
+			t.Errorf("the next sync: %s", line)
+		}
+	}
+}
+
 // The former entry and one that the user registered: the variables of both
 // stay.
 func TestMigrateBesideHandEntry(t *testing.T) {

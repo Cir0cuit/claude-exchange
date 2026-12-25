@@ -146,6 +146,9 @@ func Server(def *ojson.Object, known ...string) bool {
 // alone is not among them: other programs are called that.
 var copyName = regexp.MustCompile(`(?i)^(?:claude-exchangew?|(?:claude-exchangew?|cxw?)-(?:linux|windows)-(?:amd64|arm64))$`)
 
+// unpackedName matches those of a release.
+var unpackedName = regexp.MustCompile(`(?i)-(?:linux|windows)-(?:amd64|arm64)$`)
+
 // packageSpec matches our Python package as uvx and pipx take it, with or
 // without a version.
 var packageSpec = regexp.MustCompile(`(?i)^claude[-_]exchange(?:(?:@|[=~<>!]=|[<>])[\w.*+!-]+)?$`)
@@ -178,6 +181,13 @@ func Copy(def *ojson.Object) bool {
 		return slices.Equal(args, []string{"mcp"})
 	}
 	return packageRuns(strings.ToLower(name), args)
+}
+
+// Unpacked reports whether def is a Copy that starts the program of an unpacked
+// release, whose file name says the platform. No other program is called that,
+// so it counts under any name.
+func Unpacked(def *ojson.Object) bool {
+	return unpackedName.MatchString(baseName(def.String("command"))) && Copy(def)
 }
 
 // baseName is the file name of a program without .exe.

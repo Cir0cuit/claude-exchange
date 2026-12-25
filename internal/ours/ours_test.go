@@ -1,6 +1,7 @@
 package ours
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/Cir0cuit/claude-exchange/internal/core/ojson"
@@ -126,6 +127,9 @@ func TestEntry(t *testing.T) {
 		}
 		if got := Entry(Name, def); got != want {
 			t.Errorf("Entry(%s) = %v", text, got)
+		}
+		if got := Unpacked(def); got != (want && strings.Contains(strings.ToLower(def.String("command")), "-amd64") || want && strings.Contains(def.String("command"), "-arm64")) {
+			t.Errorf("Unpacked(%s) = %v", text, got)
 		}
 		if Entry(FormerName, def) || Entry("other", def) {
 			t.Errorf("%s counts under another name", text)

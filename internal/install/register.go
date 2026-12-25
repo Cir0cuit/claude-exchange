@@ -1,6 +1,7 @@
 package install
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +31,7 @@ const switchAgain = 24 * time.Hour
 
 // serverSwitch is <state dir>/mcp-entry.json.
 type serverSwitch struct {
+	Name   string          `json:"name,omitempty"`  // of the entry, "" for mcpName
 	Entry  json.RawMessage `json:"entry,omitempty"` // to register, when none is there
 	Failed time.Time       `json:"failed,omitzero"`
 }
@@ -53,11 +55,11 @@ func (s serverSwitch) save(env *core.Env) error {
 
 func dropSwitch(env *core.Env) { _ = os.Remove(filepath.Join(env.StateDir, switchFile)) }
 
-// entry is the entry that a switch removed and did not register again, for the
-// installed program; nil for none.
-func (s serverSwitch) entry(env *core.Env) *ojson.Object {
+// entry is the entry name that a switch removed and did not register again, for
+// the installed program; nil for none.
+func (s serverSwitch) entry(env *core.Env, name string) *ojson.Object {
 	def, err := ojson.ParseObject(s.Entry)
-	if err != nil || !ours.Entry(mcpName, def, env.Programs()...) {
+	if err != nil || cmp.Or(s.Name, mcpName) != name || !ours.Entry(mcpName, def, env.Programs()...) {
 		return nil
 	}
 	return presentEntry(def, env.LocalBin)
@@ -101,9 +103,11 @@ func addVars(def, old *ojson.Object) {
 	def.Set("env", all)
 }
 
-// mcpAddEntryArgs are the arguments of claude that register def as our server.
-func mcpAddEntryArgs(def *ojson.Object) []string {
+// mcpAddEntryArgs are the arguments of claude that register def as the server
+// name.
+func mcpAddEntryArgs(name string, def *ojson.Object) []string {
 	args := mcpAddArgs("")
+	args[len(args)-2] = name
 	text, _ := ojson.MarshalCompact(def)
 	args[len(args)-1] = string(text)
 	return args
@@ -115,22 +119,22 @@ func withoutEntry(err error, args []string) error {
 	return errors.New(strings.ReplaceAll(err.Error(), args[len(args)-1], "…"))
 }
 
-// putServer registers def as our server in the .claude.json path, in place of
+// putServer registers def as the server name in the .claude.json path, in place of
 // the entry old (nil: there is none). add-json replaces nothing, so old goes
 // first. It comes back when def cannot be registered, and a run that is
 // stopped in between leaves def in switchFile.
-func (in *installer) putServer(claude, path string, old, def *ojson.Object) error {
+func (in *installer) putServer(claude, path, name string, old, def *ojson.Object) error {
 	run := in.claudeRunner()
 	registered := func() (*ojson.Object, error) {
 		servers, err := readServers(path)
-		return servers.Object(mcpName), err
+		return servers.Object(name), err
 	}
-	add := mcpAddEntryArgs(def)
+	add := mcpAddEntryArgs(name, def)
 	if old != nil {
-		if err := (serverSwitch{Entry: json.RawMessage(add[len(add)-1])}).save(in.env); err != nil {
+		if err := (serverSwitch{Name: name, Entry: json.RawMessage(add[len(add)-1])}).save(in.env); err != nil {
 			return err
 		}
-		if _, err := run(claude, mcpRemoveArgs(mcpName)...); err != nil {
+		if _, err := run(claude, mcpRemoveArgs(name)...); err != nil {
 			if now, rerr := registered(); rerr == nil && now != nil {
 				dropSwitch(in.env)
 			}
@@ -155,7 +159,7 @@ func (in *installer) putServer(claude, path string, old, def *ojson.Object) erro
 	}
 	if old != nil && rerr == nil {
 		if now == nil {
-			_, _ = run(claude, mcpAddEntryArgs(old)...)
+			_, _ = run(claude, mcpAddEntryArgs(name, old)...)
 			now, rerr = registered()
 		}
 		if rerr == nil && now != nil {
@@ -191,7 +195,7 @@ func (in *installer) switchServer(claude string, servers *ojson.Object) bool {
 		in.step("mcp", "would switch server %q from %s to %s", mcpName, from, in.env.LocalBin)
 		return true
 	}
-	if err := in.putServer(claude, claudeCLIJSON(in.env), old, presentEntry(old, in.env.LocalBin)); err != nil {
+	if err := in.putServer(claude, claudeCLIJSON(in.env), mcpName, old, presentEntry(old, in.env.LocalBin)); err != nil {
 		in.fail("mcp", fmt.Errorf("server %q could not be switched from %s to %s: %v; run claude-exchange install again", mcpName, from, in.env.LocalBin, err))
 		return false
 	}
@@ -207,7 +211,8 @@ func (in *installer) switchServer(claude string, servers *ojson.Object) bool {
 // another copy of it, and ends a switch that was stopped half way. Like Migrate
 // it uses the claude command and is called by claude-exchange sync only. A host
 // with "self_update": false keeps its entry. It returns lines for the report of
-// the sync.
+// the sync. An entry under another name that runs an earlier unpacked release is
+// switched too.
 func RepairServer(env *core.Env) []string {
 	exe, err := os.Executable()
 	if err != nil {
@@ -222,6 +227,11 @@ func (in *installer) repairServer() []string {
 	if !installed || !isFile(env.LocalBin) || !env.Config.UpdatesItself() {
 		return nil
 	}
+	return append(in.repairOwnServer(), in.repairOtherServers()...)
+}
+
+func (in *installer) repairOwnServer() []string {
+	env := in.env
 	path := claudeCLIJSON(env)
 	look := func() (old, def *ojson.Object) {
 		servers, err := readServers(path)
@@ -231,14 +241,14 @@ func (in *installer) repairServer() []string {
 		s := readSwitch(env)
 		switch state, current := serverState(servers, mcpName, env); {
 		case state == absent:
-			return nil, s.entry(env)
+			return nil, s.entry(env, mcpName)
 		case state == mine && !current:
 			if since := env.Now().Sub(s.Failed); since >= 0 && since < switchAgain {
 				return nil, nil
 			}
 			old = servers.Object(mcpName)
 			return old, presentEntry(old, env.LocalBin)
-		case len(s.Entry) > 0:
+		case s.entry(env, mcpName) != nil:
 			dropSwitch(env) // the user registered one meanwhile
 		}
 		return nil, nil
@@ -259,7 +269,7 @@ func (in *installer) repairServer() []string {
 	if def == nil {
 		return nil
 	}
-	if err := in.putServer(claude, path, old, def); err != nil {
+	if err := in.putServer(claude, path, mcpName, old, def); err != nil {
 		if s := readSwitch(env); len(s.Entry) == 0 {
 			_ = serverSwitch{Failed: env.Now().UTC()}.save(env)
 		}
@@ -269,6 +279,68 @@ func (in *installer) repairServer() []string {
 		return []string{fmt.Sprintf("Registered the MCP server %q again; a switch to the installed program had stopped half way.", mcpName)}
 	}
 	return []string{fmt.Sprintf("Switched the MCP server %q from %s to %s; new sessions use it.", mcpName, runsWhat(old), env.LocalBin)}
+}
+
+// repairOtherServers switches the entries under other names that run the program
+// of an earlier unpacked release to the installed one. An entry whose program is
+// gone, is a later one or a development build after this release stays, and
+// doctor names it.
+func (in *installer) repairOtherServers() (lines []string) {
+	env, path := in.env, claudeCLIJSON(in.env)
+	look := func() (names []string, servers *ojson.Object) {
+		servers, err := readServers(path)
+		if err != nil {
+			return nil, nil
+		}
+		s := readSwitch(env)
+		if since := env.Now().Sub(s.Failed); since >= 0 && since < switchAgain {
+			return nil, nil
+		}
+		if s.Name != "" && !servers.Has(s.Name) && s.entry(env, s.Name) != nil {
+			names = append(names, s.Name)
+		}
+		for _, name := range servers.Keys() {
+			if name != mcpName && ours.Unpacked(servers.Object(name)) {
+				names = append(names, name)
+			}
+		}
+		return names, servers
+	}
+	if names, _ := look(); len(names) == 0 {
+		return nil
+	}
+	claude, version := findClaude(env.Home), versionOf(in.run, env.LocalBin)
+	if claude == "" {
+		return nil
+	}
+	unlock, err := core.Lock(env.StateDir, namesLock)
+	if err != nil {
+		return nil // another sync is at it
+	}
+	defer unlock()
+	names, servers := look()
+	for _, name := range names {
+		old, was := servers.Object(name), ""
+		def := readSwitch(env).entry(env, name) // a switch had stopped half way
+		if old != nil {
+			if was = versionOf(in.run, old.String("command")); !core.NewerRelease(version, was) {
+				continue
+			}
+			def = presentEntry(old, env.LocalBin)
+		}
+		if err := in.putServer(claude, path, name, old, def); err != nil {
+			if s := readSwitch(env); len(s.Entry) == 0 {
+				_ = serverSwitch{Failed: env.Now().UTC()}.save(env)
+			}
+			return append(lines, fmt.Sprintf("The MCP server %q could not be switched to %s: %v.", core.NoControls(name), env.LocalBin, err))
+		}
+		if old == nil {
+			lines = append(lines, fmt.Sprintf("Registered the MCP server %q again; a switch to the installed program had stopped half way.", core.NoControls(name)))
+		} else {
+			lines = append(lines, fmt.Sprintf("Switched the MCP server %q from %s (version %s) to %s; new sessions use it.", core.NoControls(name), runsWhat(old), was, env.LocalBin))
+		}
+	}
+	return lines
 }
 
 // doctorRegistration checks the MCP entries for our program in .claude.json.

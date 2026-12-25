@@ -538,7 +538,7 @@ func (m *mover) replaceServer(path string, servers *ojson.Object) bool {
 	old := servers.Object(mcpName)
 	def := presentEntry(servers.Object(formerMCPName), m.env.LocalBin)
 	addVars(def, old)
-	add := mcpAddEntryArgs(def)
+	add := mcpAddEntryArgs(mcpName, def)
 	state, current := serverState(servers, mcpName, m.env)
 	claude := findClaude(m.env.Home)
 	switch {
@@ -554,7 +554,7 @@ func (m *mover) replaceServer(path string, servers *ojson.Object) bool {
 		return false
 	}
 	if !current {
-		if err := m.putServer(claude, path, old, def); err != nil {
+		if err := m.putServer(claude, path, mcpName, old, def); err != nil {
 			m.keep("the MCP server: %v; run it by hand: %s", err, m.manualAdd(add))
 			return false
 		}

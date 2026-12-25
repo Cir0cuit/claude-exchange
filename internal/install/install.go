@@ -582,15 +582,17 @@ func (in *installer) registerMCP() {
 		return
 	}
 	add := mcpAddArgs(in.env.LocalBin)
-	kept := readSwitch(in.env).entry(in.env)
+	kept := readSwitch(in.env).entry(in.env, mcpName)
 	if kept != nil { // a switch was stopped half way
-		add = mcpAddEntryArgs(kept)
+		add = mcpAddEntryArgs(mcpName, kept)
 	}
 	if _, err := in.claudeRunner()(claude, add...); err != nil {
 		in.fail("mcp", fmt.Errorf("%v; run it by hand: %s", withoutEntry(err, add), manual))
 		return
 	}
-	dropSwitch(in.env)
+	if s := readSwitch(in.env); s.Name == "" || s.Name == mcpName {
+		dropSwitch(in.env)
+	}
 	msg := fmt.Sprintf("registered server %q at user scope", mcpName)
 	if note := claudeJSONMismatch(in.env); note != "" {
 		msg += "; note: " + note
