@@ -1,7 +1,9 @@
 package install
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -70,4 +72,44 @@ func fakeMounts(t *testing.T, mounts, fstab string) {
 	mountsFile, fstabFile = filepath.Join(dir, "mounts"), filepath.Join(dir, "fstab")
 	writeFile(t, mountsFile, "/dev/sda1 / ext4 rw 0 0\n"+mounts)
 	writeFile(t, fstabFile, fstab)
+}
+
+// An update brings the new descriptions of the units and leaves a unit that
+// the user changed, or that is not ours, alone.
+func TestRefreshUnits(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("systemd units")
+	}
+	te := newTestEnv(t)
+	env := te.load(t)
+	dir := systemdUnitDir(env)
+	units := systemdUnits(env.LocalBin)
+	earlier := func(name string) string {
+		return strings.Replace(units[name], "Description=claude-exchange: ", "Description=claude-exchange: earlier, ", 1)
+	}
+	edited := strings.Replace(earlier(unitFinal), "TimeoutStopSec=60", "TimeoutStopSec=20", 1)
+	f := newFakeRunner()
+	for _, name := range unitOrder {
+		writeFile(t, filepath.Join(dir, name), earlier(name))
+	}
+	if got := refreshUnits(env, f.run); len(got) != 1 || f.called("systemctl --user daemon-reload") != 1 {
+		t.Errorf("lines %q, calls %q", got, f.calls)
+	}
+	for _, name := range unitOrder {
+		if got := readFile(t, filepath.Join(dir, name)); got != units[name] {
+			t.Errorf("%s:\n%s", name, got)
+		}
+	}
+	if got := refreshUnits(env, f.run); got != nil || len(f.calls) != 1 {
+		t.Errorf("a second time: %q, %q", got, f.calls)
+	}
+	writeFile(t, filepath.Join(dir, unitFinal), edited)
+	must(t, os.Remove(filepath.Join(dir, unitTimer)))
+	writeFile(t, filepath.Join(dir, unitSync), strings.Replace(earlier(unitSync), env.LocalBin, "/usr/bin/other", 1))
+	if got := refreshUnits(env, f.run); got != nil || readFile(t, filepath.Join(dir, unitFinal)) != edited {
+		t.Errorf("a changed unit: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, unitTimer)); err == nil {
+		t.Error("a unit that the user removed is back")
+	}
 }

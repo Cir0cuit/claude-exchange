@@ -24,7 +24,8 @@ type syncMode struct {
 	// it: what this host just mirrored may have come too late for that one.
 	again    time.Duration
 	progress func(string)
-	// migrate moves a host from the names before 1.4.0 (install.Migrate).
+	// migrate moves a host from the names before 1.4.0 (install.Migrate) and
+	// brings its systemd units up to date (install.RefreshUnits).
 	migrate bool
 }
 
@@ -35,7 +36,7 @@ var toolSync = syncMode{limit: 10 * time.Minute, again: 30 * time.Second}
 const (
 	// syncWait bounds how long "claude-exchange sync --wait" waits for a running sync.
 	syncWait = 40 * time.Second
-	// lastSyncTime and lastSyncServer bound the sync at logout: systemd stops
+	// lastSyncTime and lastSyncServer bound the last sync: systemd stops
 	// it after 60 seconds, and giving back the locks needs some of them.
 	lastSyncTime   = 46 * time.Second
 	lastSyncServer = 40 * time.Second
@@ -115,7 +116,7 @@ func syncNow(env *core.Env, a args, mode syncMode) (string, error) {
 		fmt.Fprintf(&b, "Self-update from the exchange failed: %v\n", err)
 	}
 	if mode.migrate {
-		for _, l := range install.Migrate(env) {
+		for _, l := range append(install.Migrate(env), install.RefreshUnits(env)...) {
 			b.WriteString(l + "\n")
 		}
 	}

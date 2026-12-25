@@ -41,8 +41,8 @@ func systemdQuote(path string) string {
 // systemdUnits returns the three unit files (name → content) of DESIGN §10.
 func systemdUnits(localBin string) map[string]string {
 	cmd := systemdQuote(localBin) + " sync --quiet"
-	// At logout a sync started by the SessionEnd hook may still hold the
-	// lock; the final sync waits for it instead of giving up at once.
+	// A sync started by the SessionEnd hook may still hold the lock; the
+	// final sync waits for it instead of giving up at once.
 	final := cmd + " --wait"
 	return map[string]string{
 		unitSync: `[Unit]
@@ -66,7 +66,7 @@ AccuracySec=1min
 WantedBy=timers.target
 `,
 		unitFinal: `[Unit]
-Description=claude-exchange: last sync at logout and shutdown
+Description=claude-exchange: last sync at shutdown, and at logout unless lingering is on
 
 [Service]
 Type=oneshot

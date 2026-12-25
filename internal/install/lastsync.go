@@ -155,3 +155,36 @@ func withOrder(line string, fields []string, device string, uid int) string {
 	}
 	return line[:at] + strings.Replace(line[at:], fields[3], opts, 1)
 }
+
+// RefreshUnits brings the descriptions in our systemd units up to date after
+// an update of the program; only install writes the rest of them. It returns
+// lines for the report of the sync.
+func RefreshUnits(env *core.Env) []string {
+	exe, err := os.Executable()
+	if err != nil || !isSameFile(exe, env.LocalBin) || !env.Config.UpdatesItself() {
+		return nil
+	}
+	return refreshUnits(env, ExecRunner)
+}
+
+func refreshUnits(env *core.Env, run Runner) []string {
+	dir, changed := systemdUnitDir(env), false
+	for name, want := range systemdUnits(env.LocalBin) {
+		path := filepath.Join(dir, name)
+		old, err := os.ReadFile(path)
+		if err != nil || string(old) == want || !sameUnit(string(old), want) || unitState(path, env) != mine {
+			continue
+		}
+		if err := core.AtomicWrite(path, []byte(want), 0o644); err != nil {
+			return []string{fmt.Sprintf("The systemd units could not be brought up to date: %v", err)}
+		}
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	if _, err := run("systemctl", "--user", "daemon-reload"); err != nil {
+		return []string{fmt.Sprintf("Updated the systemd units; systemd reads them at the next login: %v", err)}
+	}
+	return []string{"Updated the descriptions of the systemd units."}
+}
