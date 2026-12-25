@@ -15,7 +15,7 @@ tools.
 [![Platforms: Linux x86-64 and ARM64, Windows x86-64](https://img.shields.io/badge/platforms-Linux%20%7C%20Linux%20ARM64%20%7C%20Windows-lightgrey)](https://github.com/Cir0cuit/claude-exchange#install)
 [![Server sync over SSH with rsync or scp](https://img.shields.io/badge/server%20sync-rsync%20%7C%20scp-orange)](https://github.com/Cir0cuit/claude-exchange/blob/main/docs/SETUPS.md)
 [![Latest release](https://img.shields.io/github/v/release/Cir0cuit/claude-exchange)](https://github.com/Cir0cuit/claude-exchange/releases)
-[![Version on PyPI](https://img.shields.io/pypi/v/claude-exchange?logo=pypi&logoColor=white)](https://pypi.org/project/claude-exchange/)
+[![Version on PyPI](https://img.shields.io/pypi/v/claude-exchange?label=PyPI&logo=pypi&logoColor=white)](https://pypi.org/project/claude-exchange/)
 [![Build status](https://img.shields.io/github/actions/workflow/status/Cir0cuit/claude-exchange/ci.yml?branch=main&event=push&label=build&logo=github&logoColor=white)](https://github.com/Cir0cuit/claude-exchange/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/Cir0cuit/claude-exchange/blob/main/LICENSE)
 
