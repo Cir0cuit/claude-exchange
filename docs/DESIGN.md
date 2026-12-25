@@ -1441,14 +1441,16 @@ with its result:
    With a server that this folder was never synced with, `remote.Fetch` runs
    before the name is chosen, in the foreground with progress lines: the names
    in use are on the server. When it fails, the install stops and has written
-   no config. Later installs do not need the server for this step. `--remote`
-   and `--method` go into `config.json`; without them its `remote` stays. A
-   folder that was never synced with the configured server is refused unless
-   `--remote` is given with it: two exchanges would become one. `--remote none`
-   ends the use of the server: `remote` goes from the config, the exchange
-   stays where it is on this side, also when that is the local copy (its path
-   becomes `share_root`), and nothing is deleted anywhere. When another host
-   syncs the folder with a server, the install names the command for that.
+   no config; when only parts of the server cannot be read it goes on, and ends
+   with a problem (§12). Later installs do not need the server for this step.
+   `--remote` and `--method` go into `config.json`; without them its `remote`
+   stays. A folder that was never synced with the configured server is refused
+   unless `--remote` is given with it: two exchanges would become one.
+   `--remote none` ends the use of the server: `remote` goes from the config,
+   the exchange stays where it is on this side, also when that is the local
+   copy (its path becomes `share_root`), and nothing is deleted anywhere. When
+   another host syncs the folder with a server, the install names the command
+   for that.
 2. Write config; copy the binary to the local bin (Windows: also
    `claude-exchangew.exe`); copy `skill/claude-exchange` to `<claude
    dir>/skills/claude-exchange`. The skill is also embedded in the program, for
@@ -1693,7 +1695,9 @@ without a mirror run); the other computers fetch it with their next sync and
 update themselves in the same run. A server keeps the higher version, and the
 next sync would bring that back. So a deploy asks the server first and refuses
 an older release or a development build; older code goes out under a higher
-number.
+number. So does a changed build of a version that the server has already: it is
+not sent. When the server did not get the program, or the deploy was
+interrupted, the command ends with an error after the folder part.
 
 **Release** (`build.sh [VERSION]`): builds the folder `dist/claude-exchange`
 with the four programs, `skill/claude-exchange/`, `INSTALL.md`, `README.md`,
@@ -1780,13 +1784,33 @@ and never `Late`: the script on the server tells a step that found another
 version (`no`) from one that failed (`cannot`), and a message of rsync about a
 file that is gone counts apart from its other ones. The other files go on. After
 such a message the files in the staging folder are compared by checksum, because
-a broken sync can have left older ones there. `init` and `install` end with a
-problem when something of this host waits. A sync that is stopped, or whose time is over, is an
+a broken sync can have left older ones there; for the same reason rsync does not
+go by size and time in that folder (`--ignore-times`). A server without a program
+for checksums gets the files once more into an empty staging folder, and those
+that are there then with the right size and time have arrived. scp does not say
+which files arrived, so files that cannot be opened are left out before it
+starts; when it fails all the same, the files are read to their end first, the bad
+ones are left out, and only a second run without an error counts. `init` and
+`install` end with a problem when something of this host waits. A sync that is stopped, or whose time is over, is an
 error also when that happens between two commands. What cannot be read on the
 server, and a list that lacks its end, is an error and never an empty plan. The
 state is `unfinished` until one sync did everything; `claude-exchange install`
-fetches again until then. A deploy counts as sent only when the server has the
-same files: of two builds of one version none is sent.
+fetches again until then. Versions up to 1.4.3 do not write `"unfinished": false`,
+and a state without the word tells by its content: it is unfinished without a
+`token`, with a fetched host that has no id and no `host.json` here, or without a
+mirror that was sent from this folder. An install that still has to choose its
+name also fetches when the server has a host that is not in the folder. A deploy
+counts as sent only when the server has the same files: of two builds of one
+version none is sent, and a server without a program for checksums cannot tell.
+`claude-exchange deploy` ends with an error when the server did not get the
+program, after the folder part.
+
+**A part that cannot be read** (a file, a shared folder or a host on the server)
+does not stop a host that joins. `Fetch` returns the error with `Result.Partial`,
+the setup goes on and ends with a problem that says what to do. A host that was
+not fetched gets the file `hosts/<host>/.cx-taken` here, which is never sent, so
+its name counts as taken; a later sync removes it. Only when the folder `hosts`
+itself cannot be read the install ends there, because no name is safe then.
 
 **Order of a sync.** Probe; own mirror back when it is lost or older here; mirror
 run; plan; shared areas and program under the server lock; host mirrors, the own
