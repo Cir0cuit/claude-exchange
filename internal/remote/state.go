@@ -26,8 +26,9 @@ type state struct {
 	// Client tells this folder from other folders that sync with the server.
 	Client string `json:"client"`
 	// Unfinished is true until a sync of this folder with the server did
-	// everything for the first time.
-	Unfinished bool `json:"unfinished,omitempty"`
+	// everything for the first time. Up to 1.4.2 nothing says it, and 1.4.3
+	// writes only true; see broken.
+	Unfinished *bool `json:"unfinished,omitempty"`
 	// Token is the last entry of the server's change list that this side has
 	// seen. When the server does not know it any more, the server went back
 	// in time and Files says nothing about it.
@@ -76,9 +77,6 @@ func loadState(env *core.Env) (*state, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("cannot read %s: %w", path, err)
 	}
-	if s.saved == nil {
-		s.Unfinished = true
-	}
 	if s.Files == nil {
 		s.Files = map[string][3]int64{}
 	}
@@ -109,7 +107,35 @@ func loadState(env *core.Env) (*state, error) {
 			return nil, err
 		}
 	}
+	s.setUnfinished(s.unfinished(env.ShareRoot))
 	return s, nil
+}
+
+func (s *state) setUnfinished(is bool) { s.Unfinished = &is }
+
+// unfinished reports whether the exchange at root lacks its first whole sync. A
+// state that does not say it is one of an earlier version, and tells by what is
+// in it: a sync has a token as soon as it knows the shared files, a mirror that
+// was fetched has an id or at least its host.json here, and after the first
+// sync a host that uses the folder has sent its own mirror.
+func (s *state) unfinished(root string) bool {
+	if s.Unfinished != nil {
+		return *s.Unfinished
+	}
+	if s.Token == "" {
+		return true
+	}
+	sent := false
+	for name, h := range s.Hosts {
+		if h == nil {
+			continue
+		}
+		if m, _, _ := readMirror(root, name); h.Fetched && h.ID == "" && !m.complete() {
+			return true
+		}
+		sent = sent || !h.Fetched
+	}
+	return !sent
 }
 
 // Unfinished reports whether the exchange at root still lacks its first whole
@@ -117,7 +143,7 @@ func loadState(env *core.Env) (*state, error) {
 func Unfinished(root string, t core.Target) bool {
 	var s state
 	data, err := core.ReadFile(core.RemoteStatePath(root, t))
-	return err != nil || json.Unmarshal(data, &s) != nil || s.Target != t.String() || s.Unfinished
+	return err != nil || json.Unmarshal(data, &s) != nil || s.Target != t.String() || s.unfinished(root)
 }
 
 // save writes the state when it changed.

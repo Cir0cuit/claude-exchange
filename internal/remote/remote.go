@@ -643,7 +643,7 @@ func (r *session) complete(ctx context.Context, v *seen, errs []error) error {
 		errs = append(errs, err)
 	}
 	if joinErrors(errs...) == nil && r.res.Held == "" && len(r.res.Late) == 0 {
-		r.st.Unfinished = false
+		r.st.setUnfinished(false)
 	}
 	r.done = true
 	return joinErrors(append(errs, r.saveState())...)

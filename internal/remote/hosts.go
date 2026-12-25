@@ -16,7 +16,11 @@ import (
 
 // localMirror reads the head of hosts/<host>/ here.
 func (r *session) localMirror(host string) (m Mirror, idLine string, info []byte) {
-	dir := r.path("hosts/" + host)
+	return readMirror(r.env.ShareRoot, host)
+}
+
+func readMirror(root, host string) (m Mirror, idLine string, info []byte) {
+	dir := filepath.Join(root, "hosts", host)
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return m, "", nil
 	}

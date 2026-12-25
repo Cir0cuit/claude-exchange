@@ -4,6 +4,7 @@ package remote
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -206,6 +207,9 @@ func stopAt(t *testing.T, full *fakeServer, join bool, n int, when string, end e
 	case err != nil && st.LastError == "":
 		t.Errorf("the status does not tell of %v", err)
 	}
+	if asOlder(t, b); join && len(left) > 0 && !Unfinished(two.share, b.Remote.Target) {
+		t.Errorf("an earlier version left this state and there is left %q", left)
+	}
 	if res, err := run(t.Context(), s); err != nil || res.Waiting != 0 || Unfinished(two.share, b.Remote.Target) {
 		t.Errorf("the next one: %+v, %v", res, err)
 	}
@@ -214,7 +218,33 @@ func stopAt(t *testing.T, full *fakeServer, join bool, n int, when string, end e
 	}
 	wantFile(t, two.file("bin/VERSION"), "1.5.0")
 	wantFile(t, two.file("hosts/debian/claude/projects/q/2.jsonl"), "one\n")
+	if asOlder(t, b); !join && Unfinished(two.share, b.Remote.Target) {
+		t.Error("a host that works with an earlier version counts as unfinished")
+	}
 	return cut.made
+}
+
+// asOlder makes the state file one of 1.4.2, which does not say whether the
+// first sync is done.
+func asOlder(t *testing.T, env *core.Env) {
+	t.Helper()
+	path := core.RemoteStatePath(env.ShareRoot, env.Remote.Target)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	var all map[string]any
+	if err == nil {
+		err = json.Unmarshal(data, &all)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(all, "unfinished")
+	if data, err = json.Marshal(all); err != nil {
+		t.Fatal(err)
+	}
+	write(t, path, string(data), 0)
 }
 
 // The time ends while the mirror run works: between two commands.
