@@ -206,7 +206,9 @@ func (s *realServer) sync(t *testing.T, method string) {
 }
 
 // interrupted breaks the transfer of large files again and again: the program
-// on the server dies, or this side stops. Nothing half may ever be seen.
+// on the server dies, or this side stops. Nothing half may ever be seen, and a
+// sync that reports success is complete. How far each one gets depends on the
+// speed of the computer; sync_test.go and success_test.go break every step.
 func (s *realServer) interrupted(t *testing.T, method string) {
 	one := filepath.Join(t.TempDir(), "exchange")
 	a := s.env(t, "nas", "debian", one, method)
@@ -221,16 +223,19 @@ func (s *realServer) interrupted(t *testing.T, method string) {
 	big := blob(filepath.Join(one, "inbox", "windows", "big.bin"), 48)
 	log := blob(filepath.Join(a.ClaudeDir, "projects", "big", "s.jsonl"), 48)
 	// The parts of the exchange that others see: whole files or none.
-	whole := func(when string) {
+	whole := func(when string, complete bool) {
 		t.Helper()
 		out := s.sh(`cd "$1" && find inbox hosts/debian \( -name '.cx-*' -prune \) -o -name 'big.bin' -size +0 -exec stat -c '%s' {} + -o -name s.jsonl -exec stat -c '%s' {} +; true`, s.folder)
-		for _, size := range strings.Fields(out) {
+		sizes := strings.Fields(out)
+		for _, size := range sizes {
 			if size != fmt.Sprint(48<<20) {
 				t.Errorf("%s: a file of %s bytes is visible", when, size)
 			}
 		}
+		if complete && len(sizes) != 2 {
+			t.Errorf("%s: success, but only %d of 2 files are there", when, len(sizes))
+		}
 	}
-	broke := 0
 	for i := range 4 {
 		ctx, cancel := context.WithCancel(t.Context())
 		wait := time.Duration(250+150*i) * time.Millisecond
@@ -250,41 +255,35 @@ func (s *realServer) interrupted(t *testing.T, method string) {
 		res, err := realSync(ctx, a)
 		<-stop
 		cancel()
-		if err != nil || res.Err != nil {
-			broke++
-			t.Logf("broken %d: %v, %v", i, res.Err, err)
-		}
-		whole(fmt.Sprintf("after break %d", i))
-		if err == nil && res.Err == nil {
+		complete := err == nil && res.Err == nil && len(res.Late) == 0 && res.Held == ""
+		t.Logf("break %d: complete %v; %v, %v", i, complete, res.Err, err)
+		whole(fmt.Sprintf("after break %d", i), complete)
+		if complete {
 			// Faster than the break: something new to send.
 			big = blob(filepath.Join(one, "inbox", "windows", "big.bin"), 48)
 			log = blob(filepath.Join(a.ClaudeDir, "projects", "big", "s.jsonl"), 48)
 		}
 	}
-	if broke == 0 {
-		t.Error("no transfer was broken")
-	}
 	if res, err := realSync(t.Context(), a); err != nil || res.Err != nil || res.Waiting != 0 {
 		t.Fatalf("the sync after that: %+v, %v", res, err)
 	}
-	whole("at the end")
+	whole("at the end", true)
 
 	// The same for fetching, with a host that joins.
 	two := filepath.Join(t.TempDir(), "exchange")
 	b := s.env(t, "nas", "workstation", two, method)
 	for i := range 2 {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Duration(400+300*i)*time.Millisecond)
-		_, err := Fetch(ctx, b, Options{})
+		res, err := Fetch(ctx, b, Options{})
 		cancel()
-		if err != nil {
-			t.Logf("broken fetch %d: %v", i, err)
-		}
-		if core.Exists(filepath.Join(two, "hosts/debian/.mirror-id")) != (err == nil) && err == nil {
+		t.Logf("fetch %d: %v", i, err)
+		complete := err == nil && len(res.Late) == 0
+		if complete && !core.Exists(filepath.Join(two, "hosts/debian/.mirror-id")) {
 			t.Error("the host is not complete after a fetch that worked")
 		}
 		for p, want := range map[string][]byte{"inbox/windows/big.bin": big, "hosts/debian/claude/projects/big/s.jsonl": log} {
-			if data, err := os.ReadFile(filepath.Join(two, p)); err == nil && !bytes.Equal(data, want) {
-				t.Errorf("after broken fetch %d: %s is not whole", i, p)
+			if data, err := os.ReadFile(filepath.Join(two, p)); (err == nil || complete) && !bytes.Equal(data, want) {
+				t.Errorf("after fetch %d: %s is not whole (%v)", i, p, err)
 			}
 		}
 	}
