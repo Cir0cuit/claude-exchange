@@ -1,11 +1,15 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 )
+
+// ErrOtherUser is wrapped by OnlyMine for what another user owns.
+var ErrOtherUser = errors.New("belongs to another user")
 
 // The rights in an access list of Windows that let an account change a file, or
 // put another one in its place.
@@ -40,7 +44,7 @@ func sddlOnlyMine(sddl, me string, above bool) error {
 	}
 	owner, _, _ = strings.Cut(strings.TrimPrefix(owner, "O:"), "G:")
 	if !trusted(owner) {
-		return fmt.Errorf("it belongs to another user")
+		return ErrOtherUser
 	}
 	flags, entries, found := strings.Cut(list, "(")
 	if !found || strings.Contains(flags, "NO_ACCESS_CONTROL") {

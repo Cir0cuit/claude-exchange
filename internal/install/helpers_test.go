@@ -203,6 +203,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	t.Setenv("CLAUDE_EXCHANGE_HOST", "")
 	t.Setenv("CLAUDE_EXCHANGE_REMOTE", "")
 	t.Setenv("CLAUDE_EXCHANGE_SSH_CONFIG", "")
+	t.Setenv(packageDone, "")
 	t.Setenv("CLAUDE_EXCHANGE_NOW", "2026-12-19T10:00:00Z")
 	t.Setenv("PATH", te.pathDir)
 	return te

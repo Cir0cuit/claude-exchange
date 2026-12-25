@@ -31,6 +31,9 @@ const (
 	packageLock    = "package"
 	packageStaged  = "package-release" // in the state dir, only while a sync works on it
 	maxPackages    = 8
+	// packageDone is set for the installed program when the one of the package
+	// has looked after the package already in this sync.
+	packageDone = "CLAUDE_EXCHANGE_PACKAGE_DONE"
 )
 
 // packageState is <state dir>/package.json.
@@ -115,9 +118,13 @@ func inCache(dir string) bool {
 }
 
 // rememberPackage notes that dir is the release folder of a package. The first
-// sync after an upgrade of it looks there.
+// sync after an upgrade of it looks there. One of another user, whose command
+// root runs for example, is none of this host.
 func rememberPackage(stateDir, dir string) {
 	if dir == "" || inCache(dir) || slices.Contains(readPackages(stateDir).Folders, dir) {
+		return
+	}
+	if err := core.OnlyMine(dir); errors.Is(err, core.ErrOtherUser) {
 		return
 	}
 	unlock, err := core.Lock(stateDir, packageLock)
@@ -202,6 +209,13 @@ var (
 // for the report of the sync, "" when there was nothing to do; a failure is no
 // reason for the sync to fail. A host with "self_update": false offers nothing.
 func OfferPackage(env *core.Env) string {
+	if os.Getenv(packageDone) != "" {
+		return ""
+	}
+	return offerPackage(env)
+}
+
+func offerPackage(env *core.Env) string {
 	if env.ShareRoot == "" || !env.Config.UpdatesItself() {
 		return ""
 	}
@@ -421,7 +435,9 @@ func handOverPackage(exe string, args []string) (code int, done bool) {
 	}
 	if cmd == "sync" && !slices.ContainsFunc(args, func(a string) bool { return a == "--wait" || a == "--help" || a == "-h" }) {
 		if env, err := core.Load(); err == nil {
-			if line := OfferPackage(env); line != "" && !slices.Contains(args, "--quiet") {
+			line := offerPackage(env)
+			_ = os.Setenv(packageDone, "1")
+			if line != "" && !slices.Contains(args, "--quiet") {
 				fmt.Println(line)
 			}
 		}

@@ -40,7 +40,7 @@ func OnlyMine(path string) error {
 			return fmt.Errorf("the owner of %s cannot be told", p)
 		}
 		if sys.Uid != 0 && int(sys.Uid) != os.Geteuid() {
-			return fmt.Errorf("%s belongs to another user", p)
+			return fmt.Errorf("%s %w", p, ErrOtherUser)
 		}
 		mode := st.Mode()
 		others := func(all, group os.FileMode) bool {
