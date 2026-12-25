@@ -301,6 +301,30 @@ partition() {
 	check "another folder is not merged with the server by itself" "$out" eval 'test $rc -ne 0 && has "$out" "add --remote" && test ! -e "$DIR/$CASE/shared/other"'
 }
 
+# A computer joins while a host and a file on the server cannot be read.
+unreadable() {
+	CASE=unreadable
+	local out rc a T="nas:story/$CASE"
+	nas mkdir -p story
+	computer alex 7f0e2d3c-4b5a-4968-8776-655443322110
+	computer sam 8f0e2d3c-4b5a-4968-8776-655443322110
+	out=$(as alex "$RELEASES/old/$NATIVE" init --remote "$T" --method "$METHOD" --no-scheduler)
+	a=$(name_of alex)
+	prog alex remember --name readable --description x --type reference --body "x" >/dev/null
+	prog alex remember --name shut --description x --type reference --body "x" >/dev/null
+	prog alex sync >/dev/null
+	nas "cd story/$CASE && chmod 0 hosts/$a memory/shut.md"
+	out=$(as sam "$RELEASES/old/$NATIVE" install --remote "$T" --method "$METHOD" --no-scheduler); rc=$?
+	check "the install goes on, ends with a problem and says what to do" "$out" \
+		eval 'test $rc -ne 0 && has "$out" "finished with problems in: server" && has "$out" "hosts/$a on server nas" && has "$out" "make it readable for the login on the server"'
+	check "the host is set up under a free name, with the rest" "$out" \
+		eval 'test -n "$(name_of sam)" && test "$(name_of sam)" != "$a" && test -f "$(copy_of sam)/memory/readable.md" && nas test -f "story/$CASE/hosts/$(name_of sam)/.mirror-id"'
+	nas "cd story/$CASE && chmod 700 hosts/$a && chmod 600 memory/shut.md"
+	out=$(prog sam sync); rc=$?
+	check "readable again, the next sync brings it" "$out" \
+		eval 'test $rc -eq 0 && test -f "$(copy_of sam)/hosts/$a/.mirror-id" && test -f "$(copy_of sam)/memory/shut.md" && test ! -e "$(copy_of sam)/hosts/$a/.cx-taken"'
+}
+
 # What a user can get wrong during the setup.
 mistakes() {
 	CASE=mistakes
@@ -324,7 +348,7 @@ mistakes() {
 }
 
 mkdir -p "$DIR/log"
-for c in two_computers partition mistakes; do
+for c in two_computers partition unreadable mistakes; do
 	($c) >"$DIR/log/$c" 2>&1 &
 done
 wait

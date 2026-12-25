@@ -37,6 +37,51 @@ func readMirror(root, host string) (m Mirror, idLine string, info []byte) {
 	return m, idLine, info
 }
 
+// takenFile stands in hosts/<host>/ here for a mirror that the server has and
+// that could not be fetched, so that a host that chooses its name sees that this
+// one is taken. Like every .cx- file it is never sent.
+const takenFile = ".cx-taken"
+
+// markTaken writes and removes these files after everything else was done.
+func (r *session) markTaken(v *seen) error {
+	if v.HostsShut {
+		return nil
+	}
+	names, err := r.localHosts()
+	if err != nil {
+		return err
+	}
+	for _, h := range names {
+		mark := r.path("hosts/" + h + "/" + takenFile)
+		if here, _, _ := r.localMirror(h); core.Exists(mark) && (here.complete() || !v.Hosts[h].Exists) {
+			if err := os.Remove(mark); err != nil {
+				return fmt.Errorf("cannot delete %s: %w", mark, err)
+			}
+			_ = os.Remove(filepath.Dir(mark)) // when nothing else is in it
+		}
+	}
+	if !r.joining {
+		return nil
+	}
+	for h, there := range v.Hosts {
+		here, _, _ := r.localMirror(h)
+		if here.complete() || !(there.Shut || there.complete()) || r.mine().Has(there.ID) {
+			continue
+		}
+		mark := "hosts/" + h + "/" + takenFile
+		if err := errors.Join(r.ours(), r.noLinks(mark)); err != nil {
+			return err
+		}
+		if err := core.MkdirShare(r.path("hosts/" + h)); err != nil {
+			return err
+		}
+		if err := core.AtomicWrite(r.path(mark), []byte("The server has this host, and it could not be fetched yet.\n"), 0o666); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // localHosts lists the folders in hosts/.
 func (r *session) localHosts() ([]string, error) {
 	entries, err := os.ReadDir(r.path("hosts"))
@@ -150,7 +195,7 @@ func (r *session) settle(p HostPlan, there Mirror) {
 // left to the next sync.
 func (r *session) replanned(p HostPlan, there Mirror) error {
 	if p.Act == HostPush || p.Act == HostFetch {
-		r.held("another computer changed the host %s on the server during the sync; the next sync goes on", p.Host)
+		r.held("another computer changed the host %s on the server during the sync", p.Host)
 		return nil
 	}
 	r.settle(p, there)
@@ -184,7 +229,7 @@ func (r *session) pushHost(ctx context.Context, host string) (err error) {
 		return err
 	}
 	if v.Busy != "" {
-		r.held("another computer is sending the host %s right now; the next sync goes on", host)
+		r.held("another computer is sending the host %s right now", host)
 		return nil
 	}
 	finished := false

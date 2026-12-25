@@ -231,6 +231,105 @@ func TestServerSetup(t *testing.T) {
 	}
 }
 
+// A deploy that is interrupted while it sends ends with an error, after the
+// folder has the release.
+func TestDeployInterrupted(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "claude-exchange")
+	te := newTestEnv(t)
+	t.Setenv("CLAUDE_EXCHANGE_SHARE", "")
+	te.fakeClaude(t)
+	te.serverStub(t)
+	exe := serverRelease(t, "3.0.0")
+	setVersion(t, "3.0.0")
+	if out, err := setup(t, doInit, Options{Remote: "nas:" + root, exe: exe}); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	// The first call asks for the version there, the second one is the sync.
+	asked := filepath.Join(te.pathDir, "asked")
+	real := filepath.Join(te.pathDir, "real-ssh")
+	must(t, os.Rename(filepath.Join(te.pathDir, "ssh"), real))
+	stub(t, te.pathDir, "ssh", `[ -e "`+asked+`" ] || { : >"`+asked+`"; exec "`+real+`" "$@"; }
+kill -INT $PPID
+exec /bin/sleep 60
+`)
+	var out bytes.Buffer
+	err := Deploy(te.load(t), filepath.Dir(serverRelease(t, "3.1.0")), &out)
+	if err == nil || !strings.Contains(err.Error(), "did not get claude-exchange 3.1.0") || !strings.Contains(out.String(), "not sent: the sync was interrupted") {
+		t.Errorf("deploy: %v\n%s", err, out.String())
+	}
+	if got := readFile(t, te.load(t).SharePath("bin", "VERSION")); got != "3.1.0\n" {
+		t.Errorf("the folder has %q", got)
+	}
+}
+
+// A host joins while one host and one shared file on the server cannot be read:
+// it is set up under a free name, and the install ends with a problem.
+func TestJoinWithUnreadableParts(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads every folder")
+	}
+	root := filepath.Join(t.TempDir(), "claude-exchange")
+	exe := serverRelease(t, "3.0.0")
+	setVersion(t, "3.0.0")
+	computer := func(user string) *testEnv {
+		te := newTestEnv(t)
+		t.Setenv("CLAUDE_EXCHANGE_SHARE", "")
+		t.Setenv("USER", user)
+		te.fakeClaude(t)
+		te.serverStub(t)
+		return te
+	}
+	one := computer("alex")
+	if out, err := setup(t, doInit, Options{Remote: "nas:" + root, Method: "scp", exe: exe}); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	first := one.load(t).Host
+	writeFile(t, filepath.Join(root, "memory", "shut.md"), "x\n")
+	writeFile(t, filepath.Join(root, "memory", "open.md"), "open\n")
+	shut := []string{filepath.Join(root, "memory", "shut.md"), filepath.Join(root, "hosts", first)}
+	for _, p := range shut {
+		must(t, os.Chmod(p, 0))
+	}
+	open := func() {
+		must(t, os.Chmod(shut[0], 0o600))
+		must(t, os.Chmod(shut[1], 0o700))
+	}
+	t.Cleanup(open)
+
+	two := computer("sam")
+	out, err := setup(t, doInstall, Options{Remote: "nas:" + root, Method: "scp", exe: exe})
+	if err == nil || !strings.Contains(err.Error(), "problems in: server (") {
+		t.Errorf("install: %v\n%s", err, out)
+	}
+	for _, want := range []string{"hosts/" + first, "shut.md", "readable for the login on the server", "the name " + first + " is taken"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output does not say %q:\n%s", want, out)
+		}
+	}
+	env := two.load(t)
+	if env.HostIsDefault || env.Host == first || !fileExists(filepath.Join(root, "hosts", env.Host, ".mirror-id")) || !fileExists(env.LocalBin) {
+		t.Errorf("host %q is not set up:\n%s", env.Host, out)
+	}
+	if got := readFile(t, env.SharePath("memory", "open.md")); got != "open\n" {
+		t.Errorf("open.md = %q", got)
+	}
+	open()
+	if out, err = setup(t, doInstall, Options{exe: exe}); err != nil || two.load(t).Host != env.Host || !fileExists(env.SharePath("hosts", first, "host.json")) {
+		t.Errorf("readable again: %v\n%s", err, out)
+	}
+
+	// Another install of the folder of two, which lacks a host that is new on the
+	// server, does not take its name.
+	names := env.HostCandidates()
+	must(t, os.RemoveAll(env.SharePath("hosts", names[0])))
+	t.Setenv("CLAUDE_EXCHANGE_CONFIG_DIR", t.TempDir())
+	t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", t.TempDir())
+	t.Setenv("USER", "kim")
+	if out, err = setup(t, doInstall, Options{Share: env.ShareRoot, Remote: "nas:" + root, exe: exe}); err != nil || strings.Contains(out, "host:      "+names[0]+"\n") || !strings.Contains(out, "is taken") {
+		t.Errorf("another install of the folder: %v\n%s", err, out)
+	}
+}
+
 // A computer is cloned. The messages of claude-exchange lead both computers out of it.
 func TestServerCopiedComputer(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "claude-exchange")

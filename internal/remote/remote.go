@@ -65,7 +65,9 @@ type Info struct {
 	// Version is the claude-exchange version on the server's exchange, "" for none.
 	Version string
 	Hosts   []core.HostInfo // sorted by name
-	Free    int64           // bytes, -1 when unknown
+	// HostsShut is true when the folder of the hosts cannot be read.
+	HostsShut bool
+	Free      int64 // bytes, -1 when unknown
 	// ClockOff is the server's clock minus this host's.
 	ClockOff time.Duration
 	// Open is true when other accounts of the server can write to it.
@@ -210,7 +212,7 @@ func Probe(ctx context.Context, env *core.Env, opts Options) (Info, error) {
 	if err != nil {
 		return Info{Target: srv.target.String()}, err
 	}
-	info := Info{Target: srv.target.String(), Version: v.Versions.Bin, Free: v.Free, ClockOff: clockOff(v), Open: v.Open}
+	info := Info{Target: srv.target.String(), Version: v.Versions.Bin, Free: v.Free, ClockOff: clockOff(v), Open: v.Open, HostsShut: v.HostsShut}
 	for name, m := range v.Hosts {
 		h := m.Info
 		h.Host = name
@@ -245,8 +247,9 @@ func Create(ctx context.Context, env *core.Env, opts Options) (joined bool, err 
 // local copy when there is none and brings it and the server together,
 // without a mirror run. Unlike Sync it returns a problem with the server as
 // its error, also when another computer kept it from a part of the work: without
-// an error everything is here but for the files in Result.Late. One that broke
-// goes on where it stopped; until then Unfinished is true.
+// an error everything is here but for the files in Result.Late, and with
+// Result.Partial the error names all that is missing. One that broke goes on
+// where it stopped; until then Unfinished is true.
 //
 // The host may not have its final name yet: when env.Host names another
 // install on the server, that mirror is fetched like any other, so the caller
@@ -333,10 +336,14 @@ func syncAll(ctx context.Context, env *core.Env, opts Options, joining bool) (re
 	case r.stopped():
 		mirrorErr, res.Err = mirror.ErrInterrupted, mirror.ErrInterrupted
 	case errors.Is(res.Err, context.DeadlineExceeded):
-		res.Err = &Error{Kind: KindServer, Target: srv.target, Detail: "there was not enough time to finish the sync with server " + srv.target.Host + "; the next sync goes on"}
+		res.Err = &Error{Kind: KindServer, Target: srv.target, Detail: "there was not enough time to finish the sync with server " + srv.target.Host + "; " + srv.next()}
 	case !r.done && res.Err == nil && !res.Busy && mirrorErr == nil:
-		res.Err = r.fault("the sync with server %s ended before its work was done; the next sync goes on", srv.target.Host)
+		res.Err = r.fault("the sync with server %s ended before its work was done; %s", srv.target.Host, srv.next())
 	}
+	if res.Held != "" && !joining {
+		res.Held += "; " + srv.next()
+	}
+	res.Partial = r.done && !res.Busy && res.Held == "" && mirrorErr == nil && onlyParts(res.Err)
 	r.finish(mirrorErr)
 	return res, mirrorErr
 }
@@ -583,7 +590,12 @@ func (r *session) transfer(ctx context.Context, v *seen) error {
 	var errs []error
 	if v.HostsShut {
 		hosts = nil
-		errs = append(errs, r.fault("the folder hosts on server %s cannot be read, so no host was synced", r.srv.target.Host))
+		err := &Error{Kind: KindServer, Target: r.srv.target, Do: readThere, Part: !r.joining,
+			Detail: fmt.Sprintf("the folder hosts on server %s cannot be read, so no host was synced", r.srv.target.Host)}
+		if r.joining { // the names in use are not known
+			err.Do = "make it readable for the login on the server, then " + againTheRun
+		}
+		errs = append(errs, err)
 	}
 	hosts = slices.DeleteFunc(hosts, func(p HostPlan) bool {
 		shut := v.Hosts[p.Host].Shut
@@ -653,6 +665,7 @@ func (r *session) complete(ctx context.Context, v *seen, errs []error) error {
 		r.res.SameBuild, r.res.OtherBuild, err = r.sameBuild(ctx, v)
 		errs = append(errs, err)
 	}
+	errs = append(errs, r.markTaken(v))
 	if joinErrors(errs...) == nil && r.res.Held == "" && len(r.res.Late) == 0 {
 		r.st.setUnfinished(false)
 	}

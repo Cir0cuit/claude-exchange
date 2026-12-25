@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -156,9 +158,10 @@ func (in *installer) stepExchange() {
 }
 
 // fetchServer is the first sync with the server. It comes before the host name
-// is chosen, because the names in use are on the server.
+// is chosen, because the names in use are on the server. What the server cannot
+// read holds up nothing else: the install goes on and ends with a problem.
 func (in *installer) fetchServer() error {
-	if !in.env.HasRemote() || !remote.Unfinished(in.env.ShareRoot, in.env.Remote.Target) {
+	if !in.env.HasRemote() || !(remote.Unfinished(in.env.ShareRoot, in.env.Remote.Target) || in.lacksHosts()) {
 		return nil
 	}
 	if in.opts.DryRun {
@@ -167,11 +170,35 @@ func (in *installer) fetchServer() error {
 	}
 	in.step("server", "getting the exchange from %s; the first time can take a while", in.env.Remote.Target)
 	res, err := remote.Fetch(context.Background(), in.env, remote.Options{Progress: in.progress})
-	if err != nil {
+	if err != nil && !res.Partial {
 		return withFix(err)
 	}
 	in.serverLines(res)
+	if err != nil {
+		in.problem("server")
+	}
 	return nil
+}
+
+// lacksHosts reports whether a host that has no name yet would choose it
+// without knowing all names: the server has a host that is not in the folder. A
+// server that does not answer is told by the first sync.
+func (in *installer) lacksHosts() bool {
+	if in.opts.DryRun || in.opts.Host != "" || !in.env.HostIsDefault {
+		return false
+	}
+	info, _ := remote.Probe(context.Background(), in.env, remote.Options{})
+	return info.HostsShut || slices.ContainsFunc(info.Hosts, func(h core.HostInfo) bool {
+		dir := in.env.HostDir(h.Host)
+		return !core.Exists(filepath.Join(dir, core.MirrorIDFile)) && !core.Exists(filepath.Join(dir, "host.json"))
+	})
+}
+
+// problem remembers a step that went wrong, once.
+func (in *installer) problem(name string) {
+	if !slices.Contains(in.problems, name) {
+		in.problems = append(in.problems, name)
+	}
 }
 
 func (in *installer) progress(line string) { fmt.Fprintf(in.w, "           %s\n", line) }
@@ -195,8 +222,8 @@ func withFix(err error) error {
 	e := remote.AsError(err)
 	switch {
 	case e == nil:
-	case e.Fix() != "":
-		return fmt.Errorf("%w; %s", err, e.Fix())
+	case remote.Fixes(err) != "":
+		return fmt.Errorf("%w; %s", err, remote.Fixes(err))
 	case e.Kind == remote.KindUnreachable:
 		return fmt.Errorf("%w; check the name and that the server is on, and test it with: ssh %s", err, e.Target.Login())
 	}
@@ -310,7 +337,7 @@ func (in *installer) firstSync() {
 	}
 	in.serverLines(res)
 	if (err == nil || errors.Is(err, mirror.ErrBusy)) && notSent(res) {
-		in.problems = append(in.problems, "server")
+		in.problem("server")
 	}
 }
 

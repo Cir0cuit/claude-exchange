@@ -329,8 +329,18 @@ func TestUnreadableHostOnTheServer(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { os.Chmod(path, old.Mode().Perm()) })
-			if res, err := Fetch(t.Context(), b, Options{Runner: s}); err == nil || !strings.Contains(err.Error(), "cannot be read") {
+			res, err := Fetch(t.Context(), b, Options{Runner: s})
+			if err == nil || !strings.Contains(err.Error(), "cannot be read") || res.Partial != (shut != "hosts") || !Unfinished(fresh.share, b.Remote.Target) {
 				t.Errorf("fetch: %+v, %v", res, err)
+			}
+			if fix := Fixes(err); !strings.Contains(fix, "readable for the login on the server") || strings.Contains(err.Error()+fix, "next sync") {
+				t.Errorf("the advice for %v: %q", err, fix)
+			}
+			if shut != "hosts" {
+				wantFile(t, fresh.file("hosts/windows/claude/CLAUDE.md"), "rules of windows")
+				if entries, _ := os.ReadDir(fresh.file("hosts/debian")); len(entries) == 0 {
+					t.Error("the name debian looks free")
+				}
 			}
 			wantFile(t, fresh.file("memory/m0.md"), "note") // the rest goes on
 			if res, err := known.try(a); err != nil || res.Err == nil || strings.Contains(strings.Join(res.Notes, "\n"), "removed") {
@@ -343,6 +353,7 @@ func TestUnreadableHostOnTheServer(t *testing.T) {
 			if _, err := Fetch(t.Context(), b, Options{Runner: s}); err != nil || len(missing(t, fresh)) > 0 {
 				t.Errorf("readable again: %v, left %q", err, missing(t, fresh))
 			}
+			wantGone(t, fresh.file("hosts/debian/"+takenFile))
 		})
 	}
 }

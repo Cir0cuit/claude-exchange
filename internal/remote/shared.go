@@ -193,7 +193,7 @@ func (r *session) syncShared(ctx context.Context) (err error) {
 		return err
 	}
 	if v.Busy != "" {
-		r.held("another computer is syncing with the server right now; the shared files wait for the next sync")
+		r.held("another computer is syncing with the server right now, so the shared files wait")
 		return nil
 	}
 	stop := r.keepAlive(ctx, serverLock)

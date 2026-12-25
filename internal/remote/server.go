@@ -430,7 +430,7 @@ func (s *server) look(ctx context.Context, st *state, lock bool, wait time.Durat
 // cutShort is the error for an answer that lacks the end of a list. Taken as an
 // empty list it would look like deleted files, or like nothing to do.
 func (s *server) cutShort() error {
-	return &Error{Kind: KindServer, Target: s.target, Detail: "server " + s.target.Host + " sent a list that was cut short; the next sync looks again"}
+	return &Error{Kind: KindServer, Target: s.target, Detail: "server " + s.target.Host + " sent a list that was cut short; " + s.next()}
 }
 
 // freeSpace reads the available bytes from the output of df -Pk: the number
