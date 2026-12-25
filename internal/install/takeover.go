@@ -120,7 +120,7 @@ func (in *installer) takeOver(installed string, sync bool, load func() (*core.En
 	}
 	if !env.Config.UpdatesItself() {
 		if sync {
-			fmt.Fprintf(w, "claude-exchange %s from the package on this computer does not replace %s: self_update is off in %s. claude-exchange install replaces it once.\n", version, strings.TrimSuffix(what, ","), env.ConfigPath())
+			fmt.Fprintf(w, "claude-exchange %s from the package on this computer does not replace %s: %s. claude-exchange install replaces it once.\n", version, strings.TrimSuffix(what, ","), UpdatesOff(env))
 		}
 		return false
 	}

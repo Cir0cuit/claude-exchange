@@ -351,3 +351,9 @@ func removeIfEmpty(dir string) {
 		_ = os.Remove(dir)
 	}
 }
+
+// UpdatesOff says that this host does not update itself, and where to switch
+// that on again.
+func UpdatesOff(env *core.Env) string {
+	return "self_update is off; to switch updates on, set it to true in " + env.ConfigPath()
+}

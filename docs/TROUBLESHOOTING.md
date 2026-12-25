@@ -300,7 +300,7 @@ Answer that one, or stop the command that shows it.
 
 **the exchange has version …, this program is …**\
 The next session start or sync updates this host. With `"self_update": false` in `config.json` it stays as it is until
-you run `install` with the program in `bin/` of the exchange.
+you run `install` with the program in `bin/` of the exchange, or set it to `true` and run `claude-exchange sync`.
 
 **Hosts stay at the old version after `uv tool upgrade`**\
 Run `claude-exchange sync` on the host with the upgrade, then `claude-exchange status`. With version 1.4.5 or earlier
@@ -314,7 +314,9 @@ example an exchange that is not mounted. Run `claude-exchange sync` when that is
 
 **claude-exchange … from the package on this computer does not replace …: self_update is off**\
 `"self_update": false` in `config.json` keeps the program of this host as it is. Run `claude-exchange install` to replace
-it once, or delete the line `self_update` to follow every new version. For the other hosts, `claude-exchange deploy` puts
+it once. To switch automatic updates on again, set it to `true` in that file and run `claude-exchange sync`; the message
+names the file, on Linux `~/.config/claude-exchange/config.json`, on Windows `%APPDATA%\claude-exchange\config.json`. For
+the other hosts, `claude-exchange deploy` puts
 the version on the exchange.
 
 **the command claude-exchange in a terminal is …, an earlier copy with version …**\

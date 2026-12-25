@@ -437,7 +437,7 @@ func PackageStatus(env *core.Env) (text string, fine bool) {
 		text += "; the exchange has a later version, which this host uses"
 	case !core.NewerRelease(pkg.version, there):
 	case !env.Config.UpdatesItself():
-		text += "; the exchange has " + there + ". self_update is off, so no sync puts the package there; claude-exchange deploy does"
+		text += "; the exchange has " + there + "; no sync puts the package there, because " + UpdatesOff(env) + "; claude-exchange deploy puts it there once"
 	case wentBack(env, pkg.version):
 		text += "; the exchange went back to " + there + ", so no sync puts the package there again; claude-exchange deploy does"
 	case st.Problem != nil && st.Problem.Version == pkg.version:

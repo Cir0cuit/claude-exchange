@@ -195,7 +195,7 @@ func (in *installer) notePackage() {
 		rememberPackage(in.env.StateDir, dir)
 	}
 	if !in.env.Config.UpdatesItself() {
-		in.step("updates", "self_update is off in %s, so an upgraded package replaces nothing here until you run claude-exchange install again", in.env.ConfigPath())
+		in.step("updates", "%s; until then an upgraded package replaces nothing here, only claude-exchange install does", UpdatesOff(in.env))
 		return
 	}
 	in.step("updates", "from the package in %s; when it is upgraded, the next sync here brings the new version to every host", filepath.Dir(dir))

@@ -73,7 +73,7 @@ func runStatus(env *core.Env, a request) (string, error) {
 	} else if shareVer != "none" && shareVer != core.Version && !install.HasProgram(env) {
 		fmt.Fprintf(&b, " (without a program for %s/%s, so this host does not update)", runtime.GOOS, runtime.GOARCH)
 	} else if shareVer != "none" && shareVer != core.Version && !env.Config.UpdatesItself() {
-		b.WriteString(" (self_update is off, so this host stays as it is)")
+		b.WriteString(" (" + install.UpdatesOff(env) + ")")
 	} else if shareVer != "none" && shareVer != core.Version {
 		b.WriteString(" (the local copy updates itself at the next session start or sync)")
 	}

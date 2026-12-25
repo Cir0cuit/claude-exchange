@@ -144,7 +144,7 @@ func TestTakeOverWithoutSelfUpdate(t *testing.T) {
 	no := false
 	h.env.Config.SelfUpdate = &no
 	out, replaced := h.takeOver(true)
-	if replaced || !strings.HasSuffix(out, "does not replace 1.4.0: self_update is off in "+h.env.ConfigPath()+". claude-exchange install replaces it once.\n") {
+	if replaced || !strings.HasSuffix(out, "does not replace 1.4.0: "+UpdatesOff(h.env)+". claude-exchange install replaces it once.\n") {
 		t.Errorf("%v: %q", replaced, out)
 	}
 }

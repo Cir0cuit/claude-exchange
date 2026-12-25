@@ -204,6 +204,18 @@ claude-exchange sync
 The new version takes the place of the earlier program. Your settings, the name of the computer and the exchange stay,
 and the other computers update themselves. You can delete the folder of the earlier download.
 
+### Automatic updates on or off
+
+Every computer updates itself from the exchange. If one does not and `claude-exchange status` says `self_update is off`,
+this was switched off in its settings file:
+
+- Linux: `~/.config/claude-exchange/config.json`
+- Windows: `%APPDATA%\claude-exchange\config.json`
+
+To switch updates **on** again, change `"self_update": false` to `"self_update": true` in that file, then run
+`claude-exchange sync`. To switch them **off** on one computer, add `"self_update": false` there; then only
+`claude-exchange install` updates it.
+
 ### An update without uv
 
 Unpack the new release and run `./claude-exchange-linux-amd64 deploy` in its folder, on Windows

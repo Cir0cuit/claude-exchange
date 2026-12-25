@@ -272,8 +272,9 @@ The settings of one host, in `~/.config/claude-exchange/`, on Windows `%APPDATA%
   files off.
 - `remote`: only with a server. `skip_on_pull` names folders in the mirrors of other hosts that are not fetched, for
   example `["scratch"]`.
-- `self_update`: `false` keeps the program and the skill of this host as they are when the exchange has another
-  version. No sync of this host then puts an upgraded package on the exchange either; `claude-exchange deploy` does. An
+- `self_update`: automatic updates of this host, on (`true`, also without the line) or off (`false`). After a change to
+  `true`, run `claude-exchange sync`. With `false` the program and the skill of this host stay as they are when the
+  exchange has another version. No sync of this host then puts an upgraded package on the exchange either; `claude-exchange deploy` does. An
   MCP server that you registered with another copy of the program stays too, until you run `claude-exchange install`. A
   package does not replace the program of this host either, until you run `claude-exchange install`.
 
