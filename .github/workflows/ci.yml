@@ -7,6 +7,10 @@ on:
   pull_request:
     paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
+    inputs:
+      repeat:
+        description: How often every test runs
+        default: '1'
 
 permissions:
   contents: read
@@ -19,7 +23,7 @@ jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -47,7 +51,11 @@ jobs:
             exit 1
           fi
       - run: go vet ./...
-      - run: go test ./...
+      - name: Tests
+        shell: bash
+        env:
+          REPEAT: ${{ inputs.repeat || '1' }}
+        run: go test -count="$REPEAT" -timeout 18m ./...
       - name: End-to-end test
         if: runner.os == 'Linux'
         run: test/e2e.sh
