@@ -3,6 +3,8 @@
 package app
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -122,6 +124,55 @@ func TestSyncWithServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantContains(t, status(), "1 file was changed on two hosts at once", "- changed on two hosts: memory/a.md; the other version: ")
+}
+
+// A package that is later than the copy here and earlier than the server does
+// not claim to have brought its version anywhere.
+func TestSyncPackageAndLaterServer(t *testing.T) {
+	f, root, mode := serverFixture(t)
+	release := func(dir, version string) (list string) {
+		for _, name := range []string{"VERSION", "skill/claude-exchange/SKILL.md", "claude-exchange-linux-amd64", "claude-exchange-linux-arm64", "claude-exchange-windows-amd64.exe", "claude-exchangew-windows-amd64.exe"} {
+			write(t, filepath.Join(dir, name), version+"\n")
+			sum := sha256.Sum256([]byte(version + "\n"))
+			list += "claude_exchange/release/" + name + ",sha256=" + base64.RawURLEncoding.EncodeToString(sum[:]) + ",6\n"
+		}
+		return list
+	}
+	exchange := func(dir, version string) {
+		release(filepath.Join(dir, "bin"), version)
+		write(t, filepath.Join(dir, "skill", "VERSION"), version+"\n")
+		write(t, filepath.Join(dir, "skill", "claude-exchange", "SKILL.md"), version+"\n")
+	}
+	site := filepath.Join(f.env().Home, ".local", "share", "uv", "tools", "claude-exchange", "lib", "python3.13", "site-packages")
+	list := release(filepath.Join(site, "claude_exchange", "release"), "3.1.0")
+	write(t, filepath.Join(site, "claude_exchange-3.1.0.dist-info", "RECORD"), list)
+	run := func() string {
+		t.Helper()
+		exchange(f.share, "3.0.0")
+		_ = os.Remove(filepath.Join(f.share, ".highest-version"))
+		out, err := Sync(f.env(), CLIArgs{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	has := func(dir, want string) {
+		t.Helper()
+		if got, _ := os.ReadFile(filepath.Join(dir, "bin", "VERSION")); string(got) != want+"\n" {
+			t.Errorf("%s has %q, not %s", dir, got, want)
+		}
+	}
+	exchange(root, "3.2.0")
+	if out := run(); strings.Contains(out, "3.1.0") {
+		t.Errorf("a later server:\n%s", out)
+	}
+	has(f.share, "3.2.0")
+	write(t, mode, "down\n")
+	wantContains(t, run(), "Put claude-exchange 3.1.0 from the package on this computer into the exchange here; the server gets it when")
+	write(t, mode, "up\n")
+	exchange(root, "3.0.0")
+	wantContains(t, run(), "Put claude-exchange 3.1.0 on the exchange, from the package on this computer; every host updates itself.")
+	has(root, "3.1.0")
 }
 
 // At logout there is little time. A server that accepts the connection and
