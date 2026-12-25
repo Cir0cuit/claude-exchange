@@ -195,6 +195,17 @@ func (in *installer) notePackage() {
 		rememberPackage(in.env.StateDir, dir)
 	}
 	in.step("updates", "from the package in %s; when it is upgraded, the next sync here brings the new version to every host", filepath.Dir(dir))
+	if in.opts.DryRun {
+		return
+	}
+	// Now and not at the first sync: a session that starts before that one would
+	// take the earlier release from the exchange.
+	switch offer := offerPackage(in.env, false); {
+	case offer.done():
+		in.step("version", "put claude-exchange %s on the exchange, from the package on this computer", offer.version)
+	case offer.problem != "":
+		in.step("version", "claude-exchange %s was not put on the exchange: %s; the next sync tries again", offer.version, offer.problem)
+	}
 }
 
 // next says what is left for the user to do.

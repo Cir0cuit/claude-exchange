@@ -142,12 +142,7 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 			}
 		}
 	}
-	switch text, fine := PackageStatus(env); {
-	case text != "" && fine:
-		c.ok("package %s", text)
-	case text != "":
-		c.warn("package %s", text)
-	}
+	doctorPackages(env, c)
 
 	// Skill.
 	switch skillState(skillDir(env)) {

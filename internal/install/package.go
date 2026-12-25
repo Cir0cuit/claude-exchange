@@ -177,27 +177,6 @@ func releasesAt(folder string) []string {
 	return found
 }
 
-// localPackage is a package on this computer.
-type localPackage struct{ dir, version string }
-
-// newest is the package with the highest version. Development builds and what
-// is only half there do not count.
-func (st packageState) newest() (best localPackage, ok bool) {
-	for _, folder := range st.Folders {
-		for _, dir := range releasesAt(folder) {
-			data, err := core.ReadFile(filepath.Join(dir, "VERSION"))
-			version := strings.TrimSpace(string(data))
-			if _, dotted := core.DottedVersion(version); err != nil || !dotted {
-				continue
-			}
-			if !ok || core.NewerRelease(version, best.version) {
-				best, ok = localPackage{dir, version}, true
-			}
-		}
-	}
-	return best, ok
-}
-
 // shareVersion is the version of the program on the exchange, "" for none.
 func shareVersion(env *core.Env) string {
 	data, _ := core.ReadFile(env.SharePath("bin", "VERSION"))
@@ -218,60 +197,102 @@ var (
 	errIncomplete = errors.New("it is not complete")
 )
 
-// OfferPackage puts the release of a package on this computer onto the
-// exchange, when it is a later one than the exchange has. It returns one line
-// for the report of the sync, "" when there was nothing to do; a failure is no
-// reason for the sync to fail. A host with "self_update": false offers nothing.
-func OfferPackage(env *core.Env) string {
-	if os.Getenv(packageDone) != "" {
-		return ""
-	}
-	return offerPackage(env)
+// Offer is what a look at the packages did for the exchange.
+type Offer struct {
+	version string // the release that this is about, "" when there was nothing to do
+	busy    string // who else is at it, so that it waits
+	problem string // why it could not be put on the exchange
 }
 
-func offerPackage(env *core.Env) string {
-	if env.ShareRoot == "" || !env.Config.UpdatesItself() {
+// done reports whether the exchange on this side has the release of the package
+// now, and had an earlier one before.
+func (o Offer) done() bool { return o.version != "" && o.busy == "" && o.problem == "" }
+
+// Line is what the report of the sync says, "" when there is nothing to say.
+// server is the version on the server of the exchange after the sync, "" when
+// there is no server or it did not answer.
+func (o Offer) Line(env *core.Env, server string) string {
+	switch {
+	case o.version == "" || o.busy != "":
 		return ""
+	case o.problem != "":
+		return "The package of claude-exchange " + o.version + " on this computer was not put on the exchange: " + o.problem + ". The next sync tries again."
+	case core.NewerRelease(shareVersion(env), o.version), core.NewerRelease(server, o.version):
+		return "" // the server had a later one, which every host takes
+	case server != o.version && (env.HasRemote() || env.RemoteErr != nil):
+		return "Put claude-exchange " + o.version + " from the package on this computer into the exchange here; the server gets it when a sync reaches it."
+	}
+	return "Put claude-exchange " + o.version + " on the exchange, from the package on this computer; every host updates itself."
+}
+
+// OfferPackage puts the release of a package on this computer onto the
+// exchange, when it is a later one than the exchange has. A failure is no
+// reason for the sync to fail. A host with "self_update": false offers nothing.
+func OfferPackage(env *core.Env) Offer {
+	if os.Getenv(packageDone) != "" {
+		return Offer{}
+	}
+	return offerPackage(env, true)
+}
+
+// offerPackage is OfferPackage. Only a sync counts a failure: a session start
+// tells the user when more than one failed.
+func offerPackage(env *core.Env, sync bool) Offer {
+	if env.ShareRoot == "" || !env.Config.UpdatesItself() {
+		return Offer{}
+	}
+	all, unnoted := packages(env)
+	for _, dir := range unnoted {
+		rememberPackage(env.StateDir, dir)
 	}
 	st := readPackages(env.StateDir)
-	if len(st.Folders) == 0 {
-		return ""
+	var pkg localPackage
+	if len(all) > 0 {
+		pkg = all[0]
 	}
-	pkg, ok := st.newest()
-	offer := ok && core.NewerRelease(pkg.version, shareVersion(env)) && !wentBack(env, pkg.version)
+	offer := len(all) > 0 && core.NewerRelease(pkg.version, shareVersion(env)) && !wentBack(env, pkg.version)
 	staged := filepath.Join(env.StateDir, packageStaged) // there now: its sync was stopped
 	if !offer && st.Problem == nil && !core.Exists(staged) {
-		return ""
+		return Offer{}
 	}
 	unlock, err := core.Lock(env.StateDir, packageLock)
-	if err != nil {
-		return "" // another sync is at it
+	switch {
+	case !offer && err != nil:
+		return Offer{}
+	case errors.Is(err, core.ErrLocked):
+		return Offer{version: pkg.version, busy: "another command on this host is putting it on the exchange right now"}
+	case err != nil:
+		return Offer{version: pkg.version, problem: err.Error()} // PackageStatus finds it too
 	}
 	defer unlock()
 	defer os.RemoveAll(staged)
 	st = readPackages(env.StateDir)
-	line := ""
+	res := Offer{}
 	if offer {
+		res.version = pkg.version
 		err = offerRelease(env, pkg, staged)
 	}
 	switch {
 	case errors.Is(err, core.ErrLocked):
-		return "" // another host deploys; the next sync looks again
-	case !offer || errors.Is(err, errOvertaken):
-		st.Problem = nil
+		res.busy = "another host is putting a version on the exchange right now"
+		return res
+	case errors.Is(err, errOvertaken):
+		st.Problem, res = nil, Offer{}
 	case err != nil:
-		p := packageProblem{Version: pkg.version, Text: err.Error(), Syncs: 1}
+		p := packageProblem{Version: pkg.version, Text: err.Error()}
 		if old := st.Problem; old != nil && old.Version == pkg.version {
-			p.Syncs, p.Told = old.Syncs+1, old.Told
+			p.Syncs, p.Told = old.Syncs, old.Told
+		}
+		if sync {
+			p.Syncs++
 		}
 		st.Problem = &p
-		line = "The package of claude-exchange " + pkg.version + " on this computer was not put on the exchange: " + p.Text + ". The next sync tries again."
+		res.problem = p.Text
 	default:
 		st.Problem = nil
-		line = "Put claude-exchange " + pkg.version + " on the exchange, from the package on this computer; every host updates itself."
 	}
 	_ = st.save(env.StateDir)
-	return line
+	return res
 }
 
 // offerRelease deploys pkg. It first makes a copy of it in the folder staged: an
@@ -280,25 +301,32 @@ func offerRelease(env *core.Env, pkg localPackage, staged string) error {
 	if err := os.RemoveAll(staged); err != nil {
 		return err
 	}
-	if err := stagePackage(pkg, staged); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			err = fmt.Errorf("%w: %v", errIncomplete, err)
-		}
-		if errors.Is(err, errIncomplete) {
-			err = fmt.Errorf("%w. If no upgrade is running right now, install the package again", err)
-		}
+	if err := checkPackage(pkg, staged); err != nil {
 		return err
 	}
 	rel, err := openRelease(staged)
 	if err != nil {
-		return fmt.Errorf("%w: a program, the skill or VERSION is not in it. If no upgrade is running right now, install the package again", errIncomplete)
+		return err
 	}
 	return deployOver(env, rel, io.Discard, func(there string) bool {
 		return core.NewerRelease(rel.version, there) && !wentBack(env, rel.version)
 	})
 }
 
-// stagePackage copies the release in pkg to the folder to. Every file must have
+// checkPackage returns why the release in pkg cannot be put on the exchange, nil
+// when it can. With a folder to, it also makes a copy of it there.
+func checkPackage(pkg localPackage, to string) error {
+	err := stagePackage(pkg, to)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = fmt.Errorf("%w: %v", errIncomplete, err)
+	}
+	if errors.Is(err, errIncomplete) {
+		err = fmt.Errorf("%w. If no upgrade is running right now, install the package again", err)
+	}
+	return err
+}
+
+// stagePackage copies the release in pkg to the folder to, "" for none. Every file must have
 // the checksum in the list of the package, and nobody but this user and the
 // administrator may be able to change any of them.
 func stagePackage(pkg localPackage, to string) error {
@@ -319,6 +347,7 @@ func stagePackage(pkg localPackage, to string) error {
 	if err != nil {
 		return fmt.Errorf("%w: %s cannot be read (%v)", errIncomplete, list, err)
 	}
+	missing := releaseFiles()
 	for _, row := range rows {
 		name, ok := strings.CutPrefix(strings.ReplaceAll(row[0], `\`, "/"), packageName+"/"+packageRelease+"/")
 		if !ok {
@@ -328,16 +357,26 @@ func stagePackage(pkg localPackage, to string) error {
 		if !filepath.IsLocal(rel) || len(row) < 2 {
 			return fmt.Errorf("%w: %s names %q", errIncomplete, list, row[0])
 		}
-		if err := stageFile(filepath.Join(pkg.dir, rel), filepath.Join(to, rel), row[1]); err != nil {
+		dst := ""
+		if to != "" {
+			dst = filepath.Join(to, rel)
+		}
+		if err := stageFile(filepath.Join(pkg.dir, rel), dst, row[1]); err != nil {
 			return err
 		}
+		missing = slices.DeleteFunc(missing, func(m string) bool { return m == name })
 	}
-	if data, err := core.ReadFile(filepath.Join(to, "VERSION")); err != nil || strings.TrimSpace(string(data)) != pkg.version {
+	if len(missing) > 0 {
+		return fmt.Errorf("%w: %s does not name %s", errIncomplete, list, missing[0])
+	}
+	// The file has the checksum of the list, so it is the same in the copy.
+	if data, err := core.ReadFile(filepath.Join(pkg.dir, "VERSION")); err != nil || strings.TrimSpace(string(data)) != pkg.version {
 		return fmt.Errorf("%w: its VERSION is not %s", errIncomplete, pkg.version)
 	}
 	return nil
 }
 
+// stageFile checks the file src and copies it to dst, unless that is "".
 func stageFile(src, dst, sum string) error {
 	if err := onlyMine(src); err != nil {
 		return err
@@ -347,6 +386,22 @@ func stageFile(src, dst, sum string) error {
 		return err
 	}
 	defer in.Close()
+	hash := sha256.New()
+	if dst == "" {
+		_, err = io.Copy(hash, in)
+	} else {
+		err = copyHashed(dst, in, hash)
+	}
+	if err != nil {
+		return err
+	}
+	if sum != "sha256="+base64.RawURLEncoding.EncodeToString(hash.Sum(nil)) {
+		return fmt.Errorf("%w: %s is not the file of this version", errIncomplete, src)
+	}
+	return nil
+}
+
+func copyHashed(dst string, in io.Reader, hash io.Writer) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
@@ -358,29 +413,19 @@ func stageFile(src, dst, sum string) error {
 	if err != nil {
 		return err
 	}
-	hash := sha256.New()
 	_, err = io.Copy(io.MultiWriter(out, hash), in)
-	if cerr := out.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	if sum != "sha256="+base64.RawURLEncoding.EncodeToString(hash.Sum(nil)) {
-		return fmt.Errorf("%w: %s is not the file of this version", errIncomplete, src)
-	}
-	return nil
+	return errors.Join(err, out.Close())
 }
 
 // PackageStatus describes the package on this computer with its version, "" when
 // there is none. fine is false when the user has to do something.
 func PackageStatus(env *core.Env) (text string, fine bool) {
-	st := readPackages(env.StateDir)
-	pkg, ok := st.newest()
-	if !ok {
+	all, _ := packages(env)
+	if len(all) == 0 {
 		return "", true
 	}
-	text = fmt.Sprintf("claude-exchange %s in %s", pkg.version, filepath.Dir(pkg.dir))
+	pkg, st := all[0], readPackages(env.StateDir)
+	text = pkg.String()
 	there := shareVersion(env)
 	switch {
 	case env.ShareRoot == "" || there == "":
@@ -394,9 +439,27 @@ func PackageStatus(env *core.Env) (text string, fine bool) {
 	case st.Problem != nil && st.Problem.Version == pkg.version:
 		return text + "; it was not put on the exchange: " + st.Problem.Text + ". The next sync tries again", false
 	default:
+		// A sync that could not write to the state dir left no note.
+		if err := offerFails(env, pkg); err != nil {
+			return text + "; it cannot be put on the exchange: " + err.Error(), false
+		}
 		text += "; the next sync puts it on the exchange"
 	}
 	return text, true
+}
+
+// offerFails looks for what would stop the next sync from putting pkg on the
+// exchange.
+func offerFails(env *core.Env, pkg localPackage) error {
+	unlock, err := core.Lock(env.StateDir, packageLock)
+	if errors.Is(err, core.ErrLocked) {
+		return nil // one is at it
+	}
+	if err != nil {
+		return err
+	}
+	unlock()
+	return checkPackage(pkg, "")
 }
 
 // packageNews tells a session start once about a package that more than one
@@ -416,41 +479,4 @@ func packageNews(env *core.Env, source string) string {
 	}
 	return core.Truncate(oneLine(fmt.Sprintf("[claude-exchange] The package of claude-exchange %s on this computer could not be put on the exchange, so the hosts do not get this version; tell the user once: %s.",
 		p.Version, p.Text)), 1000)
-}
-
-// setupCommands need the release files beside the program, so the program of the
-// package runs them itself.
-var setupCommands = []string{"init", "install", "deploy", "uninstall"}
-
-// handOverPackage runs the installed program in place of the one of a package:
-// the exchange keeps the installed one up to date, on every host alike. Before
-// that it remembers the package, and at a sync puts a later release on the
-// exchange itself, because the installed program can be from before 1.4.5 and
-// know nothing about packages.
-func handOverPackage(exe string, args []string) (code int, done bool) {
-	dir := packageOf(exe)
-	env, err := core.Paths()
-	if dir == "" || err != nil || !isFile(env.LocalBin) {
-		return 0, false
-	}
-	cmd := ""
-	if len(args) > 0 {
-		cmd = args[0]
-	}
-	if cmd != "uninstall" {
-		rememberPackage(env.StateDir, dir)
-	}
-	if cmd == "" || slices.Contains(setupCommands, cmd) {
-		return 0, false
-	}
-	if cmd == "sync" && !slices.ContainsFunc(args, func(a string) bool { return a == "--wait" || a == "--help" || a == "-h" }) {
-		if env, err := core.Load(); err == nil {
-			line := offerPackage(env)
-			_ = os.Setenv(packageDone, "1")
-			if line != "" && !slices.Contains(args, "--quiet") {
-				fmt.Println(line)
-			}
-		}
-	}
-	return runInstead(env.LocalBin, args)
 }

@@ -68,6 +68,12 @@ func SelfUpdate(env *core.Env) (Updated, error) {
 }
 
 func selfUpdate(env *core.Env, exe, goos, goarch string) (Updated, error) {
+	return updateInstalled(env, exe, core.Version, goos, goarch)
+}
+
+// updateInstalled is selfUpdate for the program exe, which has the version
+// running.
+func updateInstalled(env *core.Env, exe, running, goos, goarch string) (Updated, error) {
 	var up Updated
 	if env.ShareRoot == "" || !env.Config.UpdatesItself() {
 		return up, nil
@@ -100,7 +106,7 @@ func selfUpdate(env *core.Env, exe, goos, goarch string) (Updated, error) {
 		}
 		name, nameW = "cx", "cxw"
 	}
-	if version != core.Version {
+	if version != running {
 		src := shareBinary(env.ShareRoot, name, goos, goarch)
 		if !core.Exists(src) {
 			// No binary of that version for this OS: its skill is not for

@@ -74,13 +74,18 @@ func noteHighest(env *core.Env, version, there string) error {
 // release is an unpacked release archive.
 type release struct{ dir, version string }
 
+// releaseFiles are the files that every release has, with / between folders.
+func releaseFiles() []string {
+	return append([]string{"VERSION", "skill/claude-exchange/SKILL.md"}, releasePrograms...)
+}
+
 // openRelease checks that dir holds a complete release.
 func openRelease(dir string) (release, error) {
 	r := release{dir: dir}
 	missing := func(name string) error {
 		return fmt.Errorf("%s is not a release of claude-exchange: it has no %s; unpack a release archive and run its claude-exchange deploy, or name the unpacked folder with --from DIR", dir, name)
 	}
-	for _, name := range append([]string{"VERSION", "skill/claude-exchange/SKILL.md"}, releasePrograms...) {
+	for _, name := range releaseFiles() {
 		if st, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); err != nil || !st.Mode().IsRegular() {
 			return r, missing(name)
 		}

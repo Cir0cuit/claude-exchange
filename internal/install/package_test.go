@@ -68,18 +68,21 @@ func packageHost(t *testing.T, there, version string) (env *core.Env, venv, dir 
 	return env, venv, dir
 }
 
+// offer is what a sync without a server says about the packages.
+func offer(env *core.Env) string { return OfferPackage(env).Line(env, "") }
+
 func TestOfferPackage(t *testing.T) {
 	env, venv, _ := packageHost(t, "3.0.0", "3.0.0")
 	half := env.SharePath("bin", "."+releasePrograms[0]+".123.tmp")
 	writeFile(t, half, "3.")
-	if line := OfferPackage(env); line != "" || shareVersion(env) != "3.0.0" {
+	if line := offer(env); line != "" || shareVersion(env) != "3.0.0" {
 		t.Fatalf("the same version: %q", line)
 	}
 	newPackage(t, venv, "python3.13", "3.1.0")
 	if text, _ := PackageStatus(env); !strings.Contains(text, "claude-exchange 3.1.0 in ") || !strings.Contains(text, "the next sync puts it on the exchange") {
 		t.Errorf("status: %s", text)
 	}
-	if line := OfferPackage(env); !strings.Contains(line, "Put claude-exchange 3.1.0 on the exchange") {
+	if line := offer(env); !strings.Contains(line, "Put claude-exchange 3.1.0 on the exchange") {
 		t.Fatalf("after the upgrade: %q", line)
 	}
 	for _, name := range releasePrograms {
@@ -96,7 +99,7 @@ func TestOfferPackage(t *testing.T) {
 	}
 	before, err := os.Stat(filepath.Join(env.StateDir, packageFile))
 	must(t, err)
-	if line := OfferPackage(env); line != "" {
+	if line := offer(env); line != "" {
 		t.Errorf("the second time: %q", line)
 	}
 	if after, _ := os.Stat(filepath.Join(env.StateDir, packageFile)); !os.SameFile(before, after) {
@@ -109,12 +112,12 @@ func TestOfferPackage(t *testing.T) {
 	// The environment moved to another version of Python.
 	must(t, os.RemoveAll(filepath.Join(venv, "lib")))
 	newPackage(t, venv, "python3.14", "3.2.0")
-	if line := OfferPackage(env); !strings.Contains(line, "3.2.0") || shareVersion(env) != "3.2.0" {
+	if line := offer(env); !strings.Contains(line, "3.2.0") || shareVersion(env) != "3.2.0" {
 		t.Errorf("with another Python: %q", line)
 	}
 	// The package was removed.
 	must(t, os.RemoveAll(venv))
-	if text, _ := PackageStatus(env); OfferPackage(env) != "" || text != "" {
+	if text, _ := PackageStatus(env); offer(env) != "" || text != "" {
 		t.Errorf("a removed package: %q", text)
 	}
 }
@@ -130,19 +133,19 @@ func TestOfferPackageOnlyForLaterReleases(t *testing.T) {
 	} {
 		env, _, _ := packageHost(t, tt.there, tt.version)
 		text, _ := PackageStatus(env)
-		if line := OfferPackage(env); line != "" || shareVersion(env) != tt.there || !strings.Contains(text, tt.status) || strings.Contains(text, "next sync") {
+		if line := offer(env); line != "" || shareVersion(env) != tt.there || !strings.Contains(text, tt.status) || strings.Contains(text, "next sync") {
 			t.Errorf("%s over %s: %q, status %q", tt.version, tt.there, line, text)
 		}
 	}
 	env, _, _ := packageHost(t, "3.0.1-dev.202612251900", "3.0.1")
-	if OfferPackage(env); shareVersion(env) != "3.0.1" {
+	if offer(env); shareVersion(env) != "3.0.1" {
 		t.Error("the release does not follow its development build")
 	}
 
 	env, _, _ = packageHost(t, "3.0.0", "3.1.0")
 	no := false
 	env.Config.SelfUpdate = &no
-	if line := OfferPackage(env); line != "" || shareVersion(env) != "3.0.0" {
+	if line := offer(env); line != "" || shareVersion(env) != "3.0.0" {
 		t.Errorf("with self_update off: %q", line)
 	}
 	if text, fine := PackageStatus(env); !fine || !strings.Contains(text, "self_update is off") {
@@ -171,7 +174,7 @@ func TestOfferPackageThatIsNotComplete(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			env, venv, dir := packageHost(t, "3.0.0", "3.1.0")
 			spoil(t, dir)
-			if line := OfferPackage(env); !strings.Contains(line, "it is not complete") || shareVersion(env) != "3.0.0" ||
+			if line := offer(env); !strings.Contains(line, "it is not complete") || shareVersion(env) != "3.0.0" ||
 				readFile(t, env.SharePath("bin", "claude-exchange-linux-amd64")) != "binary v2" {
 				t.Errorf("%q", line)
 			}
@@ -180,14 +183,14 @@ func TestOfferPackageThatIsNotComplete(t *testing.T) {
 			if news := packageNews(env, "startup"); news != "" {
 				t.Errorf("after one sync: %s", news)
 			}
-			OfferPackage(env)
+			offer(env)
 			if news := packageNews(env, "compact"); news != "" {
 				t.Errorf("in a session that goes on: %s", news)
 			}
 			if news := packageNews(env, "startup"); !strings.Contains(news, "could not be put on the exchange") {
 				t.Errorf("after two syncs: %q", news)
 			}
-			OfferPackage(env)
+			offer(env)
 			if news := packageNews(env, "startup"); news != "" {
 				t.Errorf("said again: %s", news)
 			}
@@ -195,7 +198,7 @@ func TestOfferPackageThatIsNotComplete(t *testing.T) {
 				t.Errorf("status: %s", text)
 			}
 			newPackage(t, venv, "python3.13", "3.2.0")
-			if OfferPackage(env); shareVersion(env) != "3.2.0" || readPackages(env.StateDir).Problem != nil {
+			if offer(env); shareVersion(env) != "3.2.0" || readPackages(env.StateDir).Problem != nil {
 				t.Error("a complete package does not settle it")
 			}
 		})
@@ -214,11 +217,11 @@ func TestOfferPackageThatOthersCanChange(t *testing.T) {
 		}
 		p := filepath.Join(dir, open)
 		must(t, os.Chmod(p, 0o777))
-		if line := OfferPackage(env); !strings.Contains(line, "other users can write to "+p) || shareVersion(env) != "3.0.0" {
+		if line := offer(env); !strings.Contains(line, "other users can write to "+p) || shareVersion(env) != "3.0.0" {
 			t.Errorf("%s: %q", open, line)
 		}
 		must(t, os.Chmod(p, 0o755))
-		if OfferPackage(env); shareVersion(env) != "3.1.0" {
+		if offer(env); shareVersion(env) != "3.1.0" {
 			t.Errorf("%s: closed again, it still does not go out", open)
 		}
 	}
@@ -228,16 +231,16 @@ func TestOfferPackageThatOthersCanChange(t *testing.T) {
 // has the later one.
 func TestOfferPackageAfterGoingBack(t *testing.T) {
 	env, venv, _ := packageHost(t, "3.0.0", "3.1.0")
-	OfferPackage(env)
+	offer(env)
 	must(t, Deploy(env, newRelease(t, "3.0.0"), &bytes.Buffer{}))
-	if line := OfferPackage(env); line != "" || shareVersion(env) != "3.0.0" {
+	if line := offer(env); line != "" || shareVersion(env) != "3.0.0" {
 		t.Errorf("the package came back: %q", line)
 	}
 	if text, _ := PackageStatus(env); !strings.Contains(text, "the exchange went back to 3.0.0") {
 		t.Errorf("status: %s", text)
 	}
 	newPackage(t, venv, "python3.13", "3.1.1")
-	if OfferPackage(env); shareVersion(env) != "3.1.1" {
+	if offer(env); shareVersion(env) != "3.1.1" {
 		t.Error("the next release does not go out")
 	}
 	// A host that was off meanwhile and never saw 3.1.1 does not undo it either.
@@ -245,16 +248,16 @@ func TestOfferPackageAfterGoingBack(t *testing.T) {
 	must(t, os.Remove(env.SharePath(highestFile)))
 	must(t, Deploy(env, newRelease(t, "3.0.0"), &bytes.Buffer{}))
 	two := *env
-	two.StateDir = filepath.Join(t.TempDir(), "state")
+	two.Home, two.StateDir = t.TempDir(), filepath.Join(t.TempDir(), "state")
 	rememberPackage(two.StateDir, newPackage(t, filepath.Join(t.TempDir(), "venv"), "python3.13", "3.1.1"))
-	if line := OfferPackage(&two); line != "" || shareVersion(env) != "3.0.0" {
+	if line := offer(&two); line != "" || shareVersion(env) != "3.0.0" {
 		t.Errorf("another host brings the package back: %q", line)
 	}
 	// Another exchange has its own history.
 	other := filepath.Join(t.TempDir(), "other")
 	writeFile(t, filepath.Join(other, "bin", "VERSION"), "3.0.0\n")
 	env.ShareRoot = other
-	if OfferPackage(env); shareVersion(env) != "3.1.1" {
+	if offer(env); shareVersion(env) != "3.1.1" {
 		t.Error("another exchange does not get the package")
 	}
 }
@@ -263,18 +266,18 @@ func TestOfferPackageAfterGoingBack(t *testing.T) {
 func TestOfferPackageFromTwoHosts(t *testing.T) {
 	env, _, _ := packageHost(t, "3.0.0", "3.1.0")
 	two := *env
-	two.StateDir = filepath.Join(t.TempDir(), "state")
+	two.Home, two.StateDir = t.TempDir(), filepath.Join(t.TempDir(), "state")
 	rememberPackage(two.StateDir, newPackage(t, filepath.Join(t.TempDir(), "venv"), "python3.12", "3.2.0"))
 	for range 2 {
-		OfferPackage(&two)
-		if line := OfferPackage(env); line != "" || shareVersion(env) != "3.2.0" {
+		offer(&two)
+		if line := offer(env); line != "" || shareVersion(env) != "3.2.0" {
 			t.Fatalf("%q, the exchange has %s", line, shareVersion(env))
 		}
 	}
 	// One host has both.
 	rememberPackage(env.StateDir, readPackages(two.StateDir).Folders[0])
-	if pkg, ok := readPackages(env.StateDir).newest(); !ok || pkg.version != "3.2.0" {
-		t.Errorf("the newest package is %+v", pkg)
+	if all, _ := packages(env); len(all) != 2 || all[0].version != "3.2.0" {
+		t.Errorf("the packages are %v", all)
 	}
 }
 
@@ -285,14 +288,14 @@ func TestOfferPackageWhileAnotherHostDeploys(t *testing.T) {
 	}
 	unlock, err := core.Lock(env.StateDir, packageLock)
 	must(t, err)
-	if line := OfferPackage(env); line != "" || shareVersion(env) != "3.0.0" {
+	if line := offer(env); line != "" || shareVersion(env) != "3.0.0" {
 		t.Errorf("two syncs of this host at once: %q", line)
 	}
 	unlock()
 	unlock, err = core.ShareLock(env, deployLock)
 	must(t, err)
 	defer unlock()
-	if line := OfferPackage(env); line != "" || shareVersion(env) != "3.0.0" || readPackages(env.StateDir).Problem != nil {
+	if line := offer(env); line != "" || shareVersion(env) != "3.0.0" || readPackages(env.StateDir).Problem != nil {
 		t.Errorf("while another deploy runs: %q", line)
 	}
 }
