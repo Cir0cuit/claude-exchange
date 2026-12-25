@@ -142,8 +142,8 @@ Or on a server (`nas` is a name from your `~/.ssh/config`, or `user@address`):
 A new session knows your other hosts. Run `/claude-exchange` in it for the first comparison.
 
 `init` and `install` add the skill, two session hooks in `settings.json` (with a backup), the MCP server
-`claude-exchange` and a sync every 15 minutes, on Linux also one at logout. `--dry-run` shows all of it without changing
-anything.
+`claude-exchange` and a sync every 15 minutes, on Linux also one at shutdown. `--dry-run` shows all of it without
+changing anything.
 
 You can also leave the work to Claude: unpack the release, start Claude Code in that folder and say
 *Install claude-exchange, follow INSTALL.md*.

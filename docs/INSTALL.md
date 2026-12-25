@@ -77,7 +77,7 @@ Options of both:
   installed again, ask the user whether to take its earlier name back with this option. Do it only when no other
   computer uses the name.
 - `--method auto|rsync|scp`: how files go to the server.
-- `--no-scheduler`: no sync every 15 minutes and none at logout; the session hooks still sync.
+- `--no-scheduler`: no sync every 15 minutes and no last sync at shutdown; the session hooks still sync.
 
 Both can run again at any time; every step checks first. A step that begins with `FAILED` says what to do. When the
 `claude` command was not found, run the printed line for the MCP server yourself.
@@ -102,7 +102,8 @@ Both can run again at any time; every step checks first. A step that begins with
 - two hooks in `~/.claude/settings.json`, SessionStart and SessionEnd, after a backup as
   `settings.json.bak-exchange-YYYYMMDD`
 - the MCP server `claude-exchange` at user scope, through `claude mcp add-json`
-- a systemd user timer and a user service for a last sync at logout, on Windows the scheduled task `ClaudeExchangeSync`
+- a systemd user timer and a user service for a last sync at shutdown, on Windows the scheduled task
+  `ClaudeExchangeSync`
 
 Something else that has one of these names is left alone. The installer names it and says what to do.
 
@@ -125,8 +126,12 @@ you create or join the exchange, because the installer records it. The example u
 3. Write the line for `/etc/fstab`, with the UUID and the numbers from `id -u` and `id -g`:
 
    ```
-   UUID=<uuid> /mnt/shared ntfs3 uid=<uid>,gid=<gid>,umask=077,windows_names,noatime,nofail 0 0
+   UUID=<uuid> /mnt/shared ntfs3 uid=<uid>,gid=<gid>,umask=077,windows_names,noatime,nofail,x-systemd.before=user@<uid>.service,x-systemd.device-timeout=15s 0 0
    ```
+
+   The last two options keep the partition mounted until the last sync at shutdown is done, and let a login wait at
+   most 15 seconds when the disk is missing. When a line is there without them, `claude-exchange doctor` prints it as
+   it should be.
 
    When `modinfo ntfs3` finds nothing, use the type `ntfs-3g` (package `ntfs-3g`). For exFAT, use the type `exfat` and
    leave out `windows_names`.

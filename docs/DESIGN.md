@@ -228,8 +228,7 @@ path that is not allowed are left out one by one. `claude-exchange sync`,
 - `tool_sections`: headings of CLAUDE.md sections that a tool writes itself
   (Class `tool_injected`), compared as in §4, with or without the `#` signs.
 
-Version 1.4.0 is the first published one. Earlier versions of claude-exchange
-were not published, but their files stay readable. They do not read
+The files of versions before 1.4.0 stay readable. Those versions do not read
 `exchange.json` and keep the lists that were built into them; both kinds of
 host can use the same exchange.
 
@@ -1074,7 +1073,7 @@ decision), `remember` (a memory of the same name), `tool_save` (the manifest),
 | MCP tool | CLI | arguments |
 |---|---|---|
 | `status` | `claude-exchange status` | — : hosts, last sync, share free space (warn < 1 GB), the server and its last sync, conflict copies, what is to review, open handoffs, inbox, versions, where the lists of what is copied are |
-| `sync` | `claude-exchange sync` | `verify` bool, `local` bool (leave the server out); CLI only: `quiet` (no output; a missing share then exits 0 with one line on stderr), `wait` (for logout: wait up to 40 s for a running sync, then sync; see §12 for the server part) |
+| `sync` | `claude-exchange sync` | `verify` bool, `local` bool (leave the server out); CLI only: `quiet` (no output; a missing share then exits 0 with one line on stderr), `wait` (for the last sync: wait up to 40 s for a running sync, then sync; see §12 for the server part) |
 | `diff` | `claude-exchange diff` | `kind` (one kind, or `all` = everything but memory; `memory` = the memory notes), `host`, `show` (`ask`, `all`), `include_decided` bool (implies `show=all`), `page` (1 to 1000, with `kind=memory`), `item` (one id in full) — see "Output of diff" |
 | `decide` | `claude-exchange decide` | `merged`, `declined`, `later` (lists of ids), `note`, `dismiss_info` bool, `kind` (`memory`), `rest` (`declined`, `later`; with `kind=memory`); or the older form `item`, `host`, `decision` (merged/declined/later) — see "Output of decide" |
 | `search` | `claude-exchange search` | `query`, `regex`, `in` (array), `hosts` (array), `project`, `since` (YYYY-MM-DD), `limit` |
@@ -1357,23 +1356,48 @@ with its result:
    `claude-exchange-final.service` (oneshot, `RemainAfterExit=yes`,
    `ExecStart=/bin/true`, `ExecStop=<local claude-exchange> sync --quiet
    --wait`, `TimeoutStopSec=60`, `WantedBy=default.target`) so a last sync runs
-   at logout/shutdown, after a SessionEnd sync that still holds the lock;
-   `daemon-reload`; `enable --now` the timer and the final service. Windows:
+   when the user's systemd stops, after a SessionEnd sync that still holds the
+   lock (see Last sync); `daemon-reload`; `enable --now` the timer and the final service. Windows:
    `schtasks /Create /F /TN ClaudeExchangeSync /XML <state dir>/schtask.xml`
    with a task definition (UTF-16) that repeats every 15 minutes, also on
    battery (`DisallowStartIfOnBatteries` and `StopIfGoingOnBatteries` false;
    `/SC MINUTE` cannot set that), `ExecutionTimeLimit` 10 minutes (6 hours with
    a server, for a slow line), `MultipleInstancesPolicy` IgnoreNew, action
    `<claude-exchangew.exe> sync --quiet`; the XML file is deleted afterwards.
-6. Linux only, and only for a local partition (its device is a path below
-   `/dev`), not for the local copy of a server: when the share's mount point is not in `/etc/fstab`, print the
-   fstab line and say that the session sets the mount up now, after asking
+6. Linux only, not for the local copy of a server: when the share is on a local
+   partition (its device is a path below `/dev`) and its mount point is not in
+   `/etc/fstab`, print the fstab line; when it is not ordered for the last
+   sync, print the change. Say that the session sets that up now, after asking
    the user once (never run sudo, never edit system files itself).
 7. Run a first sync, with the server too, and print `status`. A server that does
    not answer then is a problem of the install, and the next sync goes on.
 8. Say what is left for the user: restart Claude Code, after `claude-exchange
    init` how the other hosts join, and the path of the program when
    `claude-exchange` is not on PATH.
+
+**Last sync** (`install/lastsync.go`). `claude-exchange-final.service` syncs in
+its `ExecStop`, when the user's systemd (`user@<uid>.service`) stops: at
+shutdown and restart, and at logout only without lingering. With lingering the
+timer goes on after a logout. The network is still up at shutdown: `user@.service`
+is ordered after `systemd-user-sessions.service`, and that after
+`network.target` (looked at with systemd 257 and 262).
+
+The exchange must still be mounted. systemd orders a mount with `nofail` before
+nothing but `umount.target`, and unmounts it in the same moment. So the fstab
+line needs `x-systemd.before=user@<uid>.service`, which works for a partition
+and for `_netdev`. The start of the user's systemd, and with it the login, then
+waits for the mount: `x-systemd.device-timeout=15s` (network:
+`x-systemd.mount-timeout=15s`) bounds that when a disk is missing. A disk from
+`/dev/mapper` gets no limit, because the time to type its passphrase would
+count. A mount without `nofail` is before `local-fs.target` (or
+`remote-fs.target`) and needs nothing.
+
+`lateLastSync` compares `Before=` of the mount unit with `user@<uid>.service`
+and with what that starts after. When nothing matches, `claude-exchange doctor`
+reports a problem (a warning for a network share, where a user may want the
+login not to wait) with the exact change: the whole fstab line with the options
+added, `Before=` for a mount unit, a line for a mount that is not in fstab, or
+`daemon-reload` when fstab has the option and systemd does not know it yet.
 
 On a host without a config and without an exchange, every command, the MCP
 server and the hooks give the same reason: claude-exchange is not set up yet,
@@ -1389,8 +1413,8 @@ the server too, and the host's folder that the other hosts go on listing.
 `claude-exchange doctor` treats a missing scheduler (no unit files at all, or
 no systemd user session) as a warning; partial or outdated units, units not
 enabled, or a Windows task that runs only on mains power or another program are
-problems. It warns when `CLAUDE_CONFIG_DIR` and the configured Claude dir
-disagree. With a server it runs one `remote.Probe`, at most 30 s. A server that
+problems, and so is a partition that is not ordered for the last sync. It warns
+when `CLAUDE_CONFIG_DIR` and the configured Claude dir disagree. With a server it runs one `remote.Probe`, at most 30 s. A server that
 cannot be reached is a warning, a refused key, an unknown host key or a missing
 exchange a problem with its fix. It also warns about little space there, a
 clock that differs by more than 2 minutes, a folder that other accounts of the
@@ -1436,7 +1460,11 @@ a new version, or was edited or damaged here, is put right at the next session
 start or sync. A skill folder that is not ours is not touched. Nothing is done
 while running from the share itself, when claude-exchange is not installed
 locally, or when the share announces a version it has no binary of for this OS,
-or with `"self_update": false` in the config.
+or with `"self_update": false` in the config. The systemd units follow at the
+next sync of the new program (`install.RefreshUnits`, called like `Migrate`): a
+unit of ours that differs only in its description gets the present one, then
+`daemon-reload`. Anything else in a unit may be a change of the user and stays;
+doctor names it.
 
 **Former names** (`install/migrate.go`, `install/handover.go`). Before 1.4.0 the
 program was `cx` (`cxw`), the MCP server and the skill were `exchange`, and
@@ -1448,7 +1476,7 @@ the earlier program would go on installing that skill. A server gets the same.
 
 The present program then runs at the former path and moves the host over:
 `install.Migrate(env)`, called by `claude-exchange sync` (timer, detached sync
-or by hand; not the one at logout, not the MCP tool, never a hook), only as the
+or by hand; not the last sync, not the MCP tool, never a hook), only as the
 installed program, under the local lock `names`. Every part looks at what is
 there, so a run that was stopped is finished by the next one:
 
@@ -1543,7 +1571,7 @@ fails a build. It packs the folder as `claude-exchange-<version>.tar.gz` and
 `.zip`, copies both to names without the version, and writes `SHA256SUMS`.
 Files get fixed modes and the time of the commit (or `SOURCE_DATE_EPOCH`), so
 the same source, toolchain and packers give the same bytes. The default version
-is `1.4.0-dev.<date and time>`. That is no dotted number, so such a build never
+is `1.4.1-dev.<date and time>`. That is no dotted number, so such a build never
 counts as newer than a release. `go` comes from PATH, or from the environment
 variable `GO`. `build.sh deploy <share root>` puts a source snapshot into
 `src/` and calls `claude-exchange deploy` for the rest. A tag `v<dotted
@@ -1565,8 +1593,8 @@ Version: `core.Version`, set at build time with
   dirs (the state dir includes `<state dir>/review`), the Claude dir
   (install and self-update only: `skills/claude-exchange`; install and the move
   from the former names only: `settings.json`, `settings.local.json` and their
-  backups, `skills/exchange`) and `~/.config/systemd/user` (install
-  only).
+  backups, `skills/exchange`) and `~/.config/systemd/user` (install, the move
+  from the former names, and the descriptions of our units after an update).
 - Every sorting rule has a table-driven test, and one made-up world with
   many kinds of differences checks the totals (`TestSortingTotals`). The words
   a session is given are tested too: the MCP instructions and the tool
@@ -1623,14 +1651,14 @@ minutes, a transfer a second more for every 16 KB: a connection stays alive
 when the disk behind it hangs. Three signs of life in a row that fail end the
 sync, before another computer may take its lock. The timer, the hooks and
 `claude-exchange sync` have no limit for all of it. The MCP tool gives it 10
-minutes and leaves the rest to the next sync. `claude-exchange sync --wait`, at
-logout, has 60 s from systemd: 46 s for everything, 40 s of them at most for
+minutes and leaves the rest to the next sync. `claude-exchange sync --wait`, the
+last sync, has 60 s from systemd: 46 s for everything, 40 s of them at most for
 the server part, a third of what is left for the probe; the rest is for giving
 the locks back.
 
 **When another sync of this folder has the server part**, the mirror run comes
 first. Then the sync waits for the other one (2 minutes with `--quiet`, 30 s
-without, at logout until the time is over) and does its server part, because
+without, the last sync until the time is over) and does its server part, because
 what it just mirrored may have come too late for the other one.
 
 **Transport.** `ssh … host sh -s` with the script on stdin, values as

@@ -90,6 +90,10 @@ On a partition shared with Windows, Windows was hibernated or shut down with Fas
 down fully: hold Shift while you choose Shut down, or run `shutdown /s /t 0`. Do not force the mount on Linux: that
 can destroy data of the hibernated Windows.
 
+**at shutdown … can be unmounted before the last sync**\
+Make the change in `/etc/fstab` that `doctor` prints, and run `sudo systemctl daemon-reload`. It holds from the next
+shutdown on. Why: [The last sync](SETUPS.md#the-last-sync).
+
 **… is not mounted; the exchange in … is not used, because this host never synced with it**\
 The program found another exchange, for example on a drive that you plugged in. If it is the right one, run the
 command in the message.

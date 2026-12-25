@@ -6,6 +6,7 @@ How to connect your hosts, step by step. A *host* is one Claude Code install: an
 
 - [A partition for the operating systems of one computer](#a-partition-for-the-operating-systems-of-one-computer)
 - [A network share](#a-network-share)
+- [The last sync](#the-last-sync): what happens at shutdown and logout
 - [A server or NAS over SSH](#a-server-or-nas-over-ssh)
 - [A folder that is also synced with a server](#a-folder-that-is-also-synced-with-a-server)
 - [Later changes](#later-changes): add a host, change its name, move the exchange, leave
@@ -34,12 +35,12 @@ and Linux mounts it at `/mnt/shared`. Your user must have the same number (`id -
    If it shows the partition mounted somewhere else, for example under `/run/media`, unmount it there:
    `sudo umount <that place>`.
 
-2. Find your user and group number with `id`. The lines below have 1000 for both.
+2. Find your user and group number with `id`. The lines below have 1000 for both, also in `user@1000.service`.
 
 3. Add the line for the file system to `/etc/fstab`, with your UUID and numbers. NTFS:
 
    ```
-   UUID=<uuid> /mnt/shared ntfs3 uid=1000,gid=1000,umask=077,windows_names,noatime,nofail 0 0
+   UUID=<uuid> /mnt/shared ntfs3 uid=1000,gid=1000,umask=077,windows_names,noatime,nofail,x-systemd.before=user@1000.service,x-systemd.device-timeout=15s 0 0
    ```
 
    If the kernel has no `ntfs3` (`modinfo ntfs3` says so), install the package `ntfs-3g` and use that name for the type.
@@ -47,14 +48,17 @@ and Linux mounts it at `/mnt/shared`. Your user must have the same number (`id -
    exFAT:
 
    ```
-   UUID=<uuid> /mnt/shared exfat uid=1000,gid=1000,umask=077,noatime,nofail 0 0
+   UUID=<uuid> /mnt/shared exfat uid=1000,gid=1000,umask=077,noatime,nofail,x-systemd.before=user@1000.service,x-systemd.device-timeout=15s 0 0
    ```
 
    ext4, for Linux systems only:
 
    ```
-   UUID=<uuid> /mnt/shared ext4 noatime,nofail 0 2
+   UUID=<uuid> /mnt/shared ext4 noatime,nofail,x-systemd.before=user@1000.service,x-systemd.device-timeout=15s 0 2
    ```
+
+   What the last options do is in [The last sync](#the-last-sync). Leave `x-systemd.device-timeout` out when the disk
+   is unlocked with a passphrase at boot: the time to type it would count.
 
 4. Mount it:
 
@@ -129,10 +133,10 @@ Every computer mounts the same share (SMB or NFS), always at the same place, bef
    sudoedit /etc/nas-credentials
    ```
 
-3. Add a line to `/etc/fstab`, with your user and group number from `id`:
+3. Add a line to `/etc/fstab`, with your user and group number from `id`, also in `user@1000.service`:
 
    ```
-   //nas/share /mnt/nas cifs credentials=/etc/nas-credentials,uid=1000,gid=1000,file_mode=0700,dir_mode=0700,nofail,_netdev 0 0
+   //nas/share /mnt/nas cifs credentials=/etc/nas-credentials,uid=1000,gid=1000,file_mode=0700,dir_mode=0700,nofail,_netdev,x-systemd.before=user@1000.service,x-systemd.mount-timeout=15s 0 0
    ```
 
 4. Mount it:
@@ -149,8 +153,10 @@ Your user must have the same number on all computers. Install the package `nfs-c
 (Fedora, Arch), add this line to `/etc/fstab`, and mount it as in step 4 above:
 
 ```
-nas:/share /mnt/nas nfs nofail,_netdev 0 0
+nas:/share /mnt/nas nfs nofail,_netdev,x-systemd.before=user@1000.service,x-systemd.mount-timeout=15s 0 0
 ```
+
+The last two options are explained in [The last sync](#the-last-sync).
 
 The program opens its files on NFS for every account. Use a folder on the server that only your user can enter
 (`chmod 700`).
@@ -178,6 +184,26 @@ claude-exchange install --share Z:\claude-exchange
 Several computers can write at the same time: shared notes and tools are locked for that moment. When the share does
 not answer, Claude Code starts without the exchange after a second or two. For a computer that is often away from the
 network, use SSH instead: it then has a copy of its own.
+
+## The last sync
+
+On Linux a last sync runs when systemd ends the services of your user:
+
+- **Shutdown and restart**: always, but the exchange must still be mounted then. With `nofail` alone systemd unmounts it
+  at the same moment. `x-systemd.before=user@1000.service` keeps it mounted until your services have ended, on a
+  partition and on a network share.
+- **Logout**: only when your services end with your last session. After `loginctl enable-linger` they go on. The sync
+  every 15 minutes goes on too, and the last one comes at shutdown.
+
+The price is that your login after a start waits for the mount. The time limits end that wait when a disk is missing or
+a server does not answer. A network share also waits until the network is up. On a computer that is often away from its
+network, leave out `x-systemd.before` and `x-systemd.mount-timeout`: what is new since the sync before the shutdown then
+reaches the exchange after the next start.
+
+After a change in `/etc/fstab`, run `sudo systemctl daemon-reload`. For a mount unit of your own that has `nofail`, add
+`Before=user@1000.service` to its section `[Unit]`. `claude-exchange doctor` says when the order is wrong.
+
+On Windows there is no last sync at shutdown; the scheduled task and the session hooks sync.
 
 ## A server or NAS over SSH
 

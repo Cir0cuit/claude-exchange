@@ -64,7 +64,7 @@ hosts sent.
 - `--verify`: compare with the files on the exchange instead of the list of what was copied; for a mirror that looks
   wrong. This happens by itself once a day.
 - `--quiet`: print nothing unless something is wrong; an exchange that is not available is no error then
-- `--wait`: used at logout. Waits for a sync that is running, then syncs; gives up after one minute in total.
+- `--wait`: used for the last sync at shutdown and logout. Waits for a sync that is running, then syncs; gives up after one minute in total.
 
 A server that cannot be reached is no error. The output says how many changes wait.
 
@@ -190,7 +190,7 @@ joined.
 - `--method auto|rsync|scp`: how files go to the server. `auto` takes rsync when both sides have it and this host is
   not Windows.
 - `--host NAME`: the name of this host; by default the operating system
-- `--no-scheduler`: no sync every 15 minutes and none at logout; the session hooks still sync
+- `--no-scheduler`: no sync every 15 minutes and no last sync at shutdown; the session hooks still sync
 - `--dry-run`: show what would be done. It does not contact the server, so the name of the host can still change, and
   problems with the server show only in the real run.
 
