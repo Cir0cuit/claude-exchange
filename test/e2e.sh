@@ -804,6 +804,10 @@ if command -v python3 >/dev/null && GO=$(command -v "${GO:-go}"); then
 	out=$(uvcommand silent version 2>&1; uvcommand silent hook session-end </dev/null 2>&1; uvcommand silent help status 2>&1)
 	check "version, hook and help say nothing about it" "$out" eval 'has "$out" "claude-exchange 8.1.0" && lacks "$out" waits'
 	mv "$ROOT/silent/away" "$ROOT/silent/share"
+	rm "$ROOT/silent/home/.local/share/uv/tools/claude-exchange/lib/python3.13/site-packages/claude_exchange/release/$NATIVE"
+	out=$(uvcommand silent status 2>&1); rc=$?
+	check "a package without its program says how to repair it" "$out" \
+		eval 'test $rc -ne 0 && has "$out" "is missing. Install it again, with uv: uv tool install --reinstall claude-exchange"'
 fi
 check "no lock is left on the exchange" "$(ls -A "$NEW/.locks" "$SHARE/.locks" 2>&1)" \
 	eval 'test -d "$SHARE/.locks" && test -z "$(ls -A "$SHARE/.locks")$(ls -A "$NEW/.locks")"'

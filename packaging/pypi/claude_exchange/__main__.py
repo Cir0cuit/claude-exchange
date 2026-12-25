@@ -17,6 +17,8 @@ ARCH = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64
 def packaged():
     system, arch = platform.system().lower(), ARCH.get(platform.machine().lower(), platform.machine())
     path = os.path.join(RELEASE, "claude-exchange-%s-%s%s" % (system, arch, ".exe" if system == "windows" else ""))
+    if not os.path.isfile(path) and (system, arch) in (("linux", "amd64"), ("linux", "arm64"), ("windows", "amd64")):
+        sys.exit("The package claude-exchange is not complete: %s is missing. Install it again, with uv: uv tool install --reinstall claude-exchange" % path)
     if not os.path.isfile(path):
         sys.exit("claude-exchange has no program for %s on %s; it runs on Linux (x86-64, ARM64) and Windows (x86-64)" % (platform.system(), platform.machine()))
     if os.name != "nt" and not os.access(path, os.X_OK):
