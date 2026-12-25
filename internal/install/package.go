@@ -55,6 +55,9 @@ type packageProblem struct {
 	Told    bool   `json:"told"`  // a session start named it
 }
 
+// onlyMine is a variable for tests.
+var onlyMine = core.OnlyMine
+
 func readPackages(stateDir string) (st packageState) {
 	data, err := core.ReadFile(filepath.Join(stateDir, packageFile))
 	if err != nil || json.Unmarshal(data, &st) != nil {
@@ -124,7 +127,7 @@ func rememberPackage(stateDir, dir string) {
 	if dir == "" || inCache(dir) || slices.Contains(readPackages(stateDir).Folders, dir) {
 		return
 	}
-	if err := core.OnlyMine(dir); errors.Is(err, core.ErrOtherUser) {
+	if err := onlyMine(dir); errors.Is(err, core.ErrOtherUser) {
 		return
 	}
 	unlock, err := core.Lock(stateDir, packageLock)
@@ -295,7 +298,7 @@ func stagePackage(pkg localPackage, to string) error {
 	site := filepath.Dir(filepath.Dir(pkg.dir))
 	list := filepath.Join(site, packageName+"-"+pkg.version+".dist-info", "RECORD")
 	for _, p := range []string{pkg.dir, list} {
-		if err := core.OnlyMine(p); err != nil {
+		if err := onlyMine(p); err != nil {
 			return err
 		}
 	}
@@ -329,7 +332,7 @@ func stagePackage(pkg localPackage, to string) error {
 }
 
 func stageFile(src, dst, sum string) error {
-	if err := core.OnlyMine(src); err != nil {
+	if err := onlyMine(src); err != nil {
 		return err
 	}
 	in, err := core.OpenShared(src)

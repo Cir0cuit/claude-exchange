@@ -53,6 +53,12 @@ func packageHost(t *testing.T, there, version string) (env *core.Env, venv, dir 
 	te := newTestEnv(t)
 	writeFile(t, filepath.Join(te.share, "bin", "VERSION"), there+"\n")
 	env = te.load(t)
+	if err := core.OnlyMine(te.home); err != nil && runtime.GOOS == "windows" {
+		// The folders above the ones of a test are not always closed there.
+		t.Log(err)
+		onlyMine = func(string) error { return nil }
+		t.Cleanup(func() { onlyMine = core.OnlyMine })
+	}
 	venv = filepath.Join(te.home, ".local", "share", "uv", "tools", "claude-exchange")
 	dir = newPackage(t, venv, "python3.13", version)
 	rememberPackage(env.StateDir, dir)
