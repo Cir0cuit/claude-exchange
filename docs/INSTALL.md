@@ -12,9 +12,8 @@ can read it.
 
 With [uv](https://docs.astral.sh/uv/), run `uv tool install claude-exchange`. The command `claude-exchange` then works in
 any folder. When the shell does not find it, run `uv tool update-shell` and open a new shell. When uv says
-`Executable already exists: claude-exchange`, remove the earlier package with `pipx uninstall claude-exchange` or
-`pip uninstall claude-exchange` and run the command again. `uv tool upgrade --all` later brings new versions to every
-host.
+`Executable already exists: claude-exchange`, run `uv tool install --force claude-exchange`. `uv tool upgrade --all`
+later brings new versions to every host.
 
 When `~/.local/share/claude-exchange/claude-exchange` (Windows: `%LOCALAPPDATA%\claude-exchange\claude-exchange.exe`) is
 there already, this host is set up. Then run `claude-exchange sync` after the install with uv: the new version replaces

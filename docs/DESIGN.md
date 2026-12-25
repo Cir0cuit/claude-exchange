@@ -1791,7 +1791,10 @@ run from, and `install` puts a later release on the exchange before the first sy
 a session that starts earlier would take the older one from there. The folder of the
 Python version in the path (`python3.13`) stands for any version, because an
 environment can move to another one. Of several packages the one with the highest
-version counts, and doctor names them all. One that is gone is no source, and needs
+version counts, of the same version the one of uv, and doctor names them all. Doctor
+also asks the first command `claude-exchange` on `PATH` for its `version`: an earlier
+one is a copy that the user made, because the command of a package answers with the
+installed one. One that is gone is no source, and needs
 no clean-up. A package in a cache never counts (uvx, `pipx run`): above it is a
 `CACHEDIR.TAG`. The environments of uv and pipx have that file as well, beside
 their `pyvenv.cfg`, so it does not count there.
@@ -1819,7 +1822,8 @@ program for its `version`. When a package has a later release:
 When the exchange is away or locked, or the package cannot be used, nothing is
 replaced: the command runs in the earlier program, and the line says what waits. `hook`,
 `mcp`, `version`, `help` and the last sync (`--wait`) do not look, and `--quiet` prints
-nothing. `"self_update": false` leaves the installed program as it is.
+nothing. `"self_update": false` leaves the installed program as it is; `sync` then says
+that `install` replaces it.
 
 *Which version.* Only a dotted version after the one on the exchange. After a
 development build `1.4.5-dev.…` comes 1.4.5, not 1.4.4. The version is compared

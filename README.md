@@ -77,8 +77,8 @@ uv tool install claude-exchange
 ```
 
 If the terminal does not find the command `claude-exchange` afterwards, run `uv tool update-shell` and open a new
-terminal. If uv says `Executable already exists: claude-exchange`, remove the earlier package with
-`pipx uninstall claude-exchange` or `pip uninstall claude-exchange`, and run the command again.
+terminal. If uv says `Executable already exists: claude-exchange`, an earlier install has this command already. Then run
+`uv tool install --force claude-exchange`.
 
 Now decide where the *exchange* goes, the folder that connects your computers. It will hold your conversations and the
 API keys of your MCP servers, so use a place that only you can open.
@@ -188,19 +188,25 @@ uv tool upgrade claude-exchange
 ```
 
 The next sync there puts the new version on the exchange, and all computers update themselves at their next sync. To do
-that at once, run `claude-exchange sync`. With pipx or pip, upgrade it as usual; the rest is the same.
+that at once, run `claude-exchange sync`. After an upgrade from version 1.4.5 or earlier, this command is needed once.
+With pipx or pip, upgrade it as usual; the rest is the same.
 
-If you installed claude-exchange without uv, or used `uvx claude-exchange` so far, run this once instead:
+### From a download to uv
+
+If you downloaded claude-exchange, built it from the source or used `uvx claude-exchange` so far, run this once on one
+computer. If it does not have uv yet, install that first, as under *Install*.
 
 ```bash
 uv tool install claude-exchange
 claude-exchange sync
 ```
 
-The package takes the place of the earlier program. Your settings, the name of the computer and the exchange stay. After
-an upgrade from version 1.4.5 or earlier, run `claude-exchange sync` once, too.
+The new version takes the place of the earlier program. Your settings, the name of the computer and the exchange stay,
+and the other computers update themselves. You can delete the folder of the earlier download.
 
-Without uv, unpack the new release and run `./claude-exchange-linux-amd64 deploy` in its folder, on Windows
+### An update without uv
+
+Unpack the new release and run `./claude-exchange-linux-amd64 deploy` in its folder, on Windows
 `.\claude-exchange-windows-amd64.exe deploy`.
 
 ## Remove

@@ -53,9 +53,9 @@ Run `uv tool update-shell` and open a new terminal; with pipx, `pipx ensurepath`
 `uv tool install claude-exchange`. Without uv, call the program by its path, as at the top of this page.
 
 **error: Executable already exists: claude-exchange**\
-uv says this when the command is there already, from pipx or pip. It installs nothing then. Run
-`pipx uninstall claude-exchange` or `pip uninstall claude-exchange`, whichever you used, and then
-`uv tool install claude-exchange` again. The setup of this host stays.
+uv says this when the command is there already, from pipx, from pip or as a link that you made. It installs nothing then.
+Run `uv tool install --force claude-exchange`, which replaces only the command. The setup of this host stays. When a
+package of pipx or pip is left, `claude-exchange doctor` says how to remove it.
 
 **this program has no release files beside it**\
 `deploy`, and an `init` that creates an exchange, need all files of a release. Run them with the command that
@@ -312,14 +312,23 @@ does not, so run `uv tool install claude-exchange` and then `claude-exchange syn
 The command worked, with the version that was installed before. The end of the message says what is in the way, for
 example an exchange that is not mounted. Run `claude-exchange sync` when that is settled.
 
+**claude-exchange … from the package on this computer does not replace …: self_update is off**\
+`"self_update": false` in `config.json` keeps the program of this host as it is. Run `claude-exchange install` to replace
+it once, or delete the line `self_update` to follow every new version. For the other hosts, `claude-exchange deploy` puts
+the version on the exchange.
+
+**the command claude-exchange in a terminal is …, an earlier copy with version …**\
+A program that you copied or linked yourself comes first on `PATH`. Nothing updates it. Delete that file; the message
+says what to use instead.
+
 **… packages are installed; the one with the highest version counts, …**\
 claude-exchange is installed with more than one of uv, pipx and pip. That works. To have only one that you upgrade, run
-the commands in the message. When the command `claude-exchange` is gone after that, run
-`uv tool install --force claude-exchange`.
+the commands in the message. Of the same version, the package of uv counts. When the command `claude-exchange` is gone
+after that, run `uv tool install --force claude-exchange`.
 
 **The package of claude-exchange … on this computer was not put on the exchange: …**\
 The sync itself worked, and the next one tries again.
-- *it is not complete*: an upgrade was running at that moment. If the message stays, install the package again, with uv
+- *it is not complete*: an upgrade was running at that moment. If the message stays, run the command in it, with uv
   `uv tool install --reinstall claude-exchange`.
 - *other users can write to …*: every host would run a program that somebody else can change. Run the `chmod` in the
   message. On Windows, install the package in a folder of your user, where uv puts it by default.
