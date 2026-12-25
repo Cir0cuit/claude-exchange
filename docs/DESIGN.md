@@ -1802,7 +1802,8 @@ their `pyvenv.cfg`, so it does not count there.
 *An earlier installed program* (`install/takeover.go`). An install with uv takes the
 place of every earlier install. Programs up to 1.4.5 do not look for packages, so
 the command of the package does it. Before it hands over, it asks the installed
-program for its `version`. When a package has a later release:
+program for its `version`. When a package has a later release, or the installed
+program does not answer:
 
 1. The release goes to the exchange, as a sync does it. This host then follows the
    exchange, like at every update: a program that skipped it would go back at the

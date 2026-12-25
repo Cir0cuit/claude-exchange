@@ -149,6 +149,22 @@ func TestTakeOverWithoutSelfUpdate(t *testing.T) {
 	}
 }
 
+// A program that does not start is replaced too, with what the exchange has.
+func TestTakeOverOfBrokenProgram(t *testing.T) {
+	h := newTakeOverHost(t)
+	h.packageAt(t, "3.0.0")
+	must(t, Deploy(h.env, newRelease(t, "3.0.0"), &bytes.Buffer{}))
+	writeFile(t, h.env.LocalBin, "")
+	if out, replaced := h.takeOver(false); !replaced || !strings.HasPrefix(out, "claude-exchange 3.0.0 has replaced the installed program, which does not start, on this host") || !strings.HasPrefix(h.read(h.env.LocalBin), "3.0.0 ") {
+		t.Errorf("%v: %q", replaced, out)
+	}
+	writeFile(t, h.env.LocalBin, "")
+	h.env.ShareRoot, h.env.ShareErr = "", &core.ShareError{Reason: "the disk is away"}
+	if out, replaced := h.takeOver(false); replaced || !strings.Contains(out, "waits, and the installed program does not start: the disk is away.") {
+		t.Errorf("without the exchange: %v: %q", replaced, out)
+	}
+}
+
 func TestTakeOverFormerNames(t *testing.T) {
 	if runtime.GOOS == "windows" || runtime.GOARCH != "amd64" {
 		t.Skip("the host is a Linux one on x86-64")

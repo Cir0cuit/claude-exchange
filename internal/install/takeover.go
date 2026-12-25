@@ -1,6 +1,7 @@
 package install
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"os"
@@ -90,7 +91,7 @@ func versionOf(run Runner, path string) string {
 }
 
 // takeOver replaces the program installed, when a package on this computer has
-// a later release. The release goes to the exchange first, and this host then
+// a later release or the program does not start. The release goes to the exchange first, and this host then
 // follows the exchange as at every update: one that skipped the exchange would
 // go back at the next sync. sync is true when a sync follows. What was replaced,
 // or why it waits, goes to w. It returns true when the program was replaced.
@@ -100,8 +101,18 @@ func (in *installer) takeOver(installed string, sync bool, load func() (*core.En
 		return false // one of another user
 	}
 	version, was := all[0].version, versionOf(in.run, installed)
-	if !core.NewerRelease(version, was) {
+	if was == "" && in.goos != "windows" {
+		_ = os.Chmod(installed, 0o755)
+		was = versionOf(in.run, installed)
+	}
+	// One that does not start is replaced too: the hooks call it.
+	broken := was == ""
+	if !broken && !core.NewerRelease(version, was) {
 		return false
+	}
+	what := was
+	if broken {
+		what = "the installed program, which does not start,"
 	}
 	env, err := load()
 	if err != nil {
@@ -109,13 +120,17 @@ func (in *installer) takeOver(installed string, sync bool, load func() (*core.En
 	}
 	if !env.Config.UpdatesItself() {
 		if sync {
-			fmt.Fprintf(w, "claude-exchange %s from the package on this computer does not replace %s: self_update is off in %s. claude-exchange install replaces it once.\n", version, was, env.ConfigPath())
+			fmt.Fprintf(w, "claude-exchange %s from the package on this computer does not replace %s: self_update is off in %s. claude-exchange install replaces it once.\n", version, strings.TrimSuffix(what, ","), env.ConfigPath())
 		}
 		return false
 	}
 	in.env = env
 	waits := func(why string) bool {
-		fmt.Fprintf(w, "claude-exchange %s from the package on this computer waits, and %s goes on: %s. When that is settled, run claude-exchange sync.\n", version, was, strings.TrimSuffix(why, "."))
+		goes := ", and " + was + " goes on"
+		if broken {
+			goes = ", and the installed program does not start"
+		}
+		fmt.Fprintf(w, "claude-exchange %s from the package on this computer waits%s: %s. When that is settled, run claude-exchange sync.\n", version, goes, strings.TrimSuffix(why, "."))
 		return false
 	}
 	if err := env.EnsureLocalCopy(); err != nil {
@@ -129,11 +144,11 @@ func (in *installer) takeOver(installed string, sync bool, load func() (*core.En
 		}
 		return waits(offer.problem)
 	case offer.busy != "":
-		fmt.Fprintf(w, "%s, so this command still runs %s; the next one looks again.\n", offer.busy, was)
+		fmt.Fprintf(w, "%s, so this command still runs %s; the next one looks again.\n", offer.busy, cmp.Or(was, "without it"))
 		return false
 	}
 	there := shareVersion(env)
-	if there == was || core.NewerRelease(was, there) {
+	if !broken && (there == was || core.NewerRelease(was, there)) {
 		return false // the user went back to an earlier release
 	}
 	up, err := updateInstalled(env, installed, was, in.goos, runtime.GOARCH)
@@ -150,7 +165,7 @@ func (in *installer) takeOver(installed string, sync bool, load func() (*core.En
 	case offer.done():
 		where = " It is on the exchange, so every host updates itself."
 	}
-	fmt.Fprintf(w, "claude-exchange %s has replaced %s on this host; the config stays.%s\n", there, was, where)
+	fmt.Fprintf(w, "claude-exchange %s has replaced %s on this host; the config stays.%s\n", there, what, where)
 	in.exe = installed
 	lines := in.migrate()
 	if isFile(env.LocalBin) {
