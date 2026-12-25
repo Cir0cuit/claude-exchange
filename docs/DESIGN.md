@@ -810,7 +810,9 @@ An answer covers every version that was shown, with its parts:
   it, and settles the others that were shown. `<id>@<host>` names that version.
   Without a host it is the one that is now the same here (or gone here, for a
   removal), when that one was shown, else the one that speaks for the item. A
-  list that still offers entries is not settled (`Incomplete`).
+  list that still offers entries is not settled (`Incomplete`), unless the
+  caller named the host whose list was taken instead: then its entries are
+  declined with it.
 - `later` covers everything, as it decides nothing.
 
 A settled version is recorded as `declined` with `only` and `took` (the host

@@ -488,13 +488,13 @@ func Decide(env *core.Env, id, source, decision, note string) error {
 //
 // A record with Took is a version that was settled because the one of
 // another host was brought here. "merged" is not written for a host whose
-// list still has entries that are missing here, and such a list is not
-// settled either; incomplete reports that this happened.
+// list still has entries that are missing here; incomplete reports that this
+// happened.
 func decisionRecords(dx *decIndex, head string, records []Record, decision, note, at string, only bool) (updates map[string]Decision, written []Record, incomplete bool) {
 	updates = map[string]Decision{}
 	merged := false
 	for _, r := range records {
-		if decision == DecisionMerged && len(r.Elems) > 0 {
+		if decision == DecisionMerged && r.Took == "" && len(r.Elems) > 0 {
 			incomplete = true
 			continue
 		}
@@ -511,7 +511,7 @@ func decisionRecords(dx *decIndex, head string, records []Record, decision, note
 		// Entries of a list that were declined stay declined, whatever is
 		// decided about the list later.
 		d.Elems = dx.declinedElems(r.ID)
-		if decision == DecisionDeclined {
+		if d.Decision == DecisionDeclined {
 			d.Elems = mergeElems(d.Elems, r.Elems)
 		}
 		updates[r.ID+"@"+r.Host] = d

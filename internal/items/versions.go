@@ -293,9 +293,16 @@ func (n *node) answer(p *pass, id, version, decision string, shown map[string]st
 			}
 		}
 	}
+	// The entries of another list are settled only when the caller named the
+	// version: without that, the user may have approved those of every host.
+	_, isList := n.prim.src.val.([]any)
 	for _, c := range n.insts {
 		if !taken[c] && c.wasShown(shown) {
-			add(c, host)
+			took := host
+			if len(c.elems) > 0 && !(isList && version != "") {
+				took = "" // not merged while its entries are missing here
+			}
+			add(c, took)
 		}
 	}
 	return out, false

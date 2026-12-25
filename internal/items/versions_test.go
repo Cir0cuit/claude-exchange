@@ -173,6 +173,40 @@ func TestOneAnswerCoversEveryVersionShown(t *testing.T) {
 	})
 }
 
+// A list that this host lacks: the version of one host is chosen, and the
+// entries of the others are not offered again.
+func TestVersionsOfAList(t *testing.T) {
+	const id = "setting:deniedMcpServers"
+	setup := func() *world {
+		w := newWorld(t)
+		w.settings("fedora", obj{"deniedMcpServers": arr{"a", "x"}})
+		w.settings("windows", obj{"deniedMcpServers": arr{"b", "x"}})
+		if it := w.want(id, "ask new"); len(it.Versions()) != 1 {
+			t.Fatalf("item = %+v", it)
+		}
+		w.show()
+		w.settings("", obj{"deniedMcpServers": arr{"b", "x"}})
+		return w
+	}
+	w := setup()
+	res := w.decideMany([]Choice{{ID: id + "@windows", Decision: DecisionMerged}}, DecideOptions{})
+	if len(res.Items) != 1 || !reflect.DeepEqual(res.Items[0].Settled, []string{"fedora"}) || len(res.Incomplete) != 0 {
+		t.Errorf("result = %+v", res)
+	}
+	w.notListed(id)
+	w.settings("fedora", obj{"deniedMcpServers": arr{"a", "c", "x"}})
+	if it := w.want(id, "ask adds_entries"); strings.Contains(w.find(id).Adds, `"a"`) || !strings.Contains(w.find(id).Adds, `"c"`) {
+		t.Errorf("item = %+v", it)
+	}
+
+	// Without the host, the user may have approved the entries of both.
+	w = setup()
+	if res := w.decideMany([]Choice{{ID: id, Decision: DecisionMerged}}, DecideOptions{}); !reflect.DeepEqual(res.Incomplete, []string{id}) || res.Records != 0 {
+		t.Errorf("result = %+v", res)
+	}
+	w.want(id, "ask adds_entries")
+}
+
 // A version that would be hidden on its own is no part of the question.
 func TestOlderTextOfThisHostIsNoVersion(t *testing.T) {
 	w := newWorld(t)
