@@ -51,6 +51,9 @@ func runStatus(env *core.Env, a request) (string, error) {
 	if s := mirror.Problem(env); s != "" {
 		b.WriteString("PROBLEM: " + s + "\n")
 	}
+	if s := mirror.FileProblem(env); s != "" {
+		b.WriteString("PROBLEM: " + s + "\n")
+	}
 
 	writeHosts(&b, env, a.from)
 	writePending(&b, env)

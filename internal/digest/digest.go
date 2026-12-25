@@ -61,6 +61,9 @@ func sessionStart(env *core.Env, source, cwd string, budget time.Duration) strin
 	if s := mirror.Problem(env); s != "" {
 		header += "\nPROBLEM, tell the user: " + s
 	}
+	if s := mirror.FileProblem(env); s != "" {
+		header += "\nPROBLEM, tell the user: " + s
+	}
 
 	tail := ""
 	if startup {
