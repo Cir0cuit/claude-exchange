@@ -10,7 +10,8 @@ can read it.
 
 ## 1. Find the program
 
-Work in the folder of the unpacked release, the one with this file and `VERSION`. The program is
+With [uv](https://docs.astral.sh/uv/), `uvx claude-exchange` runs the program from any folder. Without it, work in the
+folder of the unpacked release, the one with this file and `VERSION`. The program is
 
 - Linux on x86-64: `./claude-exchange-linux-amd64`
 - Linux on ARM64: `./claude-exchange-linux-arm64`
@@ -179,8 +180,8 @@ down fully: hold Shift while choosing Shut down.
 
 ## Later
 
-- **Update**: unpack a new release on one host and run `claude-exchange deploy` in it. Every host updates itself at
-  its next session start or sync.
+- **Update**: run `uvx claude-exchange@latest deploy` on one host, or `claude-exchange deploy` in a new release that you
+  unpacked. Every host updates itself at its next session start or sync.
 - **Stop using a server**: `claude-exchange install --remote none`. This host goes on with its folder or local copy, and
   nothing is deleted.
 - **Leave out more**: a file `exchange.json` at the top of the exchange, for example `{"skip": ["skills/private"]}`,

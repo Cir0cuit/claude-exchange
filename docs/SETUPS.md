@@ -11,10 +11,10 @@ How to connect your hosts, step by step. A *host* is one Claude Code install: an
 - [A folder that is also synced with a server](#a-folder-that-is-also-synced-with-a-server)
 - [Later changes](#later-changes): add a host, change its name, move the exchange, leave
 
-`init` creates an exchange, once. `install` joins it, on every other host. Both run from an unpacked
-[release](https://github.com/Cir0cuit/claude-exchange/releases). In the commands below, `claude-exchange` stands for
-the program in that folder: `./claude-exchange-linux-amd64`, `./claude-exchange-linux-arm64` or
-`.\claude-exchange-windows-amd64.exe`.
+`init` creates an exchange, once. `install` joins it, on every other host. In the commands below, `claude-exchange`
+stands for `uvx claude-exchange`. Without [uv](https://docs.astral.sh/uv/) it stands for the program in an unpacked
+[release](https://github.com/Cir0cuit/claude-exchange/releases): `./claude-exchange-linux-amd64`,
+`./claude-exchange-linux-arm64` or `.\claude-exchange-windows-amd64.exe`.
 
 With `--dry-run` at the end, both say what they would do and change nothing. Both can be run again at any time.
 Restart Claude Code afterwards: a session that runs already has neither the hooks nor the MCP server.
