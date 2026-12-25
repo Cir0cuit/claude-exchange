@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"syscall"
 	"time"
 	"unsafe"
@@ -66,10 +67,15 @@ const (
 // does not keep others from replacing the file meanwhile.
 func ReadFile(path string) ([]byte, error) {
 	start := time.Now()
+	gone := false
 	for {
 		data, err := readOnce(path)
 		waited := time.Since(start)
 		switch {
+		// On FAT and some network shares a file is gone for a moment while
+		// it is replaced: look twice before it counts as missing.
+		case errors.Is(err, fs.ErrNotExist) && !gone:
+			gone = true
 		case (errors.Is(err, errSharingViolation) || errors.Is(err, errLockViolation)) && waited < renameRetryFor:
 		case errors.Is(err, syscall.ERROR_ACCESS_DENIED) && waited < deniedRetryFor:
 		default:
@@ -89,6 +95,23 @@ var readOnce = func(path string) ([]byte, error) {
 	return io.ReadAll(f)
 }
 
+// renameOver puts from in the place of to in one step. os.Rename first removes
+// the old file on Windows, and who looks at that moment finds none; os.Root
+// uses the rename of NTFS that has no such gap (and the other one where the
+// file system knows no better).
+func renameOver(from, to string) error {
+	dir := filepath.Dir(to)
+	if filepath.Dir(from) != dir {
+		return os.Rename(from, to)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return os.Rename(from, to)
+	}
+	defer root.Close()
+	return root.Rename(filepath.Base(from), filepath.Base(to))
+}
+
 // renameReplace renames from over to, retrying for a short while when
 // another program (Claude Code, an indexer, a virus scanner) has the target
 // open: Windows refuses the rename then instead of waiting.
@@ -99,7 +122,7 @@ func renameReplace(from, to string) error {
 	deadline := time.Now().Add(renameRetryFor)
 	wait := 10 * time.Millisecond
 	for {
-		err := os.Rename(from, to)
+		err := renameOver(from, to)
 		if err == nil || time.Now().After(deadline) ||
 			!(errors.Is(err, syscall.ERROR_ACCESS_DENIED) || errors.Is(err, errSharingViolation)) {
 			return err

@@ -12,7 +12,7 @@ import (
 )
 
 // A file that is in use is read once it is free. One without permission is
-// given up soon, and a missing one at once.
+// given up soon, and a missing one after a second look.
 func TestReadFileWaits(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	if err := os.WriteFile(path, []byte("content"), 0o644); err != nil {
@@ -45,8 +45,27 @@ func TestReadFileWaits(t *testing.T) {
 		t.Errorf("waited %v for a file without permission", d)
 	}
 	calls := refuse(0, 0)
-	if _, err := ReadFile(path + ".none"); !errors.Is(err, fs.ErrNotExist) || *calls != 1 {
+	if _, err := ReadFile(path + ".none"); !errors.Is(err, fs.ErrNotExist) || *calls != 2 {
 		t.Errorf("a missing file: %v after %d tries", err, *calls)
+	}
+	refuse(syscall.ERROR_FILE_NOT_FOUND, 1)
+	if data, err := ReadFile(path); err != nil || string(data) != "content" {
+		t.Errorf("a file that was gone for a moment: read %q, %v", data, err)
+	}
+	calls = refuse(0, 0)
+	inner := readOnce
+	readOnce = func(p string) ([]byte, error) {
+		data, err := inner(p)
+		switch *calls {
+		case 1:
+			return nil, &fs.PathError{Op: "open", Path: p, Err: errSharingViolation}
+		case 2:
+			return nil, &fs.PathError{Op: "open", Path: p, Err: syscall.ERROR_FILE_NOT_FOUND}
+		}
+		return data, err
+	}
+	if data, err := ReadFile(path); err != nil || string(data) != "content" {
+		t.Errorf("a file that was in use and then gone for a moment: read %q, %v", data, err)
 	}
 }
 
@@ -68,6 +87,13 @@ func TestReadFileWhileReplaced(t *testing.T) {
 				case <-stop:
 					return
 				default:
+				}
+				if data, err := readOnce(path); errors.Is(err, fs.ErrNotExist) {
+					t.Error("the file is gone while it is replaced")
+					return
+				} else if err == nil && len(data) != 4 {
+					t.Errorf("half a file: %q", data)
+					return
 				}
 				if data, err := ReadFile(path); err != nil || len(data) != 4 {
 					t.Errorf("read %q, %v", data, err)
