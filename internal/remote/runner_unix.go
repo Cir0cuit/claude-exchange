@@ -14,6 +14,7 @@ func lookProgram(name string) (string, error) { return exec.LookPath(name) }
 // whole group, because rsync and scp start an ssh of their own.
 func prepare(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	endWithParent(cmd.SysProcAttr)
 	cmd.Cancel = func() error {
 		pid := cmd.Process.Pid
 		err := syscall.Kill(-pid, syscall.SIGTERM)
