@@ -67,6 +67,23 @@ jobs:
           printf '@exit /b 0\r\n' >stub/claude.cmd
           export PATH="$PWD/stub:$PATH"
           claude-exchange init --share "$CLAUDE_EXCHANGE_HOME/exchange" --no-scheduler --dry-run
+      - name: A tool of uv puts its release on the exchange
+        if: runner.os == 'Linux'
+        env:
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          python -m pip install uv==0.14.0
+          HERE=$(mktemp -d)
+          export CLAUDE_EXCHANGE_HOME=$HERE/home UV_TOOL_DIR=$HERE/tools UV_TOOL_BIN_DIR=$HERE/bin
+          export PATH="$PWD/stub:$UV_TOOL_BIN_DIR:$PATH"
+          mkdir "$CLAUDE_EXCHANGE_HOME"
+          uv tool install --no-index --find-links wheels claude-exchange
+          claude-exchange init --share "$HERE/exchange" --no-scheduler
+          # As if the exchange had an earlier release and this host had not seen a later one
+          echo 1.4.0 >"$HERE/exchange/bin/VERSION"
+          rm "$CLAUDE_EXCHANGE_HOME/.local/state/claude-exchange/package.json"
+          claude-exchange sync
+          test "$(cat "$HERE/exchange/bin/VERSION")" = "${TAG#v}"
 
   publish:
     needs: test

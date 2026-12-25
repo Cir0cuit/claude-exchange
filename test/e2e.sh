@@ -634,6 +634,46 @@ wait_syncs
 out=$(on delta "$NEW/bin/$NATIVE" install --host "$SECOND"); rc=$?
 check "the command in the message settles it" "$out" \
 	eval 'test $rc -eq 0 && grep -q "Rule 3" "$NEW/hosts/$SECOND/claude/CLAUDE.md" && ! has "$(on delta "$DELTAPROG" status; on delta "$DELTAPROG" doctor)" "nothing new of this host"'
+# A Python package that uv, pipx or pip upgrades: its environment on gamma.
+if command -v python3 >/dev/null; then
+	SITE=$ROOT/gamma/home/tools/claude-exchange/lib/python3.13/site-packages
+	GAMMAPROG=$ROOT/gamma/home/.local/share/claude-exchange/claude-exchange
+	cp "$REPO/LICENSE" "$RELEASE/LICENSE"
+	# upgrade VERSION: puts a new release into the environment.
+	upgrade() {
+		printf '\n#%s\n' "$1" >>"$RELEASE/$NATIVE"
+		echo "$1" >"$RELEASE/VERSION"
+		rm -rf "$SITE" "$ROOT/wheels"
+		mkdir -p "$SITE" && touch "$SITE/../../../pyvenv.cfg"
+		python3 "$REPO/packaging/pypi/build_wheels.py" "$RELEASE" "$ROOT/wheels" >/dev/null &&
+			python3 -m zipfile -e "$ROOT/wheels/claude_exchange-$1-py3-none-win_amd64.whl" "$SITE"
+	}
+	command_of_package() { on gamma env PYTHONPATH="$SITE" PYTHONDONTWRITEBYTECODE=1 python3 -m claude_exchange "$@"; }
+	upgrade 7.1.0
+	out=$(command_of_package deploy; command_of_package sync); rc=$?
+	check "the command of a package deploys, and is the installed program for the rest" "$out" \
+		eval 'test $rc -eq 0 && test "$(cat "$NEW/bin/VERSION")" = 7.1.0 && cmp -s "$GAMMAPROG" "$RELEASE/$NATIVE" && lacks "$out" "Put claude-exchange"'
+	upgrade 7.2.0
+	out=$(on gamma "$GAMMAPROG" sync --quiet; on delta "$DELTAPROG" sync --quiet); rc=$?
+	check "after an upgrade of the package one sync brings it to every host" "$out" \
+		eval 'test $rc -eq 0 && test -z "$out" && test "$(cat "$NEW/bin/VERSION")" = 7.2.0 && cmp -s "$GAMMAPROG" "$RELEASE/$NATIVE" && cmp -s "$DELTAPROG" "$RELEASE/$NATIVE"'
+	upgrade 7.3.0
+	echo "half" >"$SITE/claude_exchange/release/claude-exchange-linux-arm64"
+	out=$(on gamma "$GAMMAPROG" sync); rc=$?
+	check "an upgrade that is not finished stays here, and the sync works" "$out" \
+		eval 'test $rc -eq 0 && has "$out" "it is not complete" && has "$out" "Synced $FIRST" && test "$(cat "$NEW/bin/VERSION")" = 7.2.0'
+	upgrade 7.3.0
+	out=$(command_of_package sync); rc=$?
+	check "the next sync puts it on the exchange" "$out" \
+		eval 'test $rc -eq 0 && test "$(grep -c "Put claude-exchange 7.3.0" <<<"$out")" -eq 1 && test "$(cat "$NEW/bin/VERSION")" = 7.3.0'
+	rm -r "$SITE"
+	out=$(on gamma "$GAMMAPROG" sync; on gamma "$GAMMAPROG" status); rc=$?
+	check "without the package the host works on" "$out" eval 'test $rc -eq 0 && lacks "$out" "Package on this computer"'
+	upgrade 7.4.0
+	out=$(command_of_package uninstall; command_of_package status)
+	check "after an uninstall the command of the package leaves nothing behind" "$out" \
+		eval 'test ! -e "$GAMMAPROG" && test ! -e "$ROOT/gamma/state/package.json" && test "$(cat "$NEW/bin/VERSION")" = 7.3.0'
+fi
 check "no lock is left on the exchange" "$(ls -A "$NEW/.locks" "$SHARE/.locks" 2>&1)" \
 	eval 'test -d "$SHARE/.locks" && test -z "$(ls -A "$SHARE/.locks")$(ls -A "$NEW/.locks")"'
 mkdir -p "$SHARE/.locks"
