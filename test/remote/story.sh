@@ -16,6 +16,7 @@ set -u
 export LC_ALL=C
 
 METHOD=$1 SSH_CONFIG=$2 RELEASES=$3 DIR=$4
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 case $(uname -m) in
 x86_64) NATIVE=claude-exchange-linux-amd64 ;;
 aarch64) NATIVE=claude-exchange-linux-arm64 ;;
@@ -325,6 +326,29 @@ unreadable() {
 		eval 'test $rc -eq 0 && test -f "$(copy_of sam)/hosts/$a/.mirror-id" && test -f "$(copy_of sam)/memory/shut.md" && test ! -e "$(copy_of sam)/hosts/$a/.cx-taken"'
 }
 
+# A package that uv installs on one computer reaches the server and the other
+# computer with the first command of it.
+package() {
+	CASE=package
+	local out rc T="nas:story/$CASE" site=$DIR/$CASE/alex/home/.local/share/uv/tools/claude-exchange/lib/python3.13/site-packages
+	command -v python3 >/dev/null || return 0
+	nas mkdir -p story
+	computer alex 9f0e2d3c-4b5a-4968-8776-655443322110
+	computer sam af0e2d3c-4b5a-4968-8776-655443322110
+	as alex "$RELEASES/old/$NATIVE" init --remote "$T" --method "$METHOD" --no-scheduler >/dev/null
+	as sam "$RELEASES/old/$NATIVE" install --remote "$T" --method "$METHOD" --no-scheduler >/dev/null
+	cp -R "$RELEASES/new" "$DIR/$CASE/release" && cp "$REPO/LICENSE" "$DIR/$CASE/release/"
+	python3 "$REPO/packaging/pypi/build_wheels.py" "$DIR/$CASE/release" "$DIR/$CASE/wheels" >/dev/null
+	mkdir -p "$site" && touch "$site/../../../pyvenv.cfg" && python3 -m zipfile -e "$DIR/$CASE/wheels/claude_exchange-9.2.0-py3-none-win_amd64.whl" "$site"
+	out=$(as alex env PYTHONPATH="$site" PYTHONDONTWRITEBYTECODE=1 python3 -m claude_exchange status); rc=$?
+	check "the first command of a package replaces the program" "$out" \
+		eval 'test $rc -eq 0 && has "$out" "claude-exchange 9.2.0 has replaced 9.1.0 on this host" && lacks "$out" "every host updates itself" && has "$(prog alex version)" 9.2.0'
+	wait_syncs
+	check "the sync that it starts brings the version to the server" "$(prog alex status)" nas grep -q 9.2.0 "story/$CASE/bin/VERSION"
+	out=$(prog sam sync)
+	check "and the other computer takes it from there" "$out" has "$(prog sam version)" 9.2.0
+}
+
 # What a user can get wrong during the setup.
 mistakes() {
 	CASE=mistakes
@@ -348,7 +372,7 @@ mistakes() {
 }
 
 mkdir -p "$DIR/log"
-for c in two_computers partition unreadable mistakes; do
+for c in two_computers partition unreadable package mistakes; do
 	($c) >"$DIR/log/$c" 2>&1 &
 done
 wait
