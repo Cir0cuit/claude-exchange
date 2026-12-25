@@ -80,6 +80,12 @@ func syncNow(env *core.Env, a args, mode syncMode) (string, error) {
 		rep, err = mirror.Run(env, mirror.Options{Verify: a.flag("verify"), Background: mode.background})
 		return err
 	}
+	// Before the server part, so that this sync sends the new program too. The
+	// last sync has no time for it.
+	offered := ""
+	if mode.deadline.IsZero() {
+		offered = install.OfferPackage(env)
+	}
 	res, err := syncBoth(env, run, a.flag("local"), mode)
 	if err != nil && !ran {
 		mirror.RecordFailure(env, mode.background, err)
@@ -92,6 +98,9 @@ func syncNow(env *core.Env, a args, mode syncMode) (string, error) {
 		return "", fmt.Errorf("sync failed: %w", err)
 	}
 	var b strings.Builder
+	if offered != "" {
+		b.WriteString(offered + "\n")
+	}
 	if busy {
 		b.WriteString("Another sync is already running; it brings the mirror up to date.\n")
 	} else {

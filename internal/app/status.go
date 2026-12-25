@@ -78,6 +78,9 @@ func runStatus(env *core.Env, a request) (string, error) {
 		b.WriteString(" (the local copy updates itself at the next session start or sync)")
 	}
 	b.WriteString(".\n")
+	if text, _ := install.PackageStatus(env); text != "" {
+		b.WriteString("Package on this computer: " + text + ".\n")
+	}
 	b.WriteString(whatIsCopied + "\n")
 	shared := env.Shared()
 	if len(shared.Skip) > 0 {

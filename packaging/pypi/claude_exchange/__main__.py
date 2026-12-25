@@ -1,7 +1,8 @@
 """Starts claude-exchange.
 
-init, install, deploy and uninstall run the program of this package, because they need the release files beside it.
-Everything else runs the installed program when there is one: the exchange keeps that one up to date.
+The program of this package decides what to do: init, install, deploy and uninstall it runs itself, because they need the
+release files beside it. For everything else it starts the installed program when there is one: the exchange keeps that
+one up to date. It also remembers this package, so that a sync finds the release of a later upgrade.
 """
 import os
 import platform
@@ -10,7 +11,6 @@ import subprocess
 import sys
 
 RELEASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "release")
-SETUP = {"init", "install", "deploy", "uninstall"}
 ARCH = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 
 
@@ -24,23 +24,12 @@ def packaged():
     return path
 
 
-def installed():
-    home = os.environ.get("CLAUDE_EXCHANGE_HOME")
-    if os.name == "nt":
-        base = os.path.join(home, "AppData", "Local") if home else os.environ.get("LOCALAPPDATA", "")
-        return os.path.join(base, "claude-exchange", "claude-exchange.exe")
-    return os.path.join(home or os.path.expanduser("~"), ".local", "share", "claude-exchange", "claude-exchange")
-
-
 def main():
-    args = sys.argv[1:]
-    program = installed()
-    if not args or args[0] in SETUP or not os.path.isfile(program):
-        program = packaged()
+    command = [packaged()] + sys.argv[1:]
     if os.name != "nt":
-        os.execv(program, [program] + args)
+        os.execv(command[0], command)
     try:
-        sys.exit(subprocess.call([program] + args))
+        sys.exit(subprocess.call(command))
     except KeyboardInterrupt:
         sys.exit(130)
 

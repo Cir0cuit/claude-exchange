@@ -164,7 +164,11 @@ func userPath(env *core.Env, p string) string {
 // from then until bin/VERSION says the same, no host takes the skill, so none
 // gets the new skill with the old program. A deploy that stops anywhere
 // leaves every host with what it has.
-func deploy(env *core.Env, rel release, w io.Writer) error {
+func deploy(env *core.Env, rel release, w io.Writer) error { return deployOver(env, rel, w, nil) }
+
+// deployOver is deploy for a release that goes only over some versions: over is
+// asked about the one on the exchange when no other host can change it any more.
+func deployOver(env *core.Env, rel release, w io.Writer, over func(there string) bool) error {
 	step := func(name, format string, args ...any) {
 		fmt.Fprintf(w, "%-10s %s\n", name+":", fmt.Sprintf(format, args...))
 	}
@@ -176,6 +180,9 @@ func deploy(env *core.Env, rel release, w io.Writer) error {
 		return err
 	}
 	defer unlock()
+	if over != nil && !over(shareVersion(env)) {
+		return errOvertaken
+	}
 
 	bin, skillTo := env.SharePath("bin"), env.SharePath("skill", "claude-exchange")
 	for _, dir := range []string{bin, skillTo} {

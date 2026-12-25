@@ -234,6 +234,8 @@ func (in *installer) removeBinary() {
 	}
 	if !in.opts.DryRun {
 		_ = os.Remove(namesPath(in.env))
+		_ = os.Remove(filepath.Join(in.env.StateDir, packageFile))
+		_ = os.RemoveAll(filepath.Join(in.env.StateDir, packageStaged))
 		removeIfEmpty(filepath.Dir(in.env.LocalBin))
 	}
 }

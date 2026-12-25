@@ -63,7 +63,7 @@ func newInstaller(opts Options, w io.Writer) (*installer, error) {
 		in.goos = runtime.GOOS
 	}
 	if in.exe == "" {
-		exe, err := os.Executable()
+		exe, err := runningProgram()
 		if err != nil {
 			return nil, fmt.Errorf("cannot find the running program: %w", err)
 		}
@@ -164,6 +164,7 @@ func (in *installer) setUpHost() error {
 	if err := in.copyBinary(); err != nil {
 		return err
 	}
+	in.notePackage()
 	in.copySkill()
 	in.installHooks()
 	in.registerMCP()
@@ -184,12 +185,25 @@ func (in *installer) setUpHost() error {
 	return in.result()
 }
 
+// notePackage remembers the package that this program comes from.
+func (in *installer) notePackage() {
+	dir := packageOf(in.exe)
+	if dir == "" || inCache(dir) {
+		return
+	}
+	if !in.opts.DryRun {
+		rememberPackage(in.env.StateDir, dir)
+	}
+	in.step("updates", "from the package in %s; when it is upgraded, the next sync here brings the new version to every host", filepath.Dir(dir))
+}
+
 // next says what is left for the user to do.
 func (in *installer) next() {
 	fmt.Fprintln(in.w, "\nRestart Claude Code on this host: a session that runs already has neither the hooks nor the MCP server.")
 	if in.created {
 		fmt.Fprintln(in.w, "On every other host, run:")
-		const run, folder = "  uvx claude-exchange install ", "--share FOLDER"
+		const run, folder = "  claude-exchange install ", "--share FOLDER"
+		fmt.Fprintln(in.w, "  uv tool install claude-exchange")
 		server := ""
 		if in.env.HasRemote() {
 			server = "--remote " + core.ShellWord(in.env.Remote.Target.String())
@@ -206,11 +220,44 @@ func (in *installer) next() {
 		if !in.env.IsLocalCopy() {
 			fmt.Fprintln(in.w, "FOLDER is the folder of the exchange as that host sees it.")
 		}
-		fmt.Fprintf(in.w, "Without uv, write the program of the unpacked release instead of uvx claude-exchange, here %s.\n", releaseProgram())
+		fmt.Fprintf(in.w, "Without uv, unpack the release there and write its program instead of claude-exchange, here %s.\n", releaseProgram())
 	}
-	if p, err := exec.LookPath("claude-exchange"); err != nil || !samePath(p, in.env.LocalBin) {
-		fmt.Fprintf(in.w, "In a terminal, run it as uvx claude-exchange, or without uv as %s\n", core.ShellWord(in.env.LocalBin))
+	in.sayCommand()
+}
+
+// sayCommand says how to run the program in a terminal, unless the command
+// claude-exchange does that already.
+func (in *installer) sayCommand() {
+	dir := packageOf(in.exe)
+	found := commandOnPath(environment(dir))
+	switch {
+	case samePath(found, in.env.LocalBin):
+	case dir != "" && inCache(dir):
+		fmt.Fprintln(in.w, "To have the command claude-exchange in a terminal, and new versions with uv tool upgrade --all, run this once:\n  uv tool install claude-exchange\n  claude-exchange sync")
+	case dir != "" && found != "":
+	case dir != "":
+		how := "uv tool update-shell"
+		if strings.Contains(filepath.ToSlash(dir), "/pipx/") {
+			how = "pipx ensurepath"
+		}
+		fmt.Fprintf(in.w, "A terminal does not find the command claude-exchange yet: run %s and open a new terminal. Until then, run %s\n", how, core.ShellWord(in.env.LocalBin))
+	default:
+		fmt.Fprintf(in.w, "In a terminal, run it as %s\n", core.ShellWord(in.env.LocalBin))
 	}
+}
+
+// commandOnPath is the command claude-exchange that a terminal finds, "" for
+// none. uvx puts the environment env on PATH only for its own run.
+func commandOnPath(env string) string {
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if !filepath.IsAbs(dir) || (env != "" && core.InsideDir(env, dir)) {
+			continue
+		}
+		if p, err := exec.LookPath(filepath.Join(dir, programName)); err == nil {
+			return p
+		}
+	}
+	return ""
 }
 
 // resolveShare: --share, else walk up from the program, else the share
