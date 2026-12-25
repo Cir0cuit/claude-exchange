@@ -333,8 +333,8 @@ func checkServerVersion(env *core.Env, version string) error {
 }
 
 // sendDeploy sends what a deploy put into the exchange on this side to the
-// server and reports whether it arrived.
-func sendDeploy(env *core.Env, version string, w io.Writer) bool {
+// server. The error says that it did not arrive, and what the user can do.
+func sendDeploy(env *core.Env, version string, w io.Writer) error {
 	step := func(format string, args ...any) {
 		fmt.Fprintf(w, "%-10s %s\n", "server:", fmt.Sprintf(format, args...))
 	}
@@ -344,20 +344,25 @@ func sendDeploy(env *core.Env, version string, w io.Writer) bool {
 	})
 	if err != nil {
 		step("not sent: %v", err)
-		return false
+	} else {
+		for _, l := range res.Lines() {
+			step("%s", shortLine(env, l))
+		}
 	}
-	for _, l := range res.Lines() {
-		step("%s", shortLine(env, l))
+	name := "the server"
+	if env.HasRemote() {
+		name = "the server " + env.Remote.Target.Host
 	}
 	switch {
+	case err != nil:
 	case res.SameBuild:
-		return true
-	case res.Err != nil || res.Busy || res.Held != "":
-		step("claude-exchange %s goes there with the next sync that works", version)
+		return nil
+	case res.OtherBuild:
+		return fmt.Errorf("%s has a claude-exchange %s already and keeps it, so this build was not sent; give the build a higher version number, for example with ./build.sh VERSION, and deploy that one", name, version)
 	case res.Version == version:
-		step("%s has another build of claude-exchange %s and keeps it; to send this one, give it a higher version number", env.Remote.Target.Host, version)
-	default:
-		step("%s keeps claude-exchange %s", env.Remote.Target.Host, res.Version)
+		return fmt.Errorf("%s has a claude-exchange %s already, and it could not be compared with this build; correct what is named above and run the same command again", name, version)
+	case res.Version != "" && !remote.Older(res.Version, version):
+		return fmt.Errorf("%s has claude-exchange %s and keeps it, so claude-exchange %s was not sent; give the build a higher version number and deploy that one", name, res.Version, version)
 	}
-	return false
+	return fmt.Errorf("%s did not get claude-exchange %s; correct what is named above and run the same command again, or wait: the next sync that works sends it", name, version)
 }

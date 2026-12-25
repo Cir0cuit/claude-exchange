@@ -218,6 +218,16 @@ two_computers() {
 	check "programs under the former names go along, the former skill goes" "$out" \
 		eval 'cmp -s "$B/bin/cx-linux-amd64" "$B/bin/claude-exchange-linux-amd64" && cmp -s "$B/bin/cxw-windows-amd64.exe" "$B/bin/claude-exchangew-windows-amd64.exe" &&
 		nas "cd story/$CASE && cmp bin/cx-linux-amd64 bin/claude-exchange-linux-amd64 && test ! -e skill/exchange/SKILL.md" && test ! -e "$B/skill/exchange/SKILL.md"'
+	cp -R "$RELEASES/new" "$DIR/$CASE/changed" && echo changed >>"$DIR/$CASE/changed/claude-exchange-linux-arm64" &&
+		echo changed >>"$DIR/$CASE/changed/claude-exchange-windows-amd64.exe"
+	out=$(as alex "$RELEASES/new/$NATIVE" deploy); rc=$?
+	check "the same deploy again" "$out" eval 'test $rc -eq 0 && has "$out" "Every host updates itself"'
+	out=$(as alex "$DIR/$CASE/changed/$NATIVE" deploy); rc=$?
+	check "a changed build under the same version is an error" "$out" eval 'test $rc -ne 0 && has "$out" "give the build a higher version number"'
+	out=$(as alex "$RELEASES/new/$NATIVE" deploy); rc=$?
+	check "the build of the server is fine again" "$out" test $rc -eq 0
+	out=$(CONFIG=$DOWN as alex "$RELEASES/new/$NATIVE" deploy); rc=$?
+	check "a deploy without the server is an error" "$out" eval 'test $rc -ne 0 && has "$out" "did not get claude-exchange 9.2.0" && has "$out" "version:"'
 	out=$(as sam "$RELEASES/old/$NATIVE" deploy); rc=$?
 	check "an older release does not replace it" "$out" eval 'test $rc -ne 0 && has "$out" "has claude-exchange 9.2.0" && grep -q 9.2.0 "$B/bin/VERSION" && nas grep -q 9.2.0 "story/$CASE/bin/VERSION"'
 	out=$(prog sam doctor)

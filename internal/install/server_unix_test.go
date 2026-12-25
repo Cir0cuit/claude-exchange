@@ -164,9 +164,8 @@ func TestServerSetup(t *testing.T) {
 	}
 	doc.Reset()
 	writeFile(t, filepath.Join(same, "claude-exchange-linux-arm64"), "another build of it")
-	must(t, Deploy(one.load(t), same, &doc))
-	if !strings.Contains(doc.String(), "another build of claude-exchange 3.1.0") || strings.Contains(doc.String(), "Every host updates itself") {
-		t.Errorf("another build of the same version:\n%s", doc.String())
+	if err := Deploy(one.load(t), same, &doc); err == nil || !strings.Contains(err.Error(), "higher version number") || strings.Contains(doc.String(), "Every host updates itself") {
+		t.Errorf("another build of the same version: %v\n%s", err, doc.String())
 	}
 	doc.Reset()
 	if err := Deploy(one.load(t), filepath.Dir(exe), &doc); err == nil || !strings.Contains(err.Error(), "server nas has claude-exchange 3.1.0") || readFile(t, filepath.Join(one.load(t).ShareRoot, "bin", "VERSION")) != "3.1.0\n" {
@@ -174,11 +173,16 @@ func TestServerSetup(t *testing.T) {
 	}
 	writeFile(t, down, "")
 	doc.Reset()
-	must(t, Deploy(one.load(t), filepath.Dir(serverRelease(t, "3.2.0")), &doc))
-	if !strings.Contains(doc.String(), "after the server has it") {
-		t.Errorf("deploy without the server:\n%s", doc.String())
+	last := filepath.Dir(serverRelease(t, "3.2.0"))
+	err = Deploy(one.load(t), last, &doc)
+	if err == nil || !strings.Contains(err.Error(), "did not get claude-exchange 3.2.0") || !strings.Contains(doc.String(), "after the server has it") {
+		t.Errorf("deploy without the server: %v\n%s", err, doc.String())
+	}
+	if got := readFile(t, filepath.Join(one.load(t).ShareRoot, "bin", "VERSION")); got != "3.2.0\n" {
+		t.Errorf("the folder has %q", got)
 	}
 	must(t, os.Remove(down))
+	must(t, Deploy(one.load(t), last, &doc))
 
 	// Another computer.
 	two := newTestEnv(t)

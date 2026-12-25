@@ -74,7 +74,8 @@ func openRelease(dir string) (release, error) {
 // Deploy runs `claude-exchange deploy` (DESIGN §10): it puts the release that the folder
 // from holds ("" means the folder of the running program) onto the exchange.
 // The other hosts update themselves from there. With a server it is sent
-// there too.
+// there too; when the server does not get it, that is an error after the folder
+// has it.
 func Deploy(env *core.Env, from string, w io.Writer) error {
 	if err := env.EnsureLocalCopy(); err != nil {
 		return err
@@ -92,9 +93,11 @@ func Deploy(env *core.Env, from string, w io.Writer) error {
 	if err := deploy(env, rel, w); err != nil {
 		return err
 	}
-	if server && !sendDeploy(env, rel.version, w) {
-		fmt.Fprintln(w, "The hosts that use this folder update themselves at their next session start or sync, the other ones after the server has it.")
-		return nil
+	if server {
+		if err := sendDeploy(env, rel.version, w); err != nil {
+			fmt.Fprintln(w, "The hosts that use this folder update themselves at their next session start or sync, the other ones after the server has it.")
+			return err
+		}
 	}
 	fmt.Fprintln(w, "Every host updates itself at its next session start or sync.")
 	return nil
