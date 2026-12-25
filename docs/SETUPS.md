@@ -17,7 +17,8 @@ With [uv](https://docs.astral.sh/uv/), run `uv tool install claude-exchange` on 
 `./claude-exchange-linux-arm64` or `.\claude-exchange-windows-amd64.exe`.
 
 `init` creates an exchange, once. `install` joins it, on every other host. With `--dry-run` at the end, both say what
-they would do and change nothing. Both can be run again at any time. Restart Claude Code afterwards: a session that runs already has neither the hooks nor the MCP server.
+they would do and change nothing. Both can be run again at any time. Restart Claude Code afterwards: a session that runs
+already has neither the hooks nor the MCP server.
 
 ## A partition for the operating systems of one computer
 
@@ -321,8 +322,8 @@ These commands work with the installed program too: `~/.local/share/claude-excha
 
 ### Add a host
 
-Run `uv tool install claude-exchange` there, or unpack the release, and then the same `install` as on the others. The name of the host is its operating system,
-for example `fedora` or `windows`. When that name is taken, the name of the computer is added, or a number. Choose
+Run `uv tool install claude-exchange` there, or unpack the release, and then the same `install` as on the others. The name of the
+host is its operating system, for example `fedora` or `windows`. When that name is taken, the name of the computer is added, or a number. Choose
 your own with `--host NAME`: lower-case letters, digits and `-`.
 
 ### Change the name of a host
@@ -403,9 +404,9 @@ uv tool uninstall claude-exchange
 The first command removes the hooks, the MCP server, the scheduled sync, the skill and the program from this host. The
 second one removes the command `claude-exchange`; leave it out without uv. When you have removed the command first, run
 `~/.local/share/claude-exchange/claude-exchange uninstall`, on Windows
-`%LOCALAPPDATA%\claude-exchange\claude-exchange.exe uninstall`. The exchange,
-the settings, the state and the backups of `settings.json` stay; the output names each of them. With a server the
-state folder also holds the local copy of the exchange, with the conversations of all hosts.
+`& "$env:LOCALAPPDATA\claude-exchange\claude-exchange.exe" uninstall`. The exchange, the settings,
+the state and the backups of `settings.json` stay; the output names each of them. With a server the state folder also
+holds the local copy of the exchange, with the conversations of all hosts.
 
 To remove everything:
 

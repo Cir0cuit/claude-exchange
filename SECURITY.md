@@ -27,7 +27,8 @@ each other fully. There are no signatures and no checks between them:
 - `claude-exchange doctor` warns when other users can write to the exchange on a Linux file system or on the server. It
   cannot tell on NTFS, exFAT, FAT, network shares and Windows.
 - To update a host only by hand, put `"self_update": false` into its `config.json` (Linux `~/.config/claude-exchange/`,
-  Windows `%APPDATA%\claude-exchange\`). It then does not put upgraded packages on the exchange either. To update it, run `install` with the program in `bin/` of the exchange.
+  Windows `%APPDATA%\claude-exchange\`). It then does not put upgraded
+  packages on the exchange either. To update it, run `install` with the program in `bin/` of the exchange.
 - An exchange that is found on another drive than the configured one is used only when it holds this host's own
   mirror.
 

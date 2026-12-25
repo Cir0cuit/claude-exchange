@@ -294,7 +294,7 @@ not know the package: `uvx` does not count, so run `uv tool install claude-excha
 **The package of claude-exchange … on this computer was not put on the exchange: …**\
 The sync itself worked, and the next one tries again.
 - *it is not complete*: an upgrade was running at that moment. If the message stays, install the package again, with uv
-  `uv tool install --force claude-exchange`.
+  `uv tool install --reinstall claude-exchange`.
 - *other users can write to …*: every host would run a program that somebody else can change. Run the `chmod` in the
   message. On Windows, install the package in a folder of your user, where uv puts it by default.
 - *… belongs to another user*: install the package with your own user.

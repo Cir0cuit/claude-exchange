@@ -189,8 +189,8 @@ uv tool upgrade claude-exchange
 The next sync there puts the new version on the exchange, and all computers update themselves at their next sync. To do
 that at once, run `claude-exchange sync`. With pipx or pip, upgrade it as usual; the rest is the same.
 
-If you have used `uvx claude-exchange` so far, run `uv tool install claude-exchange` and `claude-exchange sync` once on
-one computer.
+After the upgrade from version 1.4.5 or earlier, run `claude-exchange sync` once on that computer. If you have used
+`uvx claude-exchange` so far, run `uv tool install claude-exchange` first.
 
 Without uv, unpack the new release and run `./claude-exchange-linux-amd64 deploy` in its folder, on Windows
 `.\claude-exchange-windows-amd64.exe deploy`.
