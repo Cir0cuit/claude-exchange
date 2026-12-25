@@ -1,0 +1,80 @@
+name: PyPI
+
+# Packs the files of a published GitHub release into wheels and uploads them.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of a published release, such as v1.4.2
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Take the release and check it
+        run: |
+          mkdir release && cd release
+          gh release download "$TAG" --pattern "claude-exchange-${TAG#v}.tar.gz" --pattern SHA256SUMS
+          sha256sum --check --ignore-missing SHA256SUMS
+          tar xzf "claude-exchange-${TAG#v}.tar.gz"
+          test "$(cat claude-exchange/VERSION)" = "${TAG#v}"
+      - run: python3 packaging/pypi/build_wheels.py release/claude-exchange wheels
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheels
+          path: wheels/*.whl
+          if-no-files-found: error
+
+  test:
+    needs: build
+    name: Install on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        runner: [ubuntu-26.04, ubuntu-26.04-arm, windows-2025]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheels
+          path: wheels
+      - name: Install and run the wheel
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          CLAUDE_EXCHANGE_HOME: ${{ runner.temp }}/home
+        run: |
+          python -m pip install --no-index --find-links wheels claude-exchange
+          test "$(claude-exchange version | cut -d' ' -f2)" = "${TAG#v}"
+          mkdir -p "$CLAUDE_EXCHANGE_HOME"
+          claude-exchange init --share "$CLAUDE_EXCHANGE_HOME/exchange" --no-scheduler --dry-run
+
+  publish:
+    needs: test
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write # PyPI trusts this workflow; there is no token
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheels
+          path: wheels
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: wheels
