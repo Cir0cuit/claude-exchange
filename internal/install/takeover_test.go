@@ -241,6 +241,9 @@ func TestFindReleases(t *testing.T) {
 
 // A package that nobody ran a command of is found by the sync.
 func TestOfferPackageThatNobodyRan(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the package is where uv puts it on Linux; test/upgrade/run.sh covers Windows")
+	}
 	env, _, dir := packageHost(t, "3.0.0", "3.1.0")
 	must(t, os.Remove(filepath.Join(env.StateDir, packageFile)))
 	if text, _ := PackageStatus(env); !strings.Contains(text, "3.1.0") || !strings.Contains(text, "the next sync puts it") {
@@ -308,6 +311,7 @@ func TestDoctorPackages(t *testing.T) {
 	}
 	earlier := newPackage(t, pipx, "python3.13", "3.0.0")
 	writeFile(t, filepath.Join(pipx, "pipx_metadata.json"), "{}")
+	rememberPackage(env.StateDir, earlier)
 	want := "2 packages are installed; the one with the highest version counts, claude-exchange 3.1.0 in " + filepath.Dir(dir) +
 		". Also there: claude-exchange 3.0.0 in " + filepath.Dir(earlier) + "; if you do not need the others: pipx uninstall claude-exchange\n"
 	if out := check(); !strings.Contains(out, want) {
