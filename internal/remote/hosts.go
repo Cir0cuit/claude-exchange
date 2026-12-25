@@ -489,6 +489,7 @@ func (r *session) bring(ctx context.Context, host string, files []string, there 
 					missing++
 					continue
 				}
+				r.res.BytesFetched += want[i].Size
 				core.SharePerm(r.path(p))
 				for d := filepath.Dir(r.path(p)); !dirs[d] && core.InsideDir(r.path("hosts/"+host), d); d = filepath.Dir(d) {
 					dirs[d] = true
@@ -515,12 +516,12 @@ func (r *session) bring(ctx context.Context, host string, files []string, there 
 				if err := r.put(p, full[i], anyFile, want[i]); err != nil {
 					return err
 				}
+				r.res.BytesFetched += want[i].Size
 			}
 		}
 		abs := make([]string, len(full))
 		for i, p := range full {
 			abs[i] = r.path(p)
-			r.res.BytesFetched += want[i].Size
 		}
 		if err := flush(r.env.ShareRoot, abs); err != nil {
 			return fmt.Errorf("cannot write to the exchange: %w", err)

@@ -678,6 +678,36 @@ func TestUnreadableFile(t *testing.T) {
 	})
 }
 
+// A program whose version cannot be read does not count as none: an older one
+// would replace it, and a host that joins would get none without a word.
+func TestUnreadableVersion(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	s := fullServer(t, false)
+	one := newComputer(t, s)
+	a := one.host("fedora")
+	back := chmod(t, filepath.Join(s.root, "bin/VERSION"), 0)
+	res, err := one.try(a)
+	noSuccess(t, a, res, err, KindServer, "the folder bin on server nas cannot be read completely")
+	for p, text := range map[string]string{"bin/VERSION": "1.4.9", "bin/claude-exchange-linux-amd64": "older", "skill/VERSION": "1.4.9", "skill/claude-exchange/SKILL.md": "older"} {
+		write(t, one.file(p), text, 1)
+	}
+	res, err = one.try(a)
+	noSuccess(t, a, res, err, KindServer, "the folder bin on server nas cannot be read completely")
+	back()
+	wantFile(t, filepath.Join(s.root, "bin/VERSION"), "1.5.0")
+	one.sync(a)
+	wantFile(t, one.file("bin/VERSION"), "1.5.0")
+
+	back = chmod(t, one.file("bin/VERSION"), 0)
+	if res, err = one.try(a); err != nil || res.Err == nil || !strings.Contains(res.Err.Error(), "bin/VERSION") {
+		t.Errorf("unreadable here: %+v, %v", res, err)
+	}
+	back()
+	one.sync(a)
+}
+
 // noSums are the commands of a server that has no program for checksums.
 const noSums = `command() { case $2 in sha*|openssl) return 1 ;; esac; }`
 

@@ -168,6 +168,11 @@ func (s *server) refusal(why, stderr string) error {
 			what = s.target.Path
 		}
 		e.Detail = fmt.Sprintf("cannot write %s on server %s: %s", what, s.target.Host, lastLine(stderr))
+		if denied(stderr) {
+			if e.Do = writeThere; s.joining {
+				e.Do = "give the login on the server the right to write there, then " + againTheRun
+			}
+		}
 	}
 	return e
 }
@@ -272,7 +277,10 @@ if [ -L exchange.json ]; then say "link exchange.json"
 elif [ -f exchange.json ]; then say single; stat $SC "$SF" ./exchange.json; say "end $?"; fi
 for a in bin skill; do
 	[ -d "$a" ] || continue
-	v=; [ -f "$a/VERSION" ] && IFS= read -r v <"$a/VERSION"
+	v=
+	if [ -f "$a/VERSION" ]; then
+		if ( : <"$a/VERSION" ) 2>/dev/null; then IFS= read -r v <"$a/VERSION"; else say "noversion $a"; fi
+	fi
 	say "version $a $v"
 	say "program $a"; lst "$a"; say "end $?"
 done
@@ -394,6 +402,10 @@ func (s *server) look(ctx context.Context, st *state, lock bool, wait time.Durat
 	for _, dir := range []string{"bin", "skill"} {
 		if err := list("program "+dir, dir+"/", v.Program); err != nil {
 			return nil, err
+		}
+		// Without its version the program there would count as none.
+		if _, shut := a.find("noversion " + dir); shut && v.Unsure == "" {
+			v.Unsure = dir
 		}
 	}
 	v.Versions.Bin, _ = a.find("version bin")
@@ -526,7 +538,7 @@ func (s *server) lookHost(ctx context.Context, host string, lock, clear bool) (*
 		}
 		if code != 0 || v.Mirror.Shut {
 			e := &Error{Kind: KindServer, Target: s.target, Part: true, Do: readThere,
-				Detail: fmt.Sprintf("something in the folder hosts/%s on server %s cannot be read, so the host %s was not synced", host, s.target.Host, host)}
+				Detail: fmt.Sprintf("the folder hosts/%s on server %s, or a file in it, cannot be read, so the host %s was not synced", host, s.target.Host, host)}
 			if !v.Mirror.Shut && !denied(a.stderr) {
 				e.Do, e.Detail = "", fmt.Sprintf("the folder hosts/%s on server %s changed while it was read, or cannot be read (%s)", host, s.target.Host, lastLine(a.stderr))
 			}

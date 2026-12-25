@@ -686,17 +686,19 @@ const deployLock = "deploy"
 
 // localProgram reads the versions and the files of bin/ and skill/ here.
 func (r *session) localProgram() (Program, Listing, error) {
-	read := func(dir string) string {
-		data, _ := core.ReadFile(r.path(dir + "/VERSION"))
-		return strings.TrimSpace(string(data))
-	}
-	l := Listing{}
+	l, versions := Listing{}, map[string]string{}
 	for _, d := range []string{"bin", "skill"} {
 		if _, err := listLocal(r.env.ShareRoot, d, l); err != nil {
 			return Program{}, nil, err
 		}
+		// Without its version the program would count as none.
+		data, err := core.ReadFile(r.path(d + "/VERSION"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return Program{}, nil, fmt.Errorf("cannot read %s: %w", r.path(d+"/VERSION"), err)
+		}
+		versions[d] = strings.TrimSpace(string(data))
 	}
-	return Program{Bin: read("bin"), Skill: read("skill")}, l, nil
+	return Program{Bin: versions["bin"], Skill: versions["skill"]}, l, nil
 }
 
 const (
