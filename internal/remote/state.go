@@ -265,7 +265,11 @@ func Summary(env *core.Env) string {
 	if !ok {
 		return name + ": not synced yet."
 	}
-	text := name + ": last sync " + core.FormatTime(s.LastSuccess) + "."
+	text := name + ": last sync " + core.FormatTime(s.LastSuccess)
+	if s.Method != "" {
+		text += " with " + s.Method
+	}
+	text += "."
 	if s.LastSuccess.IsZero() {
 		text = name + ": not synced yet."
 	}

@@ -72,7 +72,7 @@ func TestSyncWithServer(t *testing.T) {
 		}
 		return s
 	}
-	wantContains(t, status(), "Server nas:"+root+": last sync ")
+	wantContains(t, status(), "Server nas:"+root+": last sync ", " with scp.")
 
 	// The server is gone: the local part works, and what waits is counted.
 	write(t, mode, "down\n")
