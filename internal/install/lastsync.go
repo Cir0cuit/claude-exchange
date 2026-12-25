@@ -44,7 +44,7 @@ func orderOptions(device string, uid int) string {
 
 // exchangeMount is the mount that holds the exchange.
 func exchangeMount(env *core.Env) (mountEntry, bool) {
-	mounts, err := os.ReadFile(mountsFile)
+	mounts, err := core.ReadFile(mountsFile)
 	if err != nil {
 		return mountEntry{}, false
 	}
@@ -89,7 +89,7 @@ func lateLastSync(env *core.Env, run Runner, uid int) (what, fix string, network
 	}
 	what = fmt.Sprintf("at shutdown %s can be unmounted before the last sync, which then does nothing; what is new since the sync before it reaches the exchange after the next start", m.dir)
 
-	fstab, _ := os.ReadFile(fstabFile)
+	fstab, _ := core.ReadFile(fstabFile)
 	line, fields := fstabLine(string(fstab), m.dir)
 	const reload = "sudo systemctl daemon-reload"
 	switch path := unit["FragmentPath"]; {
@@ -109,7 +109,7 @@ func lateLastSync(env *core.Env, run Runner, uid int) (what, fix string, network
 }
 
 func readText(path string) string {
-	data, _ := os.ReadFile(path)
+	data, _ := core.ReadFile(path)
 	return string(data)
 }
 
@@ -173,7 +173,7 @@ func refreshUnits(env *core.Env, run Runner) []string {
 	dir, changed := systemdUnitDir(env), false
 	for name, want := range systemdUnits(env.LocalBin) {
 		path := filepath.Join(dir, name)
-		old, err := os.ReadFile(path)
+		old, err := core.ReadFile(path)
 		if err != nil || string(old) == want || !sameUnit(string(old), want) || unitState(path, env) != mine {
 			continue
 		}

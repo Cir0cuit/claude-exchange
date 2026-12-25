@@ -218,7 +218,7 @@ func (w *worker) scanFile(j job) {
 	if j.size > maxTextFile {
 		return
 	}
-	data, err := os.ReadFile(j.path)
+	data, err := core.ReadFile(j.path)
 	if err != nil || len(data) > maxTextFile || bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0 {
 		return
 	}

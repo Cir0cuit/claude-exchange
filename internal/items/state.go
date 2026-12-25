@@ -18,7 +18,7 @@ func decisionsPath(env *core.Env) string {
 // loadDecisions reads <state dir>/decisions.json; a missing file is empty.
 func loadDecisions(env *core.Env) (map[string]Decision, error) {
 	path := decisionsPath(env)
-	data, err := os.ReadFile(path)
+	data, err := core.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return map[string]Decision{}, nil
 	}
@@ -52,7 +52,7 @@ func parseDecisions(data []byte) (map[string]Decision, error) {
 // loadHostDecisions reads another host's decisions as mirrored to
 // hosts/<host>/state/decisions.json; anything unreadable counts as none.
 func loadHostDecisions(env *core.Env, host string) map[string]Decision {
-	data, err := os.ReadFile(filepath.Join(env.HostDir(host), "state", "decisions.json"))
+	data, err := core.ReadFile(filepath.Join(env.HostDir(host), "state", "decisions.json"))
 	if err != nil {
 		return map[string]Decision{}
 	}
@@ -121,7 +121,7 @@ func saveDecisions(env *core.Env, updates map[string]Decision) error {
 // belongs to the digest; anything unreadable counts as "never seen".
 func loadSeenMemory(env *core.Env) map[string]time.Time {
 	out := map[string]time.Time{}
-	data, err := os.ReadFile(filepath.Join(env.StateDir, "seen.json"))
+	data, err := core.ReadFile(filepath.Join(env.StateDir, "seen.json"))
 	if err != nil {
 		return out
 	}

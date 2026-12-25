@@ -526,7 +526,7 @@ func skillEntry(s side, name, dir string) (entry, error) {
 		installer: pickInstaller(s.env.OS, installers),
 	}
 	e.version, e.versionKind = versionFromFiles(versionFiles)
-	if data, err := os.ReadFile(filepath.Join(dir, skillFile)); err == nil {
+	if data, err := core.ReadFile(filepath.Join(dir, skillFile)); err == nil {
 		e.text = normText(string(data))
 		e.marks = marks
 		fm, _ := frontmatter.Parse(e.text)
@@ -576,7 +576,7 @@ func versionFromFiles(paths []string) (version, kind string) {
 		if err != nil || st.Size() > 4096 {
 			continue
 		}
-		data, err := os.ReadFile(p)
+		data, err := core.ReadFile(p)
 		if err != nil {
 			continue
 		}
@@ -744,7 +744,7 @@ func fileEntries(s side, sub string, hookScripts bool) ([]entry, error) {
 	}
 	var out []entry
 	for _, f := range walkFiles(s, root) {
-		data, err := os.ReadFile(f.abs)
+		data, err := core.ReadFile(f.abs)
 		if err != nil {
 			if s.mirror {
 				s.missed()
@@ -1086,7 +1086,7 @@ func memoryEntries(s side, since time.Time) []entry {
 				continue
 			}
 			path := filepath.Join(memDir, f.Name())
-			data, err := os.ReadFile(path)
+			data, err := core.ReadFile(path)
 			if err != nil {
 				continue
 			}
@@ -1116,7 +1116,7 @@ func bankEntries(env *core.Env) []entry {
 			continue
 		}
 		path := filepath.Join(dir, f.Name())
-		data, err := os.ReadFile(path)
+		data, err := core.ReadFile(path)
 		if err != nil {
 			continue
 		}

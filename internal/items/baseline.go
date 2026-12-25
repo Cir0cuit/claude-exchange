@@ -78,7 +78,7 @@ const (
 // readOneBaseline reads the pairs of one baseline file written for host and
 // home.
 func readOneBaseline(path, host, home string) (map[string]pair, int) {
-	data, err := os.ReadFile(path)
+	data, err := core.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, baselineMissing
 	}
@@ -221,7 +221,7 @@ func (b *baseline) setAsideDamaged() {
 		return
 	}
 	if _, state := readOneBaseline(b.path+".bak", b.host, b.home); state == baselineOK {
-		if data, err := os.ReadFile(b.path + ".bak"); err == nil {
+		if data, err := core.ReadFile(b.path + ".bak"); err == nil {
 			_ = core.AtomicWrite(b.path, data, 0o644)
 		}
 	}
@@ -272,7 +272,7 @@ func (b *baseline) save(seen map[string]bool, complete bool) {
 	switch {
 	case fromMain:
 		// Keep the generation that is about to be replaced.
-		if data, err := os.ReadFile(b.path); err == nil {
+		if data, err := core.ReadFile(b.path); err == nil {
 			_ = core.AtomicWrite(b.path+".bak", data, 0o644)
 		}
 	case state == baselineDamaged:

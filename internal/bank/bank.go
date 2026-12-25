@@ -68,7 +68,7 @@ func writeShareFile(path string, data []byte) error {
 // writeIfChanged is writeShareFile that skips identical content, so a
 // regenerated index does not touch the share needlessly.
 func writeIfChanged(path string, data []byte) error {
-	if old, err := os.ReadFile(path); err == nil && string(old) == string(data) {
+	if old, err := core.ReadFile(path); err == nil && string(old) == string(data) {
 		return nil
 	}
 	return writeShareFile(path, data)

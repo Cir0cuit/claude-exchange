@@ -3,7 +3,6 @@ package core
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -81,7 +80,7 @@ func (h *HostInfo) UnmarshalJSON(data []byte) error {
 // ReadHostInfo reads a host.json file.
 func ReadHostInfo(path string) (HostInfo, error) {
 	var h HostInfo
-	data, err := os.ReadFile(path)
+	data, err := ReadFile(path)
 	if err != nil {
 		return h, fmt.Errorf("cannot read %s: %w", path, err)
 	}

@@ -65,7 +65,7 @@ func serverState(servers *ojson.Object, name string, env *core.Env) (o owner, cu
 // skillState says whose the skill folder dir is. An empty folder or an empty
 // SKILL.md is what an interrupted copy leaves, and holds nothing to lose.
 func skillState(dir string) owner {
-	data, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	data, err := core.ReadFile(filepath.Join(dir, "SKILL.md"))
 	entries, _ := os.ReadDir(dir)
 	entries = slices.DeleteFunc(entries, func(e os.DirEntry) bool { // of AtomicWrite
 		return strings.HasPrefix(e.Name(), ".") && strings.HasSuffix(e.Name(), ".tmp")
@@ -83,7 +83,7 @@ func skillState(dir string) owner {
 
 // unitState says whose the unit file path is.
 func unitState(path string, env *core.Env) owner {
-	data, err := os.ReadFile(path)
+	data, err := core.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return absent
 	}

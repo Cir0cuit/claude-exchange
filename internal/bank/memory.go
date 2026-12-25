@@ -186,7 +186,7 @@ func listMemories(dir string) ([]Memory, error) {
 // readMemory parses one memory file. The name always comes from the file
 // name, which is what the index links to.
 func readMemory(path string) (Memory, error) {
-	data, err := os.ReadFile(path)
+	data, err := core.ReadFile(path)
 	if err != nil {
 		return Memory{}, err
 	}

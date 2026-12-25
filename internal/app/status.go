@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -65,7 +64,7 @@ func runStatus(env *core.Env, a request) (string, error) {
 	fmt.Fprintf(&b, "Shared: %s, %s.\n", plural(len(mems), "note", "notes"), plural(len(tools), "tool", "tools"))
 
 	shareVer := "none"
-	if data, err := os.ReadFile(env.SharePath("bin", "VERSION")); err == nil && strings.TrimSpace(string(data)) != "" {
+	if data, err := core.ReadFile(env.SharePath("bin", "VERSION")); err == nil && strings.TrimSpace(string(data)) != "" {
 		shareVer = strings.TrimSpace(string(data))
 	}
 	fmt.Fprintf(&b, "Versions: running claude-exchange %s; the exchange holds %s", core.Version, shareVer)

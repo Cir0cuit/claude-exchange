@@ -3,7 +3,6 @@ package digest
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -34,7 +33,7 @@ func seenPath(env *core.Env) string {
 // seen yet": the worst outcome is one repeated announcement.
 func loadSeen(env *core.Env) seenFile {
 	var s seenFile
-	if data, err := os.ReadFile(seenPath(env)); err == nil {
+	if data, err := core.ReadFile(seenPath(env)); err == nil {
 		if json.Unmarshal(data, &s) != nil {
 			s = seenFile{}
 		}

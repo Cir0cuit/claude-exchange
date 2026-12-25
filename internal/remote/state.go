@@ -63,7 +63,7 @@ var (
 func loadState(env *core.Env) (*state, error) {
 	path := core.RemoteStatePath(env.ShareRoot, env.Remote.Target)
 	s := &state{Version: 1, Target: env.Remote.Target.String()}
-	data, err := os.ReadFile(path)
+	data, err := core.ReadFile(path)
 	if err == nil {
 		var got state
 		if json.Unmarshal(data, &got) == nil && got.Version == 1 && got.Target == s.Target {
@@ -199,7 +199,7 @@ func statusPath(env *core.Env) string {
 // ReadStatus returns the outcome of the last sync with the configured server.
 // ok is false when there was none yet.
 func ReadStatus(env *core.Env) (s Status, ok bool) {
-	data, err := os.ReadFile(statusPath(env))
+	data, err := core.ReadFile(statusPath(env))
 	if err != nil || json.Unmarshal(data, &s) != nil {
 		return Status{}, false
 	}
@@ -225,7 +225,7 @@ func KnownTargets(root string) []string {
 	var out []string
 	for _, f := range files {
 		var s state
-		if data, err := os.ReadFile(filepath.Join(dir, f.Name())); err == nil && json.Unmarshal(data, &s) == nil {
+		if data, err := core.ReadFile(filepath.Join(dir, f.Name())); err == nil && json.Unmarshal(data, &s) == nil {
 			if _, err := core.ParseTarget(s.Target); err == nil {
 				out = append(out, s.Target)
 			}

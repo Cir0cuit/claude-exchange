@@ -60,7 +60,7 @@ func openRelease(dir string) (release, error) {
 			return r, missing(name)
 		}
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "VERSION"))
+	data, err := core.ReadFile(filepath.Join(dir, "VERSION"))
 	if err != nil {
 		return r, fmt.Errorf("cannot read the version of the release: %w", err)
 	}
@@ -237,7 +237,7 @@ func deploy(env *core.Env, rel release, w io.Writer) error {
 	step("skill", "%s", skillTo)
 
 	versionFile := filepath.Join(bin, "VERSION")
-	old, _ := os.ReadFile(versionFile)
+	old, _ := core.ReadFile(versionFile)
 	if err := core.AtomicWrite(versionFile, version, 0o666); err != nil {
 		return err
 	}

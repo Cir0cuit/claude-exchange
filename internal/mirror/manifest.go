@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"slices"
 	"time"
 
@@ -50,7 +49,7 @@ func (m manifest) written(last time.Time) []string {
 // file also yields an empty manifest, plus an error for the report.
 func readManifest(path string) (manifest, error) {
 	m := manifest{Files: map[string]entry{}}
-	data, err := os.ReadFile(path)
+	data, err := core.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return m, nil
 	}

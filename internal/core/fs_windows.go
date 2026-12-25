@@ -5,6 +5,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"syscall"
@@ -54,7 +55,37 @@ func OpenShared(path string) (*os.File, error) {
 const (
 	errSharingViolation syscall.Errno = 32
 	renameRetryFor                    = 500 * time.Millisecond
+	// A file that is being replaced can also say "access denied" for a
+	// moment. So does one without permission, which no waiting helps.
+	deniedRetryFor = 30 * time.Millisecond
 )
+
+// ReadFile reads a whole file like os.ReadFile, and waits for a short while
+// when another process is replacing it: Windows refuses to open it then. It
+// does not keep others from replacing the file meanwhile.
+func ReadFile(path string) ([]byte, error) {
+	start := time.Now()
+	for {
+		data, err := readOnce(path)
+		waited := time.Since(start)
+		switch {
+		case errors.Is(err, errSharingViolation) && waited < renameRetryFor:
+		case errors.Is(err, syscall.ERROR_ACCESS_DENIED) && waited < deniedRetryFor:
+		default:
+			return data, err
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func readOnce(path string) ([]byte, error) {
+	f, err := OpenShared(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
+}
 
 // renameReplace renames from over to, retrying for a short while when
 // another program (Claude Code, an indexer, a virus scanner) has the target

@@ -125,7 +125,7 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 		c.bad("the windowless program is not installed at "+env.LocalBinW, "run claude-exchange install from <exchange>/bin")
 	}
 	if shareOK {
-		if data, err := os.ReadFile(env.SharePath("bin", "VERSION")); err == nil {
+		if data, err := core.ReadFile(env.SharePath("bin", "VERSION")); err == nil {
 			if v := strings.TrimSpace(string(data)); hasFormerNames(v) {
 				former := shareBinary(env.ShareRoot, "cx", goos, runtime.GOARCH)
 				back := ""
@@ -344,7 +344,7 @@ func doctorScheduler(env *core.Env, c *checker, run Runner, goos string) {
 	units := systemdUnits(env.LocalBin)
 	var missing, outdated []string
 	for _, name := range unitOrder {
-		data, err := os.ReadFile(filepath.Join(dir, name))
+		data, err := core.ReadFile(filepath.Join(dir, name))
 		switch {
 		case err != nil:
 			missing = append(missing, name)

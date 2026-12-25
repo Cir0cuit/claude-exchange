@@ -185,7 +185,7 @@ func handoffPath(env *core.Env, id string) (string, error) {
 }
 
 func readHandoff(path string) (Handoff, error) {
-	data, err := os.ReadFile(path)
+	data, err := core.ReadFile(path)
 	if err != nil {
 		return Handoff{}, err
 	}

@@ -2,7 +2,6 @@ package items
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -153,7 +152,7 @@ func shownKey(id, hash string) string { return id + " " + hash }
 // file that cannot be read says that nothing was.
 func loadShown(env *core.Env) map[string]string {
 	shown := map[string]string{}
-	data, err := os.ReadFile(shownPath(env))
+	data, err := core.ReadFile(shownPath(env))
 	if err != nil || json.Unmarshal(data, &shown) != nil || shown == nil {
 		return map[string]string{}
 	}

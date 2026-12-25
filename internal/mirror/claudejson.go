@@ -126,7 +126,7 @@ func (r *run) mirrorClaudeJSON() (projects []string, ok bool) {
 // same bytes. It reports false when the write failed.
 func (r *run) writeIfChanged(key string, data []byte) bool {
 	dst := r.dest(key)
-	if cur, err := os.ReadFile(dst); err == nil && bytes.Equal(cur, data) {
+	if cur, err := core.ReadFile(dst); err == nil && bytes.Equal(cur, data) {
 		r.rep.Unchanged++
 		return true
 	}

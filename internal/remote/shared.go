@@ -63,7 +63,7 @@ func (r *session) listShared() (side, error) {
 }
 
 func (r *session) readMarks(area string) []string {
-	data, _ := os.ReadFile(r.path(area + "/" + areaMark))
+	data, _ := core.ReadFile(r.path(area + "/" + areaMark))
 	return strings.Fields(string(data))
 }
 
@@ -631,11 +631,11 @@ func (r *session) mergeLog(c *Change, staged string) (bool, error) {
 	if r.expect(c.Path, c.Here) != nil {
 		return false, nil
 	}
-	mine, err := os.ReadFile(r.path(c.Path))
+	mine, err := core.ReadFile(r.path(c.Path))
 	if err != nil {
 		return false, fmt.Errorf("cannot read %s: %w", r.path(c.Path), err)
 	}
-	theirs, err := os.ReadFile(staged)
+	theirs, err := core.ReadFile(staged)
 	if err != nil {
 		return false, fmt.Errorf("cannot read %s: %w", staged, err)
 	}
@@ -657,7 +657,7 @@ const deployLock = "deploy"
 // localProgram reads the versions and the files of bin/ and skill/ here.
 func (r *session) localProgram() (Program, Listing, error) {
 	read := func(dir string) string {
-		data, _ := os.ReadFile(r.path(dir + "/VERSION"))
+		data, _ := core.ReadFile(r.path(dir + "/VERSION"))
 		return strings.TrimSpace(string(data))
 	}
 	l := Listing{}

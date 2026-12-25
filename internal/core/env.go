@@ -290,7 +290,7 @@ func (e *Env) ConfigPath() string {
 
 func readConfig(path string) (Config, error) {
 	var cfg Config
-	data, err := os.ReadFile(path)
+	data, err := ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return cfg, nil
 	}

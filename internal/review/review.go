@@ -95,7 +95,7 @@ func loadNotes(path string) (map[string]note, error) {
 	if info.Size() > maxNotesFile {
 		return nil, fmt.Errorf("the notes file %s is larger than %s", path, core.HumanSize(maxNotesFile))
 	}
-	data, err := os.ReadFile(path)
+	data, err := core.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("cannot read the notes file %s: %w", path, err)
 	}

@@ -50,7 +50,7 @@ type namesRecord struct {
 func namesPath(env *core.Env) string { return filepath.Join(env.StateDir, namesFile) }
 
 func readNames(env *core.Env) (rec namesRecord, exists bool) {
-	data, err := os.ReadFile(namesPath(env))
+	data, err := core.ReadFile(namesPath(env))
 	if err != nil {
 		return rec, false
 	}
@@ -274,7 +274,7 @@ func (m *mover) moveUnits() {
 		if unitState(path, m.env) != mine {
 			continue
 		}
-		data, err := os.ReadFile(path)
+		data, err := core.ReadFile(path)
 		if err != nil {
 			continue
 		}

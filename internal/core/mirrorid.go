@@ -3,7 +3,6 @@ package core
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -37,7 +36,7 @@ func ParseMirrorID(s string) (id string, gen int64) {
 // ReadMirrorID reads the mirror id in the host folder dir, "" when there is
 // none.
 func ReadMirrorID(dir string) (id string, gen int64) {
-	data, err := os.ReadFile(filepath.Join(dir, MirrorIDFile))
+	data, err := ReadFile(filepath.Join(dir, MirrorIDFile))
 	if err != nil {
 		return "", 0
 	}
@@ -98,7 +97,7 @@ func CopiedMirror(where, host string) string {
 // ReadOwnMirrors reads what the install with this state dir remembers. It is
 // empty for an install that never synced or lost its state.
 func ReadOwnMirrors(stateDir string) OwnMirrors {
-	data, err := os.ReadFile(filepath.Join(stateDir, ManifestFile))
+	data, err := ReadFile(filepath.Join(stateDir, ManifestFile))
 	if err != nil {
 		return OwnMirrors{}
 	}

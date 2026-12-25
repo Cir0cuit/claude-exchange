@@ -66,7 +66,7 @@ func loadHashCache(env *core.Env) *hashCache {
 		old:   map[string]cachedFile{},
 		used:  map[string]cachedFile{},
 	}
-	if data, err := os.ReadFile(c.path); err == nil {
+	if data, err := core.ReadFile(c.path); err == nil {
 		if json.Unmarshal(data, &c.old) != nil {
 			c.old = map[string]cachedFile{}
 		}
@@ -92,7 +92,7 @@ func (c *hashCache) fileSum(path string) (sum string, abs bool, refs []string, o
 		hit = false
 	}
 	if !hit || e.Size != st.Size() || e.Mtime != st.ModTime().UnixNano() {
-		data, err := os.ReadFile(path)
+		data, err := core.ReadFile(path)
 		if err != nil {
 			return "", false, nil, false
 		}

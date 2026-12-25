@@ -21,12 +21,12 @@ func (r *session) localMirror(host string) (m Mirror, idLine string, info []byte
 		return m, "", nil
 	}
 	m.Exists = true
-	if data, err := os.ReadFile(filepath.Join(dir, core.MirrorIDFile)); err == nil {
+	if data, err := core.ReadFile(filepath.Join(dir, core.MirrorIDFile)); err == nil {
 		idLine, _, _ = strings.Cut(string(data), "\n")
 		idLine = strings.TrimSpace(idLine)
 		m.ID, m.Gen = core.ParseMirrorID(idLine)
 	}
-	if data, err := os.ReadFile(filepath.Join(dir, "host.json")); err == nil {
+	if data, err := core.ReadFile(filepath.Join(dir, "host.json")); err == nil {
 		info = data
 		m.HasInfo = json.Unmarshal(data, &m.Info) == nil
 	}

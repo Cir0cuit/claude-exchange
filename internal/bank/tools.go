@@ -330,7 +330,7 @@ func listTools(root string) ([]Manifest, error) {
 func readManifest(toolDir string) (Manifest, error) {
 	var m Manifest
 	path := filepath.Join(toolDir, toolManifest)
-	data, err := os.ReadFile(path)
+	data, err := core.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return m, fmt.Errorf("%s is missing: %w", path, err)

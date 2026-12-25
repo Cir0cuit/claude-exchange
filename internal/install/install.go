@@ -648,7 +648,7 @@ func (in *installer) installScheduler() {
 	changed := 0
 	for _, name := range unitOrder {
 		path := filepath.Join(dir, name)
-		if old, err := os.ReadFile(path); err == nil && string(old) == units[name] {
+		if old, err := core.ReadFile(path); err == nil && string(old) == units[name] {
 			continue
 		}
 		changed++
@@ -681,11 +681,11 @@ func (in *installer) checkFstab() {
 	if in.goos != "linux" || runtime.GOOS != "linux" || in.env.IsLocalCopy() {
 		return
 	}
-	mounts, err := os.ReadFile(mountsFile)
+	mounts, err := core.ReadFile(mountsFile)
 	if err != nil {
 		return
 	}
-	fstab, _ := os.ReadFile(fstabFile)
+	fstab, _ := core.ReadFile(fstabFile)
 	share := in.env.ShareRoot
 	if r, err := filepath.EvalSymlinks(share); err == nil {
 		share = r

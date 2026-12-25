@@ -120,7 +120,7 @@ func recordOutcome(env *core.Env, rep Report, background bool, err error) {
 }
 
 func readFailure(env *core.Env, elevated bool) (f Failure, ok bool) {
-	data, err := os.ReadFile(failurePath(env, elevated))
+	data, err := core.ReadFile(failurePath(env, elevated))
 	if err != nil || json.Unmarshal(data, &f) != nil || f.Host != env.Host || f.Error == "" && len(f.Files) == 0 {
 		return Failure{}, false
 	}

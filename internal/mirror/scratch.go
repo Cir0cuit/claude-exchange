@@ -86,7 +86,7 @@ func (l LeftOut) Summary() string {
 // ReadLeftOut returns what the last sync of this host left out.
 func ReadLeftOut(stateDir string) LeftOut {
 	var l LeftOut
-	if data, err := os.ReadFile(filepath.Join(stateDir, leftOutFile)); err == nil {
+	if data, err := core.ReadFile(filepath.Join(stateDir, leftOutFile)); err == nil {
 		_ = json.Unmarshal(data, &l)
 	}
 	return l
@@ -433,7 +433,7 @@ func (r *run) saveLeftOut() {
 	}
 	data = append(data, '\n')
 	path := filepath.Join(r.env.StateDir, leftOutFile)
-	old, err := os.ReadFile(path)
+	old, err := core.ReadFile(path)
 	if err == nil && string(old) == string(data) || err != nil && r.left.Summary() == "" {
 		return
 	}

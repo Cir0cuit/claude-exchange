@@ -128,6 +128,12 @@ func OpenShared(path string) (*os.File, error) {
 	return os.Open(path)
 }
 
+// ReadFile reads a whole file. On Unix this is os.ReadFile; the Windows
+// version waits for a file that another process is replacing.
+func ReadFile(path string) ([]byte, error) {
+	return os.ReadFile(path)
+}
+
 func renameReplace(from, to string) error {
 	return os.Rename(from, to)
 }

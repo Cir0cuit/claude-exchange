@@ -57,7 +57,7 @@ func (e *Env) Shared() SharedSettings {
 
 func readShared(path string) SharedSettings {
 	var s SharedSettings
-	data, err := os.ReadFile(path)
+	data, err := ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s
 	}

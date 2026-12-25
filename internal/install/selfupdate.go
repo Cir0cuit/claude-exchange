@@ -41,7 +41,7 @@ func hasFormerNames(version string) bool { return core.VersionBefore(version, co
 // ShareHasFormerNames reports whether the exchange went back to a version from
 // before 1.4.0. Its programs have other names, so this host does not take it.
 func ShareHasFormerNames(env *core.Env) bool {
-	data, err := os.ReadFile(env.SharePath("bin", "VERSION"))
+	data, err := core.ReadFile(env.SharePath("bin", "VERSION"))
 	return err == nil && hasFormerNames(strings.TrimSpace(string(data)))
 }
 
@@ -72,7 +72,7 @@ func selfUpdate(env *core.Env, exe, goos, goarch string) (Updated, error) {
 	if env.ShareRoot == "" || !env.Config.UpdatesItself() {
 		return up, nil
 	}
-	data, err := os.ReadFile(env.SharePath("bin", "VERSION"))
+	data, err := core.ReadFile(env.SharePath("bin", "VERSION"))
 	if err != nil {
 		return up, nil
 	}
@@ -149,7 +149,7 @@ func refreshSkill(env *core.Env, version string) (bool, error) {
 	if !core.Exists(filepath.Join(src, "SKILL.md")) {
 		return false, nil
 	}
-	if data, err := os.ReadFile(env.SharePath("skill", "VERSION")); err != nil || strings.TrimSpace(string(data)) != version {
+	if data, err := core.ReadFile(env.SharePath("skill", "VERSION")); err != nil || strings.TrimSpace(string(data)) != version {
 		return false, nil
 	}
 	dst := skillDir(env)
@@ -285,7 +285,7 @@ func syncFS(src fs.FS, from, dst string, dryRun bool) (int, error) {
 		}
 		target := filepath.Join(dst, rel)
 		if st, err := os.Lstat(target); err == nil && st.Mode().IsRegular() && st.Size() == int64(len(data)) {
-			if old, err := os.ReadFile(target); err == nil && bytes.Equal(old, data) {
+			if old, err := core.ReadFile(target); err == nil && bytes.Equal(old, data) {
 				return nil
 			}
 		}
@@ -334,8 +334,8 @@ func sameContent(a, b string) bool {
 	if err1 != nil || err2 != nil || sa.Size() != sb.Size() || !sb.Mode().IsRegular() {
 		return false
 	}
-	da, err1 := os.ReadFile(a)
-	db, err2 := os.ReadFile(b)
+	da, err1 := core.ReadFile(a)
+	db, err2 := core.ReadFile(b)
 	return err1 == nil && err2 == nil && bytes.Equal(da, db)
 }
 
