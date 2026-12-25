@@ -164,7 +164,8 @@ func (s *realServer) sync(t *testing.T, method string) {
 	if want := "700 ./bin/claude-exchange-linux-amd64\n700 ./tools/-rf/-rf.sh\n"; exec != want {
 		t.Errorf("programs on the server:\n%swant\n%s", exec, want)
 	}
-	if n := s.sh(`find "$HOME" -name pwned`); n != "" {
+	// Another test makes folders there that cannot be read.
+	if n := s.sh(`find "$HOME" -name pwned 2>/dev/null; true`); n != "" {
 		t.Errorf("a name was run as a command: %s", n)
 	}
 
