@@ -512,10 +512,10 @@ func TestFstabSuggestion(t *testing.T) {
 		share, fstab, wantDir, wantLine string
 	}{
 		{"/mnt/exchange/claude-exchange", "UUID=x / btrfs defaults 0 0\n", "/mnt/exchange",
-			"UUID=ABCD1234 /mnt/exchange ntfs3 uid=1000,gid=1000,umask=077,windows_names,noatime,nofail 0 0"},
+			"UUID=ABCD1234 /mnt/exchange ntfs3 uid=1000,gid=1000,umask=077,windows_names,noatime,nofail,x-systemd.before=user@1000.service,x-systemd.device-timeout=15s 0 0"},
 		{"/mnt/exchange/claude-exchange", "# c\nUUID=ABCD1234 /mnt/exchange ntfs3 rw 0 0\n", "/mnt/exchange", ""},
 		{"/media/My Disk/claude-exchange", "", "/media/My Disk",
-			`/dev/sdb1 /media/My\040Disk exfat uid=1000,gid=1000,umask=077,noatime,nofail 0 0`},
+			`/dev/sdb1 /media/My\040Disk exfat uid=1000,gid=1000,umask=077,noatime,nofail,x-systemd.before=user@1000.service,x-systemd.device-timeout=15s 0 0`},
 		{"/home/u/claude-exchange", "", "", ""},
 		{"/tmp/x/claude-exchange", "", "", ""},
 		{"/mnt/smb/claude-exchange", "", "", ""},

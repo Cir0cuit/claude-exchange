@@ -1,0 +1,157 @@
+package install
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/Cir0cuit/claude-exchange/internal/core"
+)
+
+// The last sync runs when the user's systemd stops (unitFinal). At shutdown
+// that must come before the exchange is unmounted. systemd orders a mount with
+// "nofail" before nothing, so its line in fstab has to name the user's systemd
+// (DESIGN §10, Last sync).
+
+// deviceWait is how long a login waits at most for a disk that is missing or
+// a server that does not answer.
+const deviceWait = "15s"
+
+// Files that tests replace.
+var (
+	mountsFile = "/proc/self/mounts"
+	fstabFile  = "/etc/fstab"
+)
+
+func userManager(uid int) string { return fmt.Sprintf("user@%d.service", uid) }
+
+// orderOptions are the fstab options that a mount with nofail needs for the
+// last sync. A disk that is unlocked with a passphrase gets no time limit: the
+// time to type it would count.
+func orderOptions(device string, uid int) string {
+	opts := "x-systemd.before=" + userManager(uid)
+	switch {
+	case strings.HasPrefix(device, "/dev/mapper/"), strings.HasPrefix(device, "/dev/dm-"):
+	case strings.HasPrefix(device, "/dev/"):
+		opts += ",x-systemd.device-timeout=" + deviceWait
+	default:
+		opts += ",x-systemd.mount-timeout=" + deviceWait
+	}
+	return opts
+}
+
+// exchangeMount is the mount that holds the exchange.
+func exchangeMount(env *core.Env) (mountEntry, bool) {
+	mounts, err := os.ReadFile(mountsFile)
+	if err != nil {
+		return mountEntry{}, false
+	}
+	share := env.ShareRoot
+	if r, err := filepath.EvalSymlinks(share); err == nil {
+		share = r
+	}
+	return mountOf(parseMounts(string(mounts)), share)
+}
+
+// lateLastSync says why the exchange can be gone at shutdown before the last
+// sync, and the exact change that puts it right. what is "" when the order is
+// right or cannot be told.
+func lateLastSync(env *core.Env, run Runner, uid int) (what, fix string) {
+	if env.IsLocalCopy() {
+		return "", ""
+	}
+	m, ok := exchangeMount(env)
+	if !ok || m.dir == "/" {
+		return "", ""
+	}
+	// systemctl takes the path of a mount for its unit.
+	unit := properties(run, m.dir, "Before", "FragmentPath", "SourcePath")
+	if unit["Before"] == "" {
+		return "", ""
+	}
+	manager := userManager(uid)
+	// The user's systemd starts after local-fs.target, as every service does,
+	// and stops before it.
+	inTime := []string{manager, "local-fs.target"}
+	after := strings.Fields(properties(run, manager, "After")["After"])
+	inTime = append(inTime, after...)
+	if slices.Contains(after, "systemd-user-sessions.service") {
+		inTime = append(inTime, "remote-fs.target")
+	}
+	for _, b := range strings.Fields(unit["Before"]) {
+		if slices.Contains(inTime, b) {
+			return "", ""
+		}
+	}
+	what = fmt.Sprintf("at shutdown %s can be unmounted before the last sync, which then does nothing; what is new since the sync before it reaches the exchange after the next start", m.dir)
+
+	fstab, _ := os.ReadFile(fstabFile)
+	line, fields := fstabLine(string(fstab), m.dir)
+	const reload = "sudo systemctl daemon-reload"
+	switch path := unit["FragmentPath"]; {
+	case line != "" && slices.Contains(strings.Split(fields[3], ","), "x-systemd.before="+manager):
+		return what, "systemd has not read the present " + fstabFile + " yet; run: " + reload
+	case line != "":
+		return what, fmt.Sprintf("in %s, replace the line\n           %s\n         by\n           %s\n         then run: %s",
+			fstabFile, line, withOrder(line, fields, m.device, uid), reload)
+	case path != "" && !strings.HasPrefix(path, "/run/"):
+		return what, fmt.Sprintf("in the section [Unit] of %s, add the line\n           Before=%s\n         then run: %s", path, manager, reload)
+	}
+	fix = "mount it from " + fstabFile + ", with the option x-systemd.before=" + manager
+	if _, line := fstabSuggestion(filepath.Join(m.dir, "x"), readText(mountsFile), string(fstab), uuidFromDisk, uid, os.Getgid()); line != "" {
+		fix = fmt.Sprintf("it is not mounted from %s; add the line\n           %s\n         then run: %s", fstabFile, line, reload)
+	}
+	return what, fix
+}
+
+func readText(path string) string {
+	data, _ := os.ReadFile(path)
+	return string(data)
+}
+
+// properties reads properties of a unit of the system.
+func properties(run Runner, unit string, names ...string) map[string]string {
+	out := map[string]string{}
+	text, err := run("systemctl", "show", "--property="+strings.Join(names, ","), "--", unit)
+	if err != nil {
+		return out
+	}
+	for _, l := range strings.Split(text, "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(l), "="); ok && slices.Contains(names, k) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// fstabLine finds the line that mounts something on dir, with its fields.
+func fstabLine(fstab, dir string) (line string, fields []string) {
+	for _, l := range strings.Split(fstab, "\n") {
+		f := strings.Fields(l)
+		if len(f) >= 4 && !strings.HasPrefix(f[0], "#") && filepath.Clean(unescapeOctal(f[1])) == filepath.Clean(dir) {
+			line, fields = strings.TrimSpace(l), f
+		}
+	}
+	return line, fields
+}
+
+// withOrder is the fstab line with the options of orderOptions. An option that
+// it has already stays as it is.
+func withOrder(line string, fields []string, device string, uid int) string {
+	opts := fields[3]
+	for _, o := range strings.Split(orderOptions(device, uid), ",") {
+		name, _, _ := strings.Cut(o, "=")
+		if name != "x-systemd.before" && strings.Contains(","+opts, ","+name+"=") {
+			continue
+		}
+		opts += "," + o
+	}
+	// The third field ends where the options begin.
+	at := 0
+	for _, f := range fields[:3] {
+		at += strings.Index(line[at:], f) + len(f)
+	}
+	return line[:at] + strings.Replace(line[at:], fields[3], opts, 1)
+}

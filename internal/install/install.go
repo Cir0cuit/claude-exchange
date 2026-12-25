@@ -681,22 +681,27 @@ func (in *installer) checkFstab() {
 	if in.goos != "linux" || runtime.GOOS != "linux" || in.env.IsLocalCopy() {
 		return
 	}
-	mounts, err := os.ReadFile("/proc/self/mounts")
+	mounts, err := os.ReadFile(mountsFile)
 	if err != nil {
 		return
 	}
-	fstab, _ := os.ReadFile("/etc/fstab")
+	fstab, _ := os.ReadFile(fstabFile)
 	share := in.env.ShareRoot
 	if r, err := filepath.EvalSymlinks(share); err == nil {
 		share = r
 	}
 	dir, line := fstabSuggestion(share, string(mounts), string(fstab), uuidFromDisk, os.Getuid(), os.Getgid())
-	switch {
-	case dir == "":
-		return
-	case line == "":
-		in.step("fstab", "%s is mounted from /etc/fstab", dir)
-	default:
+	if line != "" {
 		in.step("fstab", "%s is not in /etc/fstab, so it may not be mounted after a reboot. Set that up now, not later: ask the user once, then add the mount to /etc/fstab yourself. The line for where it is mounted now:\n           %s%s", dir, line, closeMount(dir, line))
+		return
+	}
+	if !in.opts.NoScheduler && !in.opts.DryRun {
+		if what, fix := lateLastSync(in.env, in.run, os.Getuid()); what != "" {
+			in.step("fstab", "%s. Set that right now: ask the user once, then do it yourself: %s", what, fix)
+			return
+		}
+	}
+	if dir != "" {
+		in.step("fstab", "%s is mounted from /etc/fstab", dir)
 	}
 }

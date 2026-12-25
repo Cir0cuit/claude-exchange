@@ -70,17 +70,18 @@ func fstabSuggestion(shareRoot, mountsText, fstabText string, uuidOf func(string
 	if u := uuidOf(m.device); u != "" {
 		spec = "UUID=" + u
 	}
-	opts := "defaults,nofail"
+	opts := "defaults"
 	switch m.fstype {
 	case "ntfs3", "ntfs", "fuseblk":
-		opts = fmt.Sprintf("uid=%d,gid=%d,umask=077,windows_names,noatime,nofail", uid, gid)
+		opts = fmt.Sprintf("uid=%d,gid=%d,umask=077,windows_names,noatime", uid, gid)
 	case "vfat", "exfat":
-		opts = fmt.Sprintf("uid=%d,gid=%d,umask=077,noatime,nofail", uid, gid)
+		opts = fmt.Sprintf("uid=%d,gid=%d,umask=077,noatime", uid, gid)
 	}
 	fstype := m.fstype
 	if fstype == "fuseblk" {
 		fstype = "ntfs-3g"
 	}
+	opts += ",nofail," + orderOptions(m.device, uid)
 	return m.dir, fmt.Sprintf("%s %s %s %s 0 0", spec, escapeOctal(m.dir), fstype, opts)
 }
 

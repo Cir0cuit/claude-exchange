@@ -370,4 +370,7 @@ func doctorScheduler(env *core.Env, c *checker, run Runner, goos string) {
 		}
 		c.ok("%s enabled", unit)
 	}
+	if what, fix := lateLastSync(env, run, os.Getuid()); what != "" {
+		c.bad(what, fix)
+	}
 }
