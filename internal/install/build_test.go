@@ -259,8 +259,8 @@ func TestBuildVersion(t *testing.T) {
 			t.Fatalf("build failed: %v\n%s", err, out)
 		}
 		version := strings.TrimSpace(readFile(t, filepath.Join(bt.dir, "dist", "claude-exchange", "VERSION")))
-		if !regexp.MustCompile(`^1\.4\.2-dev\.[0-9]{12}$`).MatchString(version) {
-			t.Fatalf("default version is %q, want 1.4.2-dev.<date and time>", version)
+		if !regexp.MustCompile(`^[0-9]+(\.[0-9]+)+-dev\.[0-9]{12}$`).MatchString(version) {
+			t.Fatalf("default version is %q, want <version>-dev.<date and time>", version)
 		}
 		builds := bt.calls(t, "go ")
 		if len(builds) != len(binaries) {
