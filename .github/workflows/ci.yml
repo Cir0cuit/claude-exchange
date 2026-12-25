@@ -23,7 +23,7 @@ jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -55,7 +55,7 @@ jobs:
         shell: bash
         env:
           REPEAT: ${{ inputs.repeat || '1' }}
-        run: go test -count="$REPEAT" -timeout 18m ./...
+        run: go test -count="$REPEAT" -timeout "$((8 + 6 * REPEAT))m" ./...
       - name: End-to-end test
         if: runner.os == 'Linux'
         run: test/e2e.sh
