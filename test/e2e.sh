@@ -691,6 +691,120 @@ if command -v python3 >/dev/null; then
 	check "after an uninstall the command of the package leaves nothing behind" "$out" \
 		eval 'test ! -e "$GAMMAPROG" && test ! -e "$ROOT/gamma/state/package.json" && test "$(cat "$NEW/bin/VERSION")" = 7.3.0'
 fi
+# A host that an earlier version set up, from a download, from a build of the
+# repository or with MCP entries made by hand, and then "uv tool install": the
+# package takes the place of all of it.
+if command -v python3 >/dev/null && GO=$(command -v "${GO:-go}"); then
+	# built VERSION: an unpacked release with a real program for this computer.
+	built() {
+		local dir=$ROOT/built/$1
+		mkdir -p "$dir"
+		cp -r "$RELEASE/." "$dir"
+		(cd "$REPO" && GOTOOLCHAIN=${GOTOOLCHAIN:-local} CGO_ENABLED=0 "$GO" build -ldflags "-X github.com/Cir0cuit/claude-exchange/internal/core.Version=$1" -o "$dir/$NATIVE" ./cmd/claude-exchange) || exit 1
+		echo "$1" >"$dir/VERSION"
+	}
+	DEVBUILD=8.0.0-dev.202612251900
+	for v in 8.0.0 "$DEVBUILD" 8.1.0 8.2.0; do built "$v"; done
+	# claude as the real one, for several servers.
+	mkdir "$ROOT/claude-stub"
+	cat >"$ROOT/claude-stub/claude" <<-'EOF'
+	#!/usr/bin/env python3
+	import json, os, sys
+	path = os.path.expanduser("~/.claude.json")
+	root = json.load(open(path)) if os.path.exists(path) else {}
+	servers = root.setdefault("mcpServers", {})
+	args = [a for a in sys.argv[1:] if a not in ("--scope", "user")]
+	if args[:2] == ["mcp", "add-json"]:
+	    if args[2] in servers:
+	        sys.exit("MCP server %s already exists" % args[2])
+	    servers[args[2]] = json.loads(args[3])
+	elif args[:2] == ["mcp", "remove"]:
+	    del servers[args[2]]
+	else:
+	    sys.exit("not played: %r" % args)
+	json.dump(root, open(path, "w"))
+	EOF
+	printf '#!/bin/sh\necho "systemctl $*" >>"%s"\ncase $2 in is-enabled) echo enabled ;; esac\n' "$STUBLOG" >"$ROOT/claude-stub/systemctl"
+	chmod +x "$ROOT/claude-stub/"*
+	# at HOST CMD...: the default places below the home folder of HOST.
+	at() {
+		local home=$ROOT/$1/home; shift
+		(cd "$ROOT" && env -u CLAUDE_CONFIG_DIR -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u XDG_DATA_HOME -u UV_TOOL_DIR -u PIPX_HOME \
+			HOME="$home" CLAUDE_EXCHANGE_HOME="$home" PATH="$ROOT/claude-stub:$PATH" "$@")
+	}
+	# tool HOST VERSION: what uv tool install and uv tool upgrade leave.
+	tool() {
+		local site=$ROOT/$1/home/.local/share/uv/tools/claude-exchange/lib/python3.13/site-packages
+		[ -d "$ROOT/wheels-$2" ] || python3 "$REPO/packaging/pypi/build_wheels.py" "$ROOT/built/$2" "$ROOT/wheels-$2" >/dev/null || exit 1
+		rm -rf "$site" && mkdir -p "$site" && touch "$site/../../../pyvenv.cfg" "$site/../../../uv-receipt.toml"
+		python3 -m zipfile -e "$ROOT/wheels-$2/claude_exchange-$2-py3-none-win_amd64.whl" "$site"
+	}
+	uvcommand() { at "$1" env PYTHONPATH="$ROOT/$1/home/.local/share/uv/tools/claude-exchange/lib/python3.13/site-packages" PYTHONDONTWRITEBYTECODE=1 python3 -m claude_exchange "${@:2}"; }
+	# oneversion HOST VERSION: everything that starts a program starts the
+	# installed one, and that and the exchange have VERSION.
+	oneversion() { _=$(differs "$@" 2>&1); }
+	differs() {
+		local h=$1 home=$ROOT/$1/home p
+		p=$home/.local/share/claude-exchange/claude-exchange
+		[ "$(at "$h" "$p" version | cut -d' ' -f2)" = "$2" ] || { echo "installed: $(at "$h" "$p" version)"; return 1; }
+		[ "$(cat "$ROOT/$h/share/claude-exchange/bin/VERSION")" = "$2" ] || { echo "the exchange has another version"; return 1; }
+		cmp -s "$home/.config/claude-exchange/config.json" "$ROOT/$h/config.before" || { echo "the config changed"; return 1; }
+		[ "$(ls "$ROOT/$h/share/claude-exchange/hosts")" = "$h" ] || { echo "another host name"; return 1; }
+		at "$h" python3 - "$p" <<-'EOF' || return 1
+		import glob, json, os, re, sys
+		program = sys.argv[1]
+		home = os.path.expanduser("~")
+		found = [("MCP " + n, d["command"]) for n, d in json.load(open(home + "/.claude.json"))["mcpServers"].items()]
+		for event, entries in json.load(open(home + "/.claude/settings.json"))["hooks"].items():
+		    found += [("hook " + event, h["command"].split(" ")[0]) for e in entries for h in e["hooks"]]
+		for unit in glob.glob(home + "/.config/systemd/user/*.service"):
+		    found += [(unit, c) for c in re.findall(r"^Exec\w+=(\S+) sync", open(unit).read(), re.M)]
+		wrong = [f for f in found if f[1] != program]
+		if wrong or len(found) < 5:
+		    sys.exit("not the installed program: %r, of %r" % (wrong, found))
+		EOF
+		at "$h" "$p" doctor | grep -q "^No problems found" || { at "$h" "$p" doctor; return 1; }
+	}
+	for h in manual git handmade; do
+		mkdir -p "$ROOT/$h/home/.claude" "$ROOT/$h/share"
+		OLD=$ROOT/built/8.0.0; was=8.0.0
+		[ $h != git ] || { OLD=$ROOT/built/$DEVBUILD; was=$DEVBUILD; }
+		out=$(at $h "$OLD/$NATIVE" init --share "$ROOT/$h/share/claude-exchange" --host $h 2>&1); rc=$?
+		check "$h: init with $was" "$out" test $rc -eq 0
+		if [ $h = handmade ]; then
+			printf '{"mcpServers":{"claude-exchange":{"type":"stdio","command":"%s","args":["mcp"]},"exchange2":{"type":"stdio","command":"%s","args":["mcp"],"env":{"MINE":"1"}}}}\n' "$OLD/$NATIVE" "$OLD/$NATIVE" >"$ROOT/$h/home/.claude.json"
+		fi
+		cp "$ROOT/$h/home/.config/claude-exchange/config.json" "$ROOT/$h/config.before"
+		tool $h 8.1.0
+		answer=$(uvcommand $h status 2>"$ROOT/$h/stderr"); rc=$?
+		check "$h: the first command of the package runs with its version" "$answer$(cat "$ROOT/$h/stderr")" \
+			eval 'test $rc -eq 0 && has "$answer" "This host: $h (claude-exchange 8.1.0)." && lacks "$answer" "has replaced" &&
+			test "$(grep -c "claude-exchange 8.1.0 has replaced $was on this host" "$ROOT/$h/stderr")" -eq 1'
+		check "$h: one version is left, with the same config" "$(differs $h 8.1.0 2>&1)" oneversion $h 8.1.0
+		out=$(uvcommand $h status 2>&1 >/dev/null)
+		check "$h: the next command has nothing to say about it" "$out" test -z "$out"
+		tool $h 8.2.0
+		out=$(at $h "$ROOT/$h/home/.local/share/claude-exchange/claude-exchange" sync --quiet 2>&1); rc=$?
+		check "$h: after an upgrade the scheduled sync brings the new version" "$out$(differs $h 8.2.0 2>&1)" eval 'test $rc -eq 0 && oneversion $h 8.2.0'
+	done
+	check "handmade: the entry under another name keeps its variables" "$(cat "$ROOT/handmade/home/.claude.json")" grep -q '"MINE": "1"' "$ROOT/handmade/home/.claude.json"
+	# Set up already, and nobody runs a command of the package.
+	mkdir -p "$ROOT/silent/home/.claude" "$ROOT/silent/share"
+	at silent "$ROOT/built/8.1.0/$NATIVE" init --share "$ROOT/silent/share/claude-exchange" --host silent >/dev/null 2>&1
+	cp "$ROOT/silent/home/.config/claude-exchange/config.json" "$ROOT/silent/config.before"
+	tool silent 8.2.0
+	out=$(at silent "$ROOT/silent/home/.local/share/claude-exchange/claude-exchange" sync 2>&1)
+	check "a sync finds a package that nobody ran yet" "$out$(differs silent 8.2.0 2>&1)" eval 'has "$out" "Put claude-exchange 8.2.0 on the exchange" && oneversion silent 8.2.0'
+	# The exchange is away.
+	tool silent 8.2.0; cp "$ROOT/built/8.1.0/$NATIVE" "$ROOT/silent/home/.local/share/claude-exchange/claude-exchange"
+	mv "$ROOT/silent/share" "$ROOT/silent/away"
+	out=$(uvcommand silent status 2>&1); rc=$?
+	check "without the exchange the command works and says what waits" "$out" \
+		eval 'test $rc -eq 0 && has "$out" "claude-exchange 8.2.0 from the package on this computer waits, and 8.1.0 goes on" && has "$out" "This host: silent (claude-exchange 8.1.0)"'
+	out=$(uvcommand silent version 2>&1; uvcommand silent hook session-end </dev/null 2>&1; uvcommand silent help status 2>&1)
+	check "version, hook and help say nothing about it" "$out" eval 'has "$out" "claude-exchange 8.1.0" && lacks "$out" waits'
+	mv "$ROOT/silent/away" "$ROOT/silent/share"
+fi
 check "no lock is left on the exchange" "$(ls -A "$NEW/.locks" "$SHARE/.locks" 2>&1)" \
 	eval 'test -d "$SHARE/.locks" && test -z "$(ls -A "$SHARE/.locks")$(ls -A "$NEW/.locks")"'
 mkdir -p "$SHARE/.locks"
