@@ -74,6 +74,10 @@ Restart Claude Code: hooks, skills and MCP servers load when a session starts. T
 **CLAUDE_CONFIG_DIR=…, but claude-exchange uses the Claude dir …**\
 Claude Code and claude-exchange use different folders. Set `claude_dir` in the `config.json` that the message names.
 
+**this host mirrors the Claude folder …, and CLAUDE_CONFIG_DIR names …**\
+You have two Claude folders, and one host mirrors one of them. Run `claude-exchange install` in the shell with the
+variable to change to that folder, or run the command without the variable.
+
 **Claude Code keeps its MCP servers in …, but claude-exchange reads …**\
 Set `claude_json` in `config.json` to the first of the two files.
 
@@ -173,6 +177,11 @@ take it back with the command in the message.
 Another computer, another user or another home folder on this computer has the name; the message says which. Give this
 host its own name with `claude-exchange install --host NAME`. Or take the name over with `--host` and that name, when
 the other install is gone or its home folder has moved.
+
+**the exchange folder … belongs to the home folder …, which is still set up**\
+This home folder is a copy of the other one, with its settings. Give it a name of its own with
+`claude-exchange install --host NAME`. If the other one is not used any more, take the name over with `--host` and
+that name.
 
 **another computer writes … as this same host**\
 One of the two is a copy of the other, for example a cloned disk. On the copy, run

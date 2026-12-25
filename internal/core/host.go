@@ -131,19 +131,19 @@ func SameInstall(theirs, mine HostInfo) (same bool, reason string) {
 	}
 	system := firstNonEmpty(mine.OS, theirs.OS)
 	switch {
-	case !sameFolder(system, theirs.Home, mine.Home):
+	case !SameFolder(system, theirs.Home, mine.Home):
 		return false, fmt.Sprintf("its home folder is %s, the one here is %s", theirs.Home, mine.Home)
-	case !sameFolder(system, theirs.ClaudeDir, mine.ClaudeDir):
+	case !SameFolder(system, theirs.ClaudeDir, mine.ClaudeDir):
 		return false, fmt.Sprintf("its Claude folder is %s, the one here is %s", theirs.ClaudeDir, mine.ClaudeDir)
 	}
 	return true, ""
 }
 
-// sameFolder reports whether a and b, paths on system, can name one folder. On
+// SameFolder reports whether a and b, paths on system, can name one folder. On
 // Windows letter case and the kind of slash do not count. Paths that are
 // written differently can still lead to one folder, through a link for example;
 // that is looked up when they are of the system that runs here.
-func sameFolder(system, a, b string) bool {
+func SameFolder(system, a, b string) bool {
 	if a == "" || b == "" {
 		return true
 	}
@@ -159,6 +159,13 @@ func sameFolder(system, a, b string) bool {
 		return true
 	}
 	return system == runtime.GOOS && filepath.IsAbs(a) && filepath.IsAbs(b) && sameFile(a, b)
+}
+
+// InUseIn reports whether home is another home folder on this computer that has
+// the mirror with this id in its state: then the state here is a copy of that
+// one, or that one itself. A home folder that was moved is not there any more.
+func (e *Env) InUseIn(home, id string) bool {
+	return filepath.IsAbs(home) && !SameFolder(e.OS, home, e.Home) && ReadOwnMirrors(defaultDirs(home, true).state).Has(id)
 }
 
 // Describe names a host.json's install for messages: "Debian GNU/Linux (user

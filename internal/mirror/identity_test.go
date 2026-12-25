@@ -350,3 +350,81 @@ func TestProblem(t *testing.T) {
 		t.Errorf("after a run that worked: %q", got)
 	}
 }
+
+// A home folder copied with its settings and state to another place on the same
+// computer, for a test for example, does not write over the mirror of the
+// first one. A home folder that was moved goes on with its mirror.
+func TestCopiedHomeOnOneComputer(t *testing.T) {
+	f := newFixture(t)
+	home := func(name string) string {
+		dir := filepath.Join(f.root, name)
+		t.Setenv("CLAUDE_EXCHANGE_HOME", dir)
+		t.Setenv("CLAUDE_EXCHANGE_CONFIG_DIR", "")
+		t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", "")
+		t.Setenv("CLAUDE_EXCHANGE_CLAUDE_DIR", "")
+		t.Setenv("CLAUDE_EXCHANGE_CLAUDE_JSON", "")
+		return dir
+	}
+	first := home("first")
+	write(t, filepath.Join(first, ".claude", "CLAUDE.md"), "rules")
+	f.run(t, Options{})
+	before, _ := f.id(t)
+
+	second := filepath.Join(f.root, "second")
+	if err := os.CopyFS(second, os.DirFS(first)); err != nil {
+		t.Fatal(err)
+	}
+	home("second")
+	write(t, filepath.Join(second, ".claude", "CLAUDE.md"), "test rules")
+	_, err := Run(f.env(t), Options{})
+	for _, want := range []string{first, second, "claude-exchange install --host NAME", "claude-exchange install --host " + testHost} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Run = %v, want %q in it", err, want)
+		}
+	}
+	if id, _ := f.id(t); id != before || read(t, f.mirrored("claude/CLAUDE.md")) != "rules" {
+		t.Error("the copy changed the mirror")
+	}
+	home("first")
+	f.run(t, Options{})
+
+	moved := filepath.Join(f.root, "moved")
+	if err := os.Rename(first, moved); err != nil {
+		t.Fatal(err)
+	}
+	home("moved")
+	write(t, filepath.Join(moved, ".claude", "CLAUDE.md"), "rules after the move")
+	f.run(t, Options{})
+	if got := read(t, f.mirrored("claude/CLAUDE.md")); got != "rules after the move" {
+		t.Errorf("after the move the mirror holds %q", got)
+	}
+
+	// The copy may still take the name on purpose.
+	home("second")
+	f.run(t, Options{TakeOver: true})
+	if got := read(t, f.mirrored("claude/CLAUDE.md")); got != "test rules" {
+		t.Errorf("after the takeover the mirror holds %q", got)
+	}
+}
+
+// CLAUDE_CONFIG_DIR in one shell does not swap the mirror of the host for that
+// of a second Claude folder. After install, or when the first one is gone, it
+// does.
+func TestSecondClaudeFolderFromTheVariable(t *testing.T) {
+	f := newFixture(t)
+	f.run(t, Options{})
+	env := f.env(t)
+	second := filepath.Join(f.root, "claude-two")
+	write(t, filepath.Join(second, "CLAUDE.md"), "rules of two")
+	env.ClaudeDir, env.ClaudeFromVar = second, true
+	if _, err := Run(env, Options{}); err == nil || !strings.Contains(err.Error(), second) || !strings.Contains(err.Error(), "run claude-exchange install") {
+		t.Errorf("Run = %v, want a refusal", err)
+	}
+	if f.has("claude/CLAUDE.md") {
+		t.Error("the second Claude folder was mirrored")
+	}
+	env.Config.ClaudeDir = second
+	if _, err := Run(env, Options{}); err != nil || read(t, f.mirrored("claude/CLAUDE.md")) != "rules of two" {
+		t.Errorf("after install: %v", err)
+	}
+}

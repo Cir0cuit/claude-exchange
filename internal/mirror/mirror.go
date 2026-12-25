@@ -257,8 +257,8 @@ func LastRun(stateDir string) time.Time {
 }
 
 // checkOwner refuses to write into a host folder whose host.json describes
-// another install, unless the manifest proves the folder is ours or the
-// caller takes the name over. A wrong host name in config.json or CLAUDE_EXCHANGE_HOST
+// another install, unless the manifest proves the folder is ours (see also
+// checkMoved) or the caller takes the name over. A wrong host name in config.json or CLAUDE_EXCHANGE_HOST
 // would otherwise overwrite another host's mirror. A folder that looks like
 // ours but has a mirror id that this install never used was taken over by
 // another computer of the same kind.
@@ -269,6 +269,11 @@ func (r *run) checkOwner() error {
 	theirs := *r.theirs
 	same, reason := core.SameInstall(theirs, r.env.LocalHostInfo())
 	proven := r.foreign == "" && !r.fresh
+	if proven && !same && !r.opts.TakeOver {
+		if err := r.checkMoved(theirs); err != nil {
+			return err
+		}
+	}
 	r.ownDir = same || proven
 	if proven || r.opts.TakeOver || (same && (r.fresh || r.loaded.MirrorID == "")) {
 		return nil
@@ -282,6 +287,25 @@ func (r *run) checkOwner() error {
 	return fmt.Errorf("the exchange folder %s belongs to another install, %s (%s), so this host must not mirror into it; "+
 		"give this host its own name with claude-exchange install --host NAME, or take the name over with claude-exchange install --host %s",
 		r.hostDir, theirs.Describe(), reason, r.env.Host)
+}
+
+// checkMoved tells an install that moved from a second one that uses the state
+// of the first: a home folder copied with its state, or another Claude folder
+// that only CLAUDE_CONFIG_DIR names. theirs is the host.json of the mirror, which
+// the manifest proves to be that of this state.
+func (r *run) checkMoved(theirs core.HostInfo) error {
+	id, _ := core.ReadMirrorID(r.hostDir)
+	switch {
+	case r.env.InUseIn(theirs.Home, id):
+		return fmt.Errorf("the exchange folder %s belongs to the home folder %s, which is still set up, and the one here, %s, uses a copy of its settings, so it must not mirror into the same folder; "+
+			"give this one its own name with claude-exchange install --host NAME, or, when the other one is not used any more, take the name over with claude-exchange install --host %s",
+			r.hostDir, theirs.Home, r.env.Home, r.env.Host)
+	case r.env.ClaudeFromVar && r.env.Config.ClaudeDir == "" && !core.SameFolder(r.env.OS, theirs.ClaudeDir, r.env.ClaudeDir) && core.Exists(theirs.ClaudeDir):
+		return fmt.Errorf("this host mirrors the Claude folder %s, and CLAUDE_CONFIG_DIR names %s, so nothing was mirrored; "+
+			"to mirror that one from now on, run claude-exchange install; to go on with the other one, run the command without the variable",
+			theirs.ClaudeDir, r.env.ClaudeDir)
+	}
+	return nil
 }
 
 // loadManifest decides between the manifest fast path and verify mode.

@@ -171,11 +171,16 @@ os_pretty, hostname, home folder, Claude folder; empty fields are not compared;
 on Windows letter case and the kind of slash do not count, and two paths that
 lead to one folder here are the same). So a second home folder on one computer
 is another install and is refused, with both folders in the message. An install
-whose manifest proves the folder may move its home and Claude folder. Two
-computers can look the same, so `SameInstall` is no proof. Whoever goes on with
+whose manifest proves the folder may move its home and Claude folder. It did not move, and is refused, when the
+home folder in `host.json` still has a state with this mirror id
+(`Env.InUseIn`): the one here is a copy of that home folder, or uses its state.
+Nor may another Claude folder that only `CLAUDE_CONFIG_DIR` names replace one
+that is still there; `claude-exchange install` records it first. Two computers can look the same, so `SameInstall` is no proof. Whoever goes on with
 a mirror that is not proven gives it a new id before anything else is written. A
 former owner that still runs is refused from then on and does not take the name
 back.
+
+
 
 **Copied computers.** After a copied home folder or a cloned disk two computers
 have one state dir, so the ids prove nothing. The manifest therefore also keeps
