@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build a release of claude-exchange, or deploy a build to the exchange.
 #
-#   ./build.sh [VERSION]            build into ./dist (VERSION defaults to 1.4.6-dev.YYYYMMDDHHMM):
+#   ./build.sh [VERSION]            build into ./dist (VERSION defaults to 1.5.0-dev.YYYYMMDDHHMM):
 #                                   the folder claude-exchange, the same as .tar.gz and .zip,
 #                                   and SHA256SUMS
 #   ./build.sh deploy SHARE_ROOT    put ./dist/claude-exchange and a source snapshot on the
@@ -44,7 +44,7 @@ program() {
 
 build() {
     # Not a dotted number, so such a build never counts as newer than a release.
-    local version=${1:-1.4.6-dev.$(date +%Y%m%d%H%M)}
+    local version=${1:-1.5.0-dev.$(date +%Y%m%d%H%M)}
     [[ $version =~ ^[A-Za-z0-9._+-]+$ ]] || die "version '$version' may contain only letters, digits and . _ + -"
 
     local go tool
