@@ -84,7 +84,7 @@ func buildRegistry() []*tool {
 			name:  "diff",
 			title: "Compare setups",
 			hints: reads,
-			desc: "Compare the Claude Code setup of this host with the user's other hosts and list what is missing here (CLAUDE.md sections, settings, skills, agents, commands, rules, plugins, MCP servers, hook scripts), or what another host removed and this one still has, already sorted by claude-exchange: only real choices are listed, grouped by kind, then one line of information and a count of what was left out (show=all lists it); with item, one item in full. " +
+			desc: "Compare the Claude Code setup of this host with the user's other hosts and list what is missing here (CLAUDE.md sections, settings, skills, agents, commands, rules, plugins, MCP servers, hook scripts), or what another host removed and this one still has, already sorted by claude-exchange: only real choices are listed, grouped by kind, then one line of information and a count of what was left out (show=all lists it); an item of which the hosts have different versions is one item, with the difference between them; with item, one item in full. " +
 				"Use it when the user wants to review or merge config from another host (skill /claude-exchange): prepare a recommendation for each item, ask the user once in groups, and apply nothing without the user's approval.",
 			params: []param{
 				enum("kind", "only one kind of item, or all (every kind except memory); memory lists the memory notes of other hosts that are still to sort", kinds...),
@@ -92,7 +92,7 @@ func buildRegistry() []*tool {
 				enum("show", "ask (default) lists what is to review; all also lists, line by line and with the reason, what is only information and what claude-exchange left out", "ask", "all"),
 				boolean("include_decided", "also list what was decided before (merged, declined, or noted as seen); implies show=all"),
 				integer("page", "with kind=memory: which page of the list to show (default 1); the last line of a page names the next one", 1, 1000),
-				str("item", "an item id from the list, e.g. skill:pdf-tools: shows it in full, with why it is listed, what comes with it, the diff and where to apply it"),
+				str("item", "an item id from the list, e.g. skill:pdf-tools: shows it in full, with why it is listed, what comes with it, how the versions of the hosts differ, the diff and where to apply it"),
 			},
 			run:        runDiff,
 			narrow:     "pass kind and host to narrow the list, or item for one item",
@@ -102,12 +102,12 @@ func buildRegistry() []*tool {
 			name:  "decide",
 			title: "Record decisions",
 			hints: replaces, // an earlier decision and its note
-			desc: "Record what the user decided about the setup differences between their Claude Code hosts, the items that the diff tool listed, in one call: merged (after you applied them), declined and later each take a list of item ids; one id covers every host that has the item with the content that was shown, and everything that comes with it (the hooks of a skill, the setting that switches a plugin on); another version of the item on another host is not covered and is listed again by itself. Name the item itself: the id of something that only comes with it is not recorded. " +
+			desc: "Record what the user decided about the setup differences between their Claude Code hosts, the items that the diff tool listed, in one call: merged (after you applied them), declined and later each take a list of item ids; one id covers every version of the item that was shown, on every host, and everything that comes with it (the hooks of a skill, the setting that switches a plugin on): declined declines them all, and merged settles the versions that you did not bring here. A version that was not shown is asked separately. Name the item itself: the id of something that only comes with it is not recorded. " +
 				"Use it once after the user answered the grouped prompt. An item the user left unticked or did not answer is undecided: put it in later, never in declined. " +
 				"Also use it once for the memory notes of other hosts, which you sort yourself (listed by the diff tool with kind=memory): kind=memory, merged for the notes you saved as shared notes, rest=declined for every other note on the list.",
 			params: []param{
-				strList("merged", "ids of the items the user approved and you have applied on this host; for an item that another host removed: you removed it here too"),
-				strList("declined", "ids of the items the user said no to; only an explicit no counts; for an item that another host removed: this host keeps it"),
+				strList("merged", "ids of the items the user approved and you have applied on this host; of an item with several versions, <id>@<host> names the one you brought here (without it: the one listed first); for an item that another host removed: you removed it here too"),
+				strList("declined", "ids of the items the user said no to; only an explicit no counts, and it covers every version that was shown; for an item that another host removed: this host keeps it"),
 				strList("later", "ids of the items the user left unticked, did not answer or wants to decide later; they stay on the list"),
 				str("note", "optional reason, kept with every decision of this call (with the merged and declined ones too, so do not use it for the reason of one item)"),
 				boolean("dismiss_info", "note the items listed under \"For information\" as seen. It is a mark, not a decision: they are mentioned again when they change, and listed again when they become a choice"),

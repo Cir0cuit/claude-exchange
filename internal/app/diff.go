@@ -66,6 +66,7 @@ func runDiff(env *core.Env, a request) (string, error) {
 func reviewList(env *core.Env, f items.Filter, all []items.Item, showAll bool, from caller) string {
 	var asks, info, hidden []items.Item
 	toReview, later, infoOpen, hiddenOpen := 0, 0, 0, 0
+	versions := false // an item to review has more than one
 	groups := map[string]int{}
 	hosts := map[string]bool{}
 	for _, it := range all {
@@ -78,7 +79,7 @@ func reviewList(env *core.Env, f items.Filter, all []items.Item, showAll bool, f
 				later++
 			default:
 				toReview++
-				for _, h := range it.Sources {
+				for _, h := range it.VersionHosts() {
 					hosts[h] = true
 				}
 			}
@@ -139,6 +140,7 @@ func reviewList(env *core.Env, f items.Filter, all []items.Item, showAll bool, f
 
 	if len(asks) > 0 {
 		b.WriteString("\n")
+		var shown []items.Item
 		for i, it := range asks {
 			if i == 0 || asks[i-1].Kind != it.Kind {
 				n := 0
@@ -150,7 +152,15 @@ func reviewList(env *core.Env, f items.Filter, all []items.Item, showAll bool, f
 				fmt.Fprintf(&b, "%s (%d)\n", kindTitle(it.Kind), n)
 			}
 			b.WriteString(askLine(it))
+			if lines := versionLines(it, from); lines != "" && !it.Decided {
+				b.WriteString(lines)
+				versions = true
+			}
+			if utf8.RuneCountInString(b.String()) <= MaxOutput-300 { // what capOutput leaves
+				shown = append(shown, it)
+			}
 		}
+		items.MarkShown(env, shown)
 	}
 
 	if showAll {
@@ -203,6 +213,9 @@ func reviewList(env *core.Env, f items.Filter, all []items.Item, showAll bool, f
 	case toReview+later > 0:
 		tail = append(tail, "Ask the user once, in groups (skill /claude-exchange), then record every choice in one decide call.",
 			"An item the user leaves unanswered stays undecided: record it as later, never as declined.")
+		if versions {
+			tail = append(tail, "An item with several versions is one question: a no declines all of them, and bringing one here settles the others. Record that one as "+from.arg("merged", "<id@host>")+".")
+		}
 	case infoOpen > 0:
 		tail = append(tail, "Tell the user what is listed for information, then note it as seen with "+from.call("decide", "dismiss_info", "true")+".")
 	}
@@ -291,26 +304,82 @@ func removedNote(flag string) string {
 	return fmt.Sprintf("%s had the one that is here and removed it", strings.TrimPrefix(flag, items.FlagRemovedOn))
 }
 
-// variantHosts lists the hosts that have the item with other content.
-func variantHosts(it items.Item) []string {
-	var hosts []string
-	for _, v := range it.Variants {
-		if !contains(hosts, v.Host) {
-			hosts = append(hosts, v.Host)
-		}
-	}
-	return hosts
+// versionHosts lists the hosts that have another version of the item.
+func versionHosts(it items.Item) []string {
+	return it.VersionHosts()[len(it.Sources):]
 }
 
 func versionsNote(it items.Item) string {
-	switch hosts := variantHosts(it); len(hosts) {
-	case 0:
+	hosts := versionHosts(it)
+	switch {
+	case len(hosts) == 0:
 		return ""
-	case 1:
+	case len(hosts) == 1:
 		return hosts[0] + " has another version"
-	default:
-		return andList(hosts) + " have other versions"
+	case len(it.Versions()) == 1:
+		return andList(hosts) + " have another version"
 	}
+	return andList(hosts) + " have other versions"
+}
+
+// versionBase names what the other versions of an item are compared with.
+func versionBase(it items.Item) string {
+	if it.Removed {
+		return "the one here"
+	}
+	return it.Source
+}
+
+// VersionNotes says about another version what its diff does not: what the
+// rules say when they would not ask about it, the files of a skill that
+// differ, what comes with it.
+func VersionNotes(it items.Item, v items.Variant) []string {
+	var notes []string
+	if v.Disposition != items.DispAsk && v.Why != "" {
+		notes = append(notes, v.Why)
+	}
+	if v.Files != "" {
+		notes = append(notes, v.Files)
+	}
+	if p := partsPhrase(items.Item{ID: it.ID, Kind: it.Kind, Parts: v.Parts}, true); p != "" {
+		notes = append(notes, "comes with "+p)
+	}
+	if v.Diff == "" && v.Files == "" {
+		notes = append(notes, "the difference cannot be shown as text")
+	}
+	return notes
+}
+
+// The list shows this much of each other version: enough to see what kind
+// of difference it is.
+const (
+	maxVersionLines = 8
+	maxVersionLine  = 160
+)
+
+// versionLines shows under the list line of an item how its other versions
+// differ from the one it names first. Values that look like secrets are
+// hidden, as everywhere in the list.
+func versionLines(it items.Item, from caller) string {
+	var b strings.Builder
+	for _, v := range it.Versions() {
+		notes := append([]string{fmt.Sprintf("%s (+) next to %s (-)", andList(v.Hosts), versionBase(it))}, VersionNotes(it, v)...)
+		fmt.Fprintf(&b, "    %s:\n", items.Printable(items.Redact(strings.Join(notes, "; "))))
+		var lines []string
+		for _, line := range strings.Split(items.BriefDiff(items.RedactDetail(it.ID, v.Diff)), "\n") {
+			if strings.TrimSpace(strings.TrimLeft(line, "+-")) != "" && line[0] != ' ' && line[0] != '@' {
+				lines = append(lines, line)
+			}
+		}
+		for i, line := range lines {
+			if i == maxVersionLines && len(lines) > maxVersionLines+1 {
+				fmt.Fprintf(&b, "    … %d more lines: %s\n", len(lines)-i, from.call("diff", "item", items.Printable(it.ID)))
+				break
+			}
+			b.WriteString("    " + items.Printable(oneLine(line, maxVersionLine)) + "\n")
+		}
+	}
+	return b.String()
 }
 
 // decisionNote says what was decided about an item before, for its list
@@ -330,11 +399,17 @@ func decisionNote(it items.Item) string {
 	date := dateOf(d.At)
 	switch {
 	case it.Decided:
+		if d.Took != "" {
+			return fmt.Sprintf("decided: the version of %s was taken %s", d.Took, date)
+		}
 		return fmt.Sprintf("decided %s %s", d.Decision, date)
 	case it.Status == items.StatusChangedSinceDecision:
 		was := d.Decision
-		if d.Decision == items.DecisionLater {
+		switch {
+		case d.Decision == items.DecisionLater:
 			was = "left for later"
+		case d.Took != "":
+			was = "the version of " + d.Took + " was taken"
 		}
 		return fmt.Sprintf("%s on %s, changed since", was, date)
 	case d.Decision == items.DecisionLater:
@@ -614,7 +689,7 @@ func diffItem(env *core.Env, id, host string, by caller) (string, error) {
 	if it.Removed {
 		from = "Bringing that here means removing it from this host."
 	}
-	others := variantHosts(it)
+	others := versionHosts(it)
 	if len(others) > 0 {
 		from += " Other versions: " + strings.Join(others, ", ") + "."
 	}
@@ -642,6 +717,9 @@ func diffItem(env *core.Env, id, host string, by caller) (string, error) {
 		if d.Decision == items.DecisionLater {
 			line = "Last decision: left for later on " + dateOf(d.At)
 		}
+		if d.Took != "" {
+			line = fmt.Sprintf("Last decision: the version of %s was taken on %s", d.Took, dateOf(d.At))
+		}
 		if d.Note != "" {
 			line += " (" + d.Note + ")"
 		}
@@ -656,8 +734,20 @@ func diffItem(env *core.Env, id, host string, by caller) (string, error) {
 	case it.SeenBefore != "":
 		b.WriteString("Noted as seen on " + dateOf(it.SeenBefore) + "; it changed since.\n")
 	}
-	if len(others) > 0 && it.PartOf == "" {
-		fmt.Fprintf(&b, "Another version is on %s: %s shows it. A decision covers only the version shown here; the other one is looked at again afterwards.\n", andList(others), by.call("diff", "item", items.Printable(it.ID), "host", others[0]))
+	asked := it.Disposition == items.DispAsk && it.PartOf == ""
+	name := items.Printable(it.ID)
+	switch {
+	case it.PartOf != "":
+	case host != "":
+		fmt.Fprintf(&b, "Only the version of %s is shown. When you bring it here, record it with %s.\n", host, by.call("decide", "merged", name+"@"+host))
+	case len(others) > 0 && asked:
+		fmt.Fprintf(&b, "One question, %d versions: the others are shown below by how they differ from the one of %s. A no declines all of them; bringing one here settles the others. Record the one you brought here by its host, for example %s. In full: %s.\n",
+			1+len(it.Versions()), versionBase(it), by.call("decide", "merged", name+"@"+others[0]), by.call("diff", "item", name, "host", others[0]))
+	case len(others) > 0:
+		fmt.Fprintf(&b, "Another version is on %s: %s shows it.\n", andList(others), by.call("diff", "item", name, "host", others[0]))
+	}
+	if asked || host != "" {
+		items.MarkShown(env, []items.Item{it})
 	}
 
 	parts := distinctParts(it)
@@ -710,6 +800,20 @@ func diffItem(env *core.Env, id, host string, by caller) (string, error) {
 	}
 	if it.Truncated {
 		b.WriteString("(Shortened; read the full file above.)\n")
+	}
+	if asked {
+		for _, v := range it.Versions() {
+			fmt.Fprintf(&b, "--- version of %s (- %s, + %s) ---\n", andList(v.Hosts), versionBase(it), v.Host)
+			if notes := VersionNotes(it, v); len(notes) > 0 {
+				b.WriteString("(" + items.Printable(strings.Join(notes, "; ")) + ")\n")
+			}
+			if d := strings.TrimRight(items.BriefDiff(v.Diff), "\n"); d != "" {
+				b.WriteString(d + "\n")
+			}
+			if v.Truncated {
+				b.WriteString("(Shortened.)\n")
+			}
+		}
 	}
 	b.WriteString("---\n")
 	b.WriteString(closing(it, by) + "\n")
@@ -1004,7 +1108,7 @@ func runDecide(env *core.Env, a request) (string, error) {
 			}
 			fmt.Fprintf(&b, "Recorded %s: %s", plural(len(config), "item", "items"), decisionCounts(config))
 			if records > len(config) {
-				fmt.Fprintf(&b, " (%d records: every host that has the item as shown, and its parts)", records)
+				fmt.Fprintf(&b, " (%d records: every host and version that was shown, with their parts)", records)
 			}
 			b.WriteString(".\n")
 		}
@@ -1018,6 +1122,21 @@ func runDecide(env *core.Env, a request) (string, error) {
 		case rest != "":
 			b.WriteString("No memory notes were left to record.\n")
 		}
+	}
+	var settled, unseen []string
+	for _, r := range res.Items {
+		if len(r.Settled) > 0 {
+			settled = append(settled, fmt.Sprintf("%s of %s", r.ID, andList(r.Settled)))
+		}
+		if len(r.Unseen) > 0 {
+			unseen = append(unseen, fmt.Sprintf("%s of %s", r.ID, andList(r.Unseen)))
+		}
+	}
+	if n := len(settled); n > 0 {
+		fmt.Fprintf(&b, "Other versions, settled because one was brought here (%d): %s.\n", n, items.Printable(strings.Join(settled, ", ")))
+	}
+	if n := len(unseen); n > 0 {
+		fmt.Fprintf(&b, "Another version that was not shown, still to review (%d): %s.\n", n, items.Printable(strings.Join(unseen, ", ")))
 	}
 	switch n := len(res.InfoNoted); {
 	case n > 0:
@@ -1050,11 +1169,15 @@ func runDecide(env *core.Env, a request) (string, error) {
 	if n := len(res.Parts); n > 0 {
 		fmt.Fprintf(&b, "Not recorded (%d): %s.\n", n, items.PartsSentence(res.Parts))
 	}
-	if n := len(res.NotFound); n > 0 {
-		ids := make([]string, 0, n)
-		for _, m := range res.NotFound {
+	var ids []string
+	for _, m := range res.NotFound {
+		if m.Version {
+			fmt.Fprintf(&b, "Not recorded: %s.\n", items.Printable(m.Why))
+		} else {
 			ids = append(ids, short(m.ID))
 		}
+	}
+	if n := len(ids); n > 0 {
 		what := "not an item here"
 		if n > 1 {
 			what = "not items here"

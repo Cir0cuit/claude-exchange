@@ -130,7 +130,9 @@ func (w *reviewWorld) out(name string, a map[string]any) string {
 	w.t.Helper()
 	out := w.mustCall(name, a)
 	out = strings.ReplaceAll(out, w.share, "<share>")
-	return strings.ReplaceAll(out, w.home, "<home>")
+	out = strings.ReplaceAll(out, w.home, "<home>")
+	// The list hides the path of the temp folder: it looks like a token.
+	return strings.ReplaceAll(out, "<hidden>.venv/bin/python", "<home>/Flatbed/.venv/bin/python")
 }
 
 func wantText(t *testing.T, got, want string) {
@@ -165,10 +167,13 @@ Skills (1)
 - skill:gauge — new skill gauge: Shows the queue length… [windows; comes with 2 hooks and a status line (this host has its own status line); ships its own installer (scripts/install.py)]
 MCP servers (1)
 - mcp:flatbed — new MCP server flatbed [fedora; needs <home>/Flatbed/.venv/bin/python, not found here; windows has another version]
+    windows (+) next to fedora (-); made for Windows only:
+    - "command": "<home>/Flatbed/.venv/bin/python"
+    + "command": "C:\\Users\\wu\\Flatbed\\.venv\\Scripts\\python.exe"
 
 For information, no decision needed (4): made for another OS only: skills dither, wintidy (with 2 agents), MCP server winpanel; need folders that are not on this host: skill regatta (~/orchard).
 6 hidden (2 other versions of things that already work here, 2 specific to one host, 2 nothing to merge): show with show=all.
-One item in full: diff item=<id>. Ask the user once, in groups (skill /claude-exchange), then record every choice in one decide call. An item the user leaves unanswered stays undecided: record it as later, never as declined. Memory notes of other hosts: kind=memory.
+One item in full: diff item=<id>. Ask the user once, in groups (skill /claude-exchange), then record every choice in one decide call. An item the user leaves unanswered stays undecided: record it as later, never as declined. An item with several versions is one question: a no declines all of them, and bringing one here settles the others. Record that one as merged=<id@host>. Memory notes of other hosts: kind=memory.
 `
 
 func TestReviewList(t *testing.T) {
@@ -209,6 +214,9 @@ Skills (1)
 - skill:gauge — new skill gauge: Shows the queue length… [windows; comes with 2 hooks and a status line (this host has its own status line); ships its own installer (scripts/install.py)]
 MCP servers (1)
 - mcp:flatbed — new MCP server flatbed [fedora; needs <home>/Flatbed/.venv/bin/python, not found here; windows has another version]
+    windows (+) next to fedora (-); made for Windows only:
+    - "command": "<home>/Flatbed/.venv/bin/python"
+    + "command": "C:\\Users\\wu\\Flatbed\\.venv\\Scripts\\python.exe"
 For information (4)
 - mcp:winpanel — made for Windows only [windows]
 - skill:dither — made for Windows only [windows]
@@ -224,7 +232,7 @@ Hidden: nothing to merge (2)
 - plugin:nectar@synced — switched off there and not installed here [fedora, windows]
 - setting:deniedServers — nothing new: its 1 entry is already among the 3 here [fedora, windows]
 
-One item in full: diff item=<id>. Ask the user once, in groups (skill /claude-exchange), then record every choice in one decide call. An item the user leaves unanswered stays undecided: record it as later, never as declined. Memory notes of other hosts: kind=memory.
+One item in full: diff item=<id>. Ask the user once, in groups (skill /claude-exchange), then record every choice in one decide call. An item the user leaves unanswered stays undecided: record it as later, never as declined. An item with several versions is one question: a no declines all of them, and bringing one here settles the others. Record that one as merged=<id@host>. Memory notes of other hosts: kind=memory.
 `
 
 func TestReviewListShowAll(t *testing.T) {
@@ -235,7 +243,7 @@ func TestReviewListShowAll(t *testing.T) {
 	w.mustCall("decide", map[string]any{"declined": []any{"setting:worktree"}, "later": []any{"mcp:flatbed"}, "dismiss_info": true})
 	out := w.out("diff", map[string]any{"show": "all"})
 	wantContains(t, out, "3 to review on debian (+1 left for later) (from fedora, windows). Nothing is applied until the user agrees.",
-		"MCP servers (1)\n- mcp:flatbed — new MCP server flatbed [fedora; needs <home>/Flatbed/.venv/bin/python, not found here; windows has another version; left for later on 2026-12-19]\n")
+		"MCP servers (1)\n- mcp:flatbed — new MCP server flatbed [fedora; needs <home>/Flatbed/.venv/bin/python, not found here; windows has another version; left for later on 2026-12-19]\n    windows (+) next to fedora (-)")
 	for _, gone := range []string{"setting:worktree", "For information", "skill:wintidy", "Items decided before"} {
 		if strings.Contains(out, gone) {
 			t.Errorf("%q is listed after its decision:\n%s", gone, out)
@@ -315,11 +323,12 @@ func TestItemDetail(t *testing.T) {
 	// One item per id: the other version is named, and can be shown.
 	out = item("mcp:flatbed")
 	wantContains(t, out, "mcp:flatbed — new MCP server flatbed\nTo review: new, not on this host. From fedora. Other versions: windows.\n",
-		"Another version is on windows: diff item=mcp:flatbed host=windows shows it. A decision covers only the version shown here; the other one is looked at again afterwards.\n",
+		"One question, 2 versions: the others are shown below by how they differ from the one of fedora. A no declines all of them; bringing one here settles the others. Record the one you brought here by its host, for example decide merged=mcp:flatbed@windows. In full: diff item=mcp:flatbed host=windows.\n",
+		"--- version of windows (- fedora, + windows) ---\n(made for Windows only)\n@@ -5,3 +5,3 @@\n   ],\n-  \"command\": \"<home>/Flatbed/.venv/bin/python\"\n+  \"command\": \"C:",
 		"Notes: needs <home>/Flatbed/.venv/bin/python, not found here: install that first or adapt the path; host-specific paths inside.\n",
 		"Apply with: claude mcp add-json --scope user flatbed '{", "never edit .claude.json by hand", "record the whole review in one decide call.")
 	out = w.out("diff", map[string]any{"item": "mcp:flatbed", "host": "windows"})
-	wantContains(t, out, "For information: made for Windows only. From windows.\n", "--- theirs (windows) ---")
+	wantContains(t, out, "For information: made for Windows only. From windows.\nOnly the version of windows is shown. When you bring it here, record it with decide merged=mcp:flatbed@windows.\n", "--- theirs (windows) ---")
 
 	// Information and hidden items say that there is nothing to decide.
 	out = item("skill:wintidy")
@@ -400,7 +409,7 @@ func TestDecideBatch(t *testing.T) {
 		"note":         "first review",
 		"dismiss_info": true,
 	})
-	wantText(t, out, "Recorded 4 items: 2 merged, 1 declined, 1 left for later (7 records: every host that has the item as shown, and its parts).\n"+
+	wantText(t, out, "Recorded 4 items: 2 merged, 1 declined, 1 left for later (7 records: every host and version that was shown, with their parts).\n"+
 		"Noted 4 information items as seen.\n"+
 		"Not found (1): setting:typo — not an item here; list the items with the diff tool.\n"+
 		"Not named, still to review (1): claude_md:check-every-recipe-before-baking-it.\n")
@@ -492,7 +501,7 @@ func TestDecideReportsAPartThatWasNamed(t *testing.T) {
 		"later":    []any{"skill:gauge"},
 		"declined": []any{"setting:statusLine"},
 	})
-	wantText(t, out, "Recorded 1 item: 1 left for later (4 records: every host that has the item as shown, and its parts).\n"+
+	wantText(t, out, "Recorded 1 item: 1 left for later (4 records: every host and version that was shown, with their parts).\n"+
 		"Not recorded (1): setting:statusLine comes with skill:gauge and is decided with it: name skill:gauge.\n"+
 		"Not named, still to review (4): claude_md:backup-jobs, claude_md:check-every-recipe-before-baking-it, setting:worktree, mcp:flatbed.\n")
 	_, err := w.call("decide", map[string]any{"declined": []any{"agent:wintidy-web.md"}})
@@ -513,7 +522,7 @@ func TestDecideCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantContains(t, out, "Recorded 4 items: 2 merged, 2 declined (7 records: every host that has the item as shown, and its parts).\nNoted 4 information items as seen.\n")
+	wantContains(t, out, "Recorded 4 items: 2 merged, 2 declined (7 records: every host and version that was shown, with their parts).\nNoted 4 information items as seen.\n")
 	parsed, err = ParseCLI("decide", []string{"claude_md:check-every-recipe-before-baking-it", "later"})
 	if err != nil {
 		t.Fatal(err)
@@ -668,4 +677,64 @@ claude-exchange removes nothing. Remove it here only when the user approved that
 	wantContains(t, w.out("decide", merged), "Not recorded as merged (1): "+id+". Another host removed it, and it is still on this host.")
 	set(here, obj{})
 	wantContains(t, w.out("decide", merged), "Already the same here, nothing to record (1): "+id+".")
+}
+
+// Two hosts have different versions of one section: the list, the detail and
+// decide treat them as one question.
+func TestSeveralVersionsAreOneQuestion(t *testing.T) {
+	const id = "claude_md:quiet-tests"
+	long := strings.Repeat("Tests never show a window here. ", 8)
+	setup := func(t *testing.T) *reviewWorld {
+		f := newFixture(t, true)
+		f.otherHost("laptop")
+		f.otherHost("windows")
+		write(t, filepath.Join(f.share, "hosts", "laptop", "claude", "CLAUDE.md"), "# Quiet tests\n"+long+"Use xvfb.\nSame line.\n")
+		write(t, filepath.Join(f.share, "hosts", "windows", "claude", "CLAUDE.md"), "# Quiet tests\n"+long+"Use offscreen.\nSame line.\n")
+		return &reviewWorld{fixture: f, home: filepath.Join(f.root, "home")}
+	}
+	w := setup(t)
+	out := w.out("diff", nil)
+	wantContains(t, out, "1 to review on fedora (from laptop, windows).",
+		"- "+id+" — new section \"Quiet tests\" [laptop; windows has another version]\n    windows (+) next to laptop (-):\n    -…",
+		"window here. Use xvfb.\n    +…", "window here. Use offscreen.\n",
+		"Record that one as merged=<id@host>.")
+	if strings.Contains(out, "Same line") || strings.Contains(out, long) {
+		t.Errorf("the list shows more than the difference:\n%s", out)
+	}
+	wantContains(t, w.out("diff", map[string]any{"item": id}), "One question, 2 versions", "--- theirs (laptop) ---\n", long+"Use xvfb.", "--- version of windows (- laptop, + windows) ---\n")
+	wantText(t, w.out("decide", map[string]any{"declined": []any{id}}), "Recorded 1 item: 1 declined (2 records: every host and version that was shown, with their parts).\n")
+	wantContains(t, w.out("diff", nil), "Nothing to review on fedora.")
+
+	w = setup(t)
+	w.out("diff", nil)
+	wantText(t, w.out("decide", map[string]any{"merged": []any{id + "@windows"}}),
+		"Recorded 1 item: 1 merged (2 records: every host and version that was shown, with their parts).\nOther versions, settled because one was brought here (1): "+id+" of laptop.\n")
+	wantContains(t, w.out("diff", map[string]any{"item": id, "host": "laptop"}), "Last decision: the version of windows was taken on ")
+	wantContains(t, w.out("diff", map[string]any{"include_decided": true}), "[laptop; windows has another version; decided: the version of windows was taken ")
+
+	// Only laptop was shown: the version of windows stays a question.
+	w = setup(t)
+	w.out("diff", map[string]any{"host": "laptop"})
+	wantText(t, w.out("decide", map[string]any{"item": id, "decision": "declined"}),
+		"Recorded: "+id+" from laptop → declined.\nAnother version that was not shown, still to review (1): "+id+" of windows.\n")
+	wantContains(t, w.out("diff", nil), "- "+id+" — new section \"Quiet tests\" [windows]\n")
+	out = w.out("decide", map[string]any{"declined": []any{id + "@windows"}, "dismiss_info": true})
+	wantContains(t, out, "Not recorded: "+id+"@windows names one version, and declined covers every version: name "+id+".\n")
+}
+
+func TestVersionLinesHideSecrets(t *testing.T) {
+	f := newFixture(t, true)
+	f.otherHost("laptop")
+	f.otherHost("windows")
+	for host, v := range map[string]string{"laptop": "first", "windows": "second"} {
+		write(t, filepath.Join(f.share, "hosts", host, "claude.json"), mustJSON(t, obj{"mcpServers": obj{
+			"srv": obj{"command": "srv", "args": arr{"--api-key", v + "-pw", "serve"}, "env": obj{"SRV_PASSWORD": v + "-word", "MODE": v}}}}))
+	}
+	out := f.mustCall("diff", nil)
+	wantContains(t, out, `- "MODE": "first"`, `+ "MODE": "second"`)
+	for _, secret := range []string{"first-pw", "second-pw", "first-word", "second-word"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("the list shows %s:\n%s", secret, out)
+		}
+	}
 }
