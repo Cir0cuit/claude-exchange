@@ -109,7 +109,12 @@ func renameOver(from, to string) error {
 		return os.Rename(from, to)
 	}
 	defer root.Close()
-	return root.Rename(filepath.Base(from), filepath.Base(to))
+	err = root.Rename(filepath.Base(from), filepath.Base(to))
+	if err != nil && !fileBusy(err) {
+		// A network drive may not know a rename relative to a folder.
+		return os.Rename(from, to)
+	}
+	return err
 }
 
 // fileBusy reports whether err can come from another process that is using or
