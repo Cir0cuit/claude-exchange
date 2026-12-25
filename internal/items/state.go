@@ -77,7 +77,7 @@ var writeDecisions = core.AtomicWrite
 // saveDecisions records every decision in updates ("<id>@<host>" → decision)
 // with one read and one atomic write of decisions.json, under the lock
 // "decisions", so two claude-exchange processes recording at once lose nothing. It waits
-// up to 3 seconds for the lock.
+// up to decisionsLockLimit for the lock.
 func saveDecisions(env *core.Env, updates map[string]Decision) error {
 	if len(updates) == 0 {
 		return nil
