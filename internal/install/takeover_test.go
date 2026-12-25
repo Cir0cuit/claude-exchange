@@ -100,12 +100,12 @@ func TestTakeOverWaits(t *testing.T) {
 			unlock, err := core.ShareLock(h.env, deployLock)
 			must(t, err)
 			t.Cleanup(unlock)
-		}, "another host is putting a version on the exchange right now"},
+		}, "Another host is putting a version of claude-exchange on the exchange right now, so this command still runs 1.4.0; the next one looks again.\n"},
 		"a sync is at it": {func(t *testing.T, h *earlierHost, _ string) {
 			unlock, err := core.Lock(h.stateDir, packageLock)
 			must(t, err)
 			t.Cleanup(unlock)
-		}, "another command on this host is putting it on the exchange right now"},
+		}, "Another command is putting claude-exchange 3.0.0 in place right now, so this command still runs 1.4.0; the next one looks again.\n"},
 		"half a package": {func(t *testing.T, h *earlierHost, dir string) {
 			must(t, os.Remove(filepath.Join(dir, releasePrograms[1])))
 		}, "it is not complete"},
@@ -134,6 +134,18 @@ func TestTakeOverWaits(t *testing.T) {
 				t.Errorf("counted %d syncs", p.Syncs)
 			}
 		})
+	}
+}
+
+// A host that does not update itself says so when the user asks for a sync.
+func TestTakeOverWithoutSelfUpdate(t *testing.T) {
+	h := newTakeOverHost(t)
+	h.packageAt(t, "3.0.0")
+	no := false
+	h.env.Config.SelfUpdate = &no
+	out, replaced := h.takeOver(true)
+	if replaced || !strings.HasSuffix(out, "does not replace 1.4.0: self_update is off in "+h.env.ConfigPath()+". claude-exchange install replaces it once.\n") {
+		t.Errorf("%v: %q", replaced, out)
 	}
 }
 
@@ -278,10 +290,14 @@ func TestOfferLine(t *testing.T) {
 // Without the note of the sync, status finds out by itself why a package does
 // not go to the exchange.
 func TestPackageStatusWithoutNote(t *testing.T) {
-	env, _, dir := packageHost(t, "3.0.0", "3.1.0")
+	env, venv, dir := packageHost(t, "3.0.0", "3.1.0")
 	must(t, os.Remove(filepath.Join(dir, releasePrograms[1])))
 	if text, fine := PackageStatus(env); fine || !strings.Contains(text, "it cannot be put on the exchange: it is not complete") {
 		t.Errorf("a package that is not complete: %s", text)
+	}
+	writeFile(t, filepath.Join(venv, "uv-receipt.toml"), "")
+	if text, _ := PackageStatus(env); !strings.HasSuffix(text, "If no upgrade is running right now, run uv tool install --reinstall claude-exchange") {
+		t.Errorf("a tool of uv: %s", text)
 	}
 	if runtime.GOOS == "windows" || os.Getuid() == 0 {
 		return
@@ -319,6 +335,62 @@ func TestDoctorPackages(t *testing.T) {
 	}
 }
 
+// Of the same version the one of uv counts, and pip takes the command away.
+func TestDoctorPackagesOfOneVersion(t *testing.T) {
+	env, venv, dir := packageHost(t, "3.1.0", "3.1.0")
+	writeFile(t, filepath.Join(venv, "uv-receipt.toml"), "")
+	pip := newPackage(t, filepath.Join(env.Home, "opt"), "python3.13", "3.1.0")
+	must(t, os.Remove(filepath.Join(env.Home, "opt", "pyvenv.cfg")))
+	must(t, os.Remove(filepath.Join(env.Home, "opt", "CACHEDIR.TAG")))
+	rememberPackage(env.StateDir, pip)
+	var out bytes.Buffer
+	doctorPackages(env, &checker{w: &out})
+	if !strings.Contains(out.String(), "counts, claude-exchange 3.1.0 in "+filepath.Dir(dir)+".") ||
+		!strings.Contains(out.String(), "if you do not need the others: pip uninstall claude-exchange and then uv tool install --force claude-exchange\n") {
+		t.Errorf("%s", out.String())
+	}
+}
+
+// An earlier copy of the program that comes first on PATH.
+func TestDoctorCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the command is a file with a mode")
+	}
+	env, venv, _ := packageHost(t, "3.1.0", "3.1.0")
+	bin := filepath.Join(env.Home, "bin")
+	command := filepath.Join(bin, "claude-exchange")
+	writeFile(t, command, "")
+	must(t, os.Chmod(command, 0o755))
+	t.Setenv("PATH", bin)
+	before := core.Version
+	core.Version = "3.1.0"
+	t.Cleanup(func() { core.Version = before })
+	env.Isolated = false
+	check := func(version string) string {
+		var out bytes.Buffer
+		doctorCommand(env, &checker{w: &out}, func(name string, args ...string) (string, error) {
+			return "claude-exchange " + version + " (linux/amd64)", nil
+		})
+		return out.String()
+	}
+	if out := check("3.1.0"); out != "" {
+		t.Errorf("the present version: %s", out)
+	}
+	if out := check("3.0.0"); !strings.Contains(out, "is "+command+", an earlier copy with version 3.0.0; delete it and use "+env.LocalBin+"\n") {
+		t.Errorf("a copy: %s", out)
+	}
+	writeFile(t, filepath.Join(venv, "uv-receipt.toml"), "")
+	if out := check("3.0.0"); !strings.Contains(out, "delete it and use the command of the package, after uv tool install --force claude-exchange") {
+		t.Errorf("a copy and a package of uv: %s", out)
+	}
+	must(t, os.Remove(command))
+	must(t, os.Symlink(env.LocalBin, command))
+	writeFile(t, env.LocalBin, "")
+	if out := check("3.0.0"); out != "" {
+		t.Errorf("a link to the installed program: %s", out)
+	}
+}
+
 // An install from a package that is later than the exchange brings it there, so
 // that no session start takes the earlier one.
 func TestInstallPutsPackageOnExchange(t *testing.T) {
@@ -335,6 +407,11 @@ func TestInstallPutsPackageOnExchange(t *testing.T) {
 	}
 	if shareVersion(env) != "3.1.0" || !strings.Contains(out.String(), "put claude-exchange 3.1.0 on the exchange") {
 		t.Errorf("the exchange has %s\n%s", shareVersion(env), out.String())
+	}
+	writeFile(t, env.ConfigPath(), strings.Replace(readFile(t, env.ConfigPath()), "{", `{"self_update": false,`, 1))
+	out.Reset()
+	if _ = Install(opts, &out); !strings.Contains(out.String(), "self_update is off") || strings.Contains(out.String(), "the next sync here brings") {
+		t.Errorf("with self_update off:\n%s", out.String())
 	}
 }
 

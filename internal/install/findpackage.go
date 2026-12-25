@@ -24,7 +24,7 @@ func (p localPackage) String() string {
 }
 
 // packages are the packages on this computer, the one with the highest version
-// first. Development builds and what is only half there do not count. unnoted
+// first, and of the same version the one of uv. Development builds and what is only half there do not count. unnoted
 // are the folders among them that package.json does not have yet.
 func packages(env *core.Env) (all []localPackage, unnoted []string) {
 	add := func(dir string) bool {
@@ -52,7 +52,7 @@ func packages(env *core.Env) (all []localPackage, unnoted []string) {
 	slices.SortStableFunc(all, func(a, b localPackage) int {
 		va, _ := core.DottedVersion(a.version)
 		vb, _ := core.DottedVersion(b.version)
-		return slices.Compare(vb, va)
+		return cmp.Or(slices.Compare(vb, va), strings.Compare(toolOf(b.dir), toolOf(a.dir))) // uv, pipx, pip
 	})
 	return all, unnoted
 }
@@ -171,6 +171,39 @@ func removeCommand(dir string) string {
 	return ""
 }
 
+// installCommand installs the package in dir again, "" when only the user can
+// know how.
+func installCommand(dir string) string {
+	switch tool := toolOf(dir); {
+	case tool == "uv":
+		return "uv tool install --reinstall claude-exchange"
+	case tool == "pipx":
+		return "pipx reinstall claude-exchange"
+	case environment(dir) == "":
+		return "pip install --force-reinstall claude-exchange"
+	}
+	return ""
+}
+
+// doctorCommand warns when the command claude-exchange on PATH is an earlier
+// copy of the program, which nothing updates. The one of a package answers with
+// the version of the installed program.
+func doctorCommand(env *core.Env, c *checker, run Runner) {
+	command := commandOnPath("")
+	if env.Isolated || command == "" || isSameFile(command, env.LocalBin) {
+		return
+	}
+	version := versionOf(run, command)
+	if !core.NewerRelease(core.Version, version) {
+		return
+	}
+	instead := env.LocalBin
+	if all, _ := packages(env); len(all) > 0 && toolOf(all[0].dir) == "uv" {
+		instead = "the command of the package, after uv tool install --force claude-exchange"
+	}
+	c.warn("the command claude-exchange in a terminal is %s, an earlier copy with version %s; delete it and use %s", command, version, instead)
+}
+
 // doctorPackages names the packages on this computer and which one counts.
 func doctorPackages(env *core.Env, c *checker) {
 	switch text, fine := PackageStatus(env); {
@@ -187,6 +220,9 @@ func doctorPackages(env *core.Env, c *checker) {
 	for _, p := range all[1:] {
 		others = append(others, p.String())
 		if how := removeCommand(p.dir); how != "" && how != removeCommand(all[0].dir) {
+			if toolOf(p.dir) == "" { // pip deletes the command, whoever made it
+				how += " and then uv tool install --force claude-exchange"
+			}
 			remove = append(remove, how)
 		}
 	}

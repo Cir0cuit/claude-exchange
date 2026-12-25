@@ -260,7 +260,7 @@ func offerPackage(env *core.Env, sync bool) Offer {
 	case !offer && err != nil:
 		return Offer{}
 	case errors.Is(err, core.ErrLocked):
-		return Offer{version: pkg.version, busy: "another command on this host is putting it on the exchange right now"}
+		return Offer{version: pkg.version, busy: "Another command is putting claude-exchange " + pkg.version + " in place right now"}
 	case err != nil:
 		return Offer{version: pkg.version, problem: err.Error()} // PackageStatus finds it too
 	}
@@ -274,7 +274,7 @@ func offerPackage(env *core.Env, sync bool) Offer {
 	}
 	switch {
 	case errors.Is(err, core.ErrLocked):
-		res.busy = "another host is putting a version on the exchange right now"
+		res.busy = "Another host is putting a version of claude-exchange on the exchange right now"
 		return res
 	case errors.Is(err, errOvertaken):
 		st.Problem, res = nil, Offer{}
@@ -321,7 +321,11 @@ func checkPackage(pkg localPackage, to string) error {
 		err = fmt.Errorf("%w: %v", errIncomplete, err)
 	}
 	if errors.Is(err, errIncomplete) {
-		err = fmt.Errorf("%w. If no upgrade is running right now, install the package again", err)
+		again := "install the package again"
+		if how := installCommand(pkg.dir); how != "" {
+			again = "run " + how
+		}
+		err = fmt.Errorf("%w. If no upgrade is running right now, %s", err, again)
 	}
 	return err
 }

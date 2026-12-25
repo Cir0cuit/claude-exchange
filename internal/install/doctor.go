@@ -143,6 +143,7 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 		}
 	}
 	doctorPackages(env, c)
+	doctorCommand(env, c, run)
 
 	// Skill.
 	switch skillState(skillDir(env)) {

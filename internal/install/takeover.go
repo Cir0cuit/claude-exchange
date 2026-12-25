@@ -104,12 +104,18 @@ func (in *installer) takeOver(installed string, sync bool, load func() (*core.En
 		return false
 	}
 	env, err := load()
-	if err != nil || !env.Config.UpdatesItself() {
+	if err != nil {
 		return false // the command itself says what is wrong
+	}
+	if !env.Config.UpdatesItself() {
+		if sync {
+			fmt.Fprintf(w, "claude-exchange %s from the package on this computer does not replace %s: self_update is off in %s. claude-exchange install replaces it once.\n", version, was, env.ConfigPath())
+		}
+		return false
 	}
 	in.env = env
 	waits := func(why string) bool {
-		fmt.Fprintf(w, "claude-exchange %s from the package on this computer waits, and %s goes on: %s. When that is settled, run claude-exchange sync.\n", version, was, why)
+		fmt.Fprintf(w, "claude-exchange %s from the package on this computer waits, and %s goes on: %s. When that is settled, run claude-exchange sync.\n", version, was, strings.TrimSuffix(why, "."))
 		return false
 	}
 	if err := env.EnsureLocalCopy(); err != nil {
@@ -123,7 +129,8 @@ func (in *installer) takeOver(installed string, sync bool, load func() (*core.En
 		}
 		return waits(offer.problem)
 	case offer.busy != "":
-		return waits(offer.busy)
+		fmt.Fprintf(w, "%s, so this command still runs %s; the next one looks again.\n", offer.busy, was)
+		return false
 	}
 	there := shareVersion(env)
 	if there == was || core.NewerRelease(was, there) {
