@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -187,8 +188,8 @@ func (in *installer) setUpHost() error {
 func (in *installer) next() {
 	fmt.Fprintln(in.w, "\nRestart Claude Code on this host: a session that runs already has neither the hooks nor the MCP server.")
 	if in.created {
-		fmt.Fprintln(in.w, "On every other host, unpack the release and run the program for its system, for example:")
-		const run, folder = "  ./claude-exchange-linux-amd64 install ", "--share FOLDER"
+		fmt.Fprintln(in.w, "On every other host, run:")
+		const run, folder = "  uvx claude-exchange install ", "--share FOLDER"
 		server := ""
 		if in.env.HasRemote() {
 			server = "--remote " + core.ShellWord(in.env.Remote.Target.String())
@@ -205,9 +206,10 @@ func (in *installer) next() {
 		if !in.env.IsLocalCopy() {
 			fmt.Fprintln(in.w, "FOLDER is the folder of the exchange as that host sees it.")
 		}
+		fmt.Fprintf(in.w, "Without uv, write the program of the unpacked release instead of uvx claude-exchange, here %s.\n", releaseProgram())
 	}
 	if p, err := exec.LookPath("claude-exchange"); err != nil || !samePath(p, in.env.LocalBin) {
-		fmt.Fprintf(in.w, "The command claude-exchange is not on your PATH; run it as %s\n", core.ShellWord(in.env.LocalBin))
+		fmt.Fprintf(in.w, "In a terminal, run it as uvx claude-exchange, or without uv as %s\n", core.ShellWord(in.env.LocalBin))
 	}
 }
 
@@ -222,6 +224,9 @@ func (in *installer) resolveShare() error {
 		is, answered := core.LookAtShare(share, core.ShareWait)
 		if !answered {
 			return core.NoAnswer(share)
+		}
+		if _, err := os.Stat(filepath.Join(share, core.MarkerFile)); errors.Is(err, fs.ErrPermission) {
+			return fmt.Errorf("%s belongs to another user and cannot be read; your user needs the same number (id -u) on every system that uses the folder", share)
 		}
 		if !is {
 			return fmt.Errorf("%s is not an exchange: it has no %s file; to create one there, run claude-exchange init --share %s",

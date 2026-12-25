@@ -79,3 +79,20 @@ exit 0
 		t.Error("settings.json not restored")
 	}
 }
+
+// An exchange of another user is not called "no exchange": init would be the
+// wrong advice.
+func TestInstallExchangeOfAnotherUser(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can read every folder")
+	}
+	te := newTestEnv(t)
+	if err := os.Chmod(te.share, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(te.share, 0o700) })
+	out, err := runInstall(t, te, newFakeRunner(), Options{Share: te.share})
+	if err == nil || !strings.Contains(err.Error(), "id -u") || strings.Contains(err.Error(), "init") {
+		t.Errorf("install: %v\n%s", err, out)
+	}
+}
