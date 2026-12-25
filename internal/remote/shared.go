@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -202,7 +203,7 @@ func (r *session) syncShared(ctx context.Context) (err error) {
 		r.staged = false
 	}()
 	if v.Unsure != "" {
-		return r.fault("the folder %s on server %s cannot be read completely, so no shared file was changed", v.Unsure, r.srv.target.Host)
+		return r.partial(readThere, "the folder %s on server %s cannot be read completely, so no shared file was changed", v.Unsure, r.srv.target.Host)
 	}
 	if err := r.ours(); err != nil {
 		return err
@@ -297,7 +298,7 @@ func (r *session) syncShared(ctx context.Context) (err error) {
 	}
 	var errs []error
 	if n := len(r.problems); n > 0 {
-		errs = append(errs, r.fault("%s could not be written on this computer: %v", plural(n, "shared file", "shared files"), r.problems[0]))
+		errs = append(errs, r.partial(remedy(r.problems[0].Error(), false), "%s could not be written on this computer: %v", plural(n, "shared file", "shared files"), r.problems[0]))
 	}
 	return joinErrors(append(errs, r.stuckErr())...)
 }
@@ -309,11 +310,12 @@ func (r *session) stuckErr() error {
 		return nil
 	}
 	for _, p := range names {
-		if e := failure(r.srv.target, "ssh", Output{Code: 1, Stderr: r.stuck[p]}); e.Kind == KindFull {
+		if e := failure(r.srv.target, "ssh", Output{Code: 1, Stderr: r.stuck[p].text}); e.Kind == KindFull {
 			return e
 		}
 	}
-	return r.fault("%s could not be synced (%s)", plural(len(names), "file", "files"), r.stuck[names[0]])
+	first := r.stuck[names[0]]
+	return r.partial(first.do, "%s could not be synced (%s)", plural(len(names), "file", "files"), first.text)
 }
 
 // change applies steps on the server and gives its change list a new entry for
@@ -357,7 +359,7 @@ func (r *session) change(ctx context.Context, ops []op, news map[string]File) ([
 
 // compare tells for files of the same size whether their content is the same.
 func (r *session) compare(ctx context.Context, files []string) (map[string]bool, error) {
-	there, err := r.srv.sums(ctx, files)
+	there, _, err := r.srv.sums(ctx, files)
 	if err != nil {
 		return nil, err
 	}
@@ -388,7 +390,7 @@ func sumFile(p string) (string, error) {
 // anything replaces it.
 func (r *session) sharedPart(ctx context.Context, part []Change) error {
 	miss := func(i int) { // it changed since the plan, or is stuck
-		if r.stuck[part[i].Path] == "" {
+		if _, stuck := r.stuck[part[i].Path]; !stuck {
 			r.res.Late = append(r.res.Late, part[i].Path)
 		}
 	}
@@ -423,7 +425,9 @@ func (r *session) sharedPart(ctx context.Context, part []Change) error {
 	for i := range part {
 		if part[i].Act == ActMerge && !dead[i] {
 			ok, err := r.mergeLog(&part[i], staged[i])
-			if err != nil {
+			if errors.Is(err, fs.ErrPermission) {
+				r.stuck[part[i].Path] = trouble{oneLine(err.Error()), writeHere}
+			} else if err != nil {
 				return err
 			}
 			if !ok {
@@ -496,7 +500,11 @@ func (r *session) sharedPart(ctx context.Context, part []Change) error {
 			if i := owner[k]; !d.ok && !dead[i] {
 				dead[i] = true
 				if d.why != "" {
-					r.stuck[part[i].Path] = "server " + r.srv.target.Host + ": " + d.why
+					t := trouble{text: "server " + r.srv.target.Host + ": " + d.why}
+					if denied(d.why) {
+						t.do = writeThere
+					}
+					r.stuck[part[i].Path] = t
 				}
 				miss(i)
 			}
@@ -726,38 +734,42 @@ func programSteps(from, to Listing) (put, del []string) {
 	return append(put, binVersion), del
 }
 
-// sameBuild reports whether the server has the files of this side for its
-// version of the program. Of two builds of one version nobody can tell which is
-// newer, so none of them is sent.
-func (r *session) sameBuild(ctx context.Context, v *seen) (bool, error) {
+// sameBuild compares the files of both sides when they have the same version of
+// the program: the server has the same ones, or others. Of two builds of one
+// version nobody can tell which is newer, so none of them is sent.
+func (r *session) sameBuild(ctx context.Context, v *seen) (same, other bool, err error) {
 	here, files, err := r.localProgram()
 	if err != nil || !here.ready() || here.Bin != v.Versions.Bin {
-		return false, err
+		return false, false, err
 	}
 	put, _ := programSteps(files, nil)
 	for _, p := range put {
 		if f, ok := v.Program[p]; !ok || f.Size != files[p].Size {
-			return false, nil
+			return false, true, nil
 		}
 	}
-	there, err := r.srv.sums(ctx, put)
+	there, able, err := r.srv.sums(ctx, put)
 	if err != nil {
-		return false, err
+		return false, false, err
+	}
+	if !able {
+		r.note("server %s has no program for checksums, so nobody can tell whether its claude-exchange %s is the build of this side", r.srv.target.Host, here.Bin)
+		return false, true, nil
 	}
 	for _, p := range put {
 		sum, err := sumFile(r.path(p))
 		if err != nil {
-			return false, fmt.Errorf("cannot read %s: %w", r.path(p), err)
+			return false, false, fmt.Errorf("cannot read %s: %w", r.path(p), err)
 		}
-		switch {
-		case there[p] == "" && len(there) > 0:
-			return false, r.fault("%s on server %s cannot be read", p, r.srv.target.Host)
-		case there[p] != "" && there[p] != sum:
-			return false, nil
+		switch there[p] {
+		case sum:
+		case "":
+			return false, false, r.partial(readThere, "%s on server %s cannot be read", p, r.srv.target.Host)
+		default:
+			return false, true, nil
 		}
-		// A server that has no program for checksums cannot tell.
 	}
-	return true, nil
+	return true, false, nil
 }
 
 func isProgram(p string) bool { return path.Dir(p) == "bin" && p != binVersion }
@@ -803,7 +815,7 @@ func (r *session) syncProgram(ctx context.Context, v *seen) error {
 			if err := r.stuckErr(); err != nil {
 				return err
 			}
-			return r.fault("the program on the exchange changed while it was sent; the next sync goes on")
+			return r.partial("", "the program on the exchange changed while it was sent; the next sync goes on")
 		}
 		var ops []op
 		for i, p := range put {
@@ -841,7 +853,7 @@ func (r *session) syncProgram(ctx context.Context, v *seen) error {
 			if err := r.stuckErr(); err != nil {
 				return err
 			}
-			return r.fault("the program on the server changed while it was fetched; the next sync goes on")
+			return r.partial("", "the program on the server changed while it was fetched; the next sync goes on")
 		}
 		if err := r.ours(); err != nil {
 			return err

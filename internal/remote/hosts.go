@@ -200,7 +200,7 @@ func (r *session) pushHost(ctx context.Context, host string) (err error) {
 		return r.replanned(plan, v.Mirror) // another computer was faster
 	}
 	if info == nil {
-		return fmt.Errorf("the host %s is not sent, because %s cannot be read", host, r.path("hosts/"+host+"/host.json"))
+		return r.partial("", "the host %s is not sent, because %s cannot be read", host, r.path("hosts/"+host+"/host.json"))
 	}
 	r.leftOut(v.Left)
 	here, err := r.listHost(host)
@@ -286,7 +286,7 @@ func (r *session) sendPart(ctx context.Context, host string, part []string, here
 			return err
 		}
 		if partial != "" {
-			return r.fault("not all files of the host %s were sent (%s); the next sync goes on", host, partial)
+			return r.notAll(remedy(partial, true), partial, "not all files of the host %s were sent", host)
 		}
 		return nil
 	}
@@ -304,8 +304,12 @@ func (r *session) sendPart(ctx context.Context, host string, part []string, here
 	}
 	var ops []op
 	for i, n := range names {
+		if why, ok := r.stuck[full[i]]; ok {
+			delete(r.stuck, full[i])
+			return r.notAll(why.do, why.text, "not all files of the host %s were sent", host)
+		}
 		if n == "" {
-			return r.fault("files of the host %s changed while they were sent; the next sync goes on", host)
+			return r.partial("", "files of the host %s changed while they were sent; the next sync goes on", host)
 		}
 		ops = append(ops, op{do: "put", path: full[i], arg: n, from: anyFile})
 	}
@@ -421,7 +425,7 @@ func (r *session) bring(ctx context.Context, host string, files []string, there 
 			full[i], want[i] = prefix+p, there[p]
 			want[i].Exec = false
 		}
-		missing, why := 0, ""
+		missing, why := 0, trouble{}
 		if r.method == core.MethodRsync {
 			for _, d := range []string{tmpDir, "hosts/" + host} {
 				if err := core.MkdirShare(r.path(d)); err != nil {
@@ -433,7 +437,7 @@ func (r *session) bring(ctx context.Context, host string, files []string, there 
 			if err != nil {
 				return err
 			}
-			why = partial
+			why = trouble{partial, remedy(partial, false)}
 			dirs := map[string]bool{}
 			for i, p := range full {
 				if f, ok := statFile(r.path(p)); !ok || !same(f, want[i]) {
@@ -457,6 +461,10 @@ func (r *session) bring(ctx context.Context, host string, files []string, there 
 			for i, p := range paths {
 				if p == "" {
 					missing++
+					if t, ok := r.stuck[full[i]]; ok {
+						why = t
+						delete(r.stuck, full[i])
+					}
 					continue
 				}
 				if err := r.put(p, full[i], anyFile, want[i]); err != nil {
@@ -475,14 +483,25 @@ func (r *session) bring(ctx context.Context, host string, files []string, there 
 		got += len(part) - missing
 		r.res.Fetched += len(part) - missing
 		r.progress("fetched %d of %s of the host %s", got, countFiles(len(files)), host)
-		if missing > 0 && why != "" {
-			return r.fault("%s of the host %s did not arrive (%s); the next sync goes on", countFiles(missing), host, why)
+		if missing > 0 && why.text != "" {
+			return r.notAll(why.do, why.text, "%s of the host %s did not arrive", countFiles(missing), host)
 		}
 		if missing > 0 {
-			return r.fault("%s of the host %s changed on the server while they were fetched; the next sync goes on", countFiles(missing), host)
+			return r.partial("", "%s of the host %s changed on the server while they were fetched; the next sync goes on", countFiles(missing), host)
 		}
 	}
 	return nil
+}
+
+// notAll is the error for a host of which some files are not there: what
+// happened, why, and what the user can do, "" when nobody knows. The next sync
+// changes something only when the files were gone.
+func (r *session) notAll(do, why, format string, args ...any) error {
+	text := fmt.Sprintf(format, args...) + " (" + why + ")"
+	if isGone(why) {
+		text += "; the next sync goes on"
+	}
+	return r.partial(do, "%s", text)
 }
 
 func countFiles(n int) string {

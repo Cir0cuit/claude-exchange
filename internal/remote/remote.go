@@ -100,8 +100,14 @@ type Result struct {
 	// none or did not answer.
 	Version string
 	// SameBuild is true when the server has the very program of this side: this
-	// sync sent it, or Options.CompareProgram found it there.
-	SameBuild bool
+	// sync sent it, or Options.CompareProgram found it there. OtherBuild is true
+	// when that found another one under the same version, or could not tell; no
+	// sync sends this side's then.
+	SameBuild, OtherBuild bool
+	// Partial is true when Err is only about files or hosts that could not be
+	// synced and everything else is done. The names of all hosts on the server
+	// are in hosts/ then.
+	Partial   bool
 	Conflicts []string // new copies in .conflicts/
 	Notes     []string
 	// LeftOut are files whose names cannot be used on both sides.
@@ -127,7 +133,7 @@ type session struct {
 	problems []error  // shared files that could not be written here
 	// stuck are shared and program files that could not be brought to the other
 	// side, with the reason. A file that changed meanwhile is in Result.Late.
-	stuck map[string]string
+	stuck map[string]trouble
 
 	locked  bool             // the ShareLock "remote" is ours
 	unlock  func()           // gives it back
@@ -140,6 +146,10 @@ type session struct {
 	cancel  context.CancelCauseFunc
 	clock   int64 // the server's clock minus ours, in seconds
 }
+
+// trouble is why a file could not be brought to the other side, and what the
+// user can do about it, "" when nobody knows.
+type trouble struct{ text, do string }
 
 // remoteLock is the name of both locks of a sync: in the state dir and, for
 // the other hosts that use the same folder, in the exchange.
@@ -313,7 +323,8 @@ func syncAll(ctx context.Context, env *core.Env, opts Options, joining bool) (re
 	}
 	srv.owner = env.Host + "-" + st.Client + " " + strings.TrimPrefix(srv.stage, ".cx-stage-")
 	srv.stage = ".cx-stage-" + env.Host + "-" + st.Client
-	r := &session{env: env, opts: opts, srv: srv, st: st, res: &res, joining: joining, cancel: cancel, free: -1, settled: map[string]bool{}, unsent: map[string]bool{}, stuck: map[string]string{}}
+	srv.joining = joining
+	r := &session{env: env, opts: opts, srv: srv, st: st, res: &res, joining: joining, cancel: cancel, free: -1, settled: map[string]bool{}, unsent: map[string]bool{}, stuck: map[string]trouble{}}
 	defer r.unlockShare()
 
 	r.stopped = stopped
@@ -639,7 +650,7 @@ func (r *session) transfer(ctx context.Context, v *seen) error {
 func (r *session) complete(ctx context.Context, v *seen, errs []error) error {
 	if r.opts.CompareProgram && r.res.Program == "" {
 		var err error
-		r.res.SameBuild, err = r.sameBuild(ctx, v)
+		r.res.SameBuild, r.res.OtherBuild, err = r.sameBuild(ctx, v)
 		errs = append(errs, err)
 	}
 	if joinErrors(errs...) == nil && r.res.Held == "" && len(r.res.Late) == 0 {
@@ -650,7 +661,7 @@ func (r *session) complete(ctx context.Context, v *seen, errs []error) error {
 }
 
 func (r *session) unreadable(host string) error {
-	return r.fault("the folder hosts/%s on server %s cannot be read, so the host %s was not synced", host, r.srv.target.Host, host)
+	return r.partial(readThere, "the folder hosts/%s on server %s, or a file in it, cannot be read, so the host %s was not synced", host, r.srv.target.Host, host)
 }
 
 // lockShare takes the ShareLock of the sync for the rest of the session.
@@ -810,7 +821,7 @@ func (r *session) finish(mirrorErr error) {
 	case res.Err != nil:
 		s.LastError = oneLine(res.Err.Error())
 		if e := AsError(res.Err); e != nil {
-			s.Kind, s.Fix = e.Kind, e.Fix()
+			s.Kind, s.Fix = e.Kind, Fixes(res.Err)
 		}
 	case res.Busy:
 		s.LastError, s.Kind, s.Fix = old.LastError, old.Kind, old.Fix
@@ -907,6 +918,11 @@ func (r *session) fault(format string, args ...any) error {
 	return &Error{Kind: KindServer, Target: r.srv.target, Detail: fmt.Sprintf(format, args...)}
 }
 
+// partial is a problem with some files or one host; do is what the user can do.
+func (r *session) partial(do, format string, args ...any) error {
+	return &Error{Kind: KindServer, Target: r.srv.target, Detail: fmt.Sprintf(format, args...), Do: do, Part: true}
+}
+
 func (r *session) progress(format string, args ...any) {
 	if r.opts.Progress != nil {
 		r.opts.Progress(fmt.Sprintf(format, args...))
@@ -947,8 +963,8 @@ func (res Result) Lines() []string {
 	}
 	if res.Err != nil {
 		line := res.Err.Error()
-		if e := AsError(res.Err); e != nil && e.Fix() != "" {
-			line += "; " + e.Fix()
+		if fix := Fixes(res.Err); fix != "" {
+			line += "; " + fix
 		}
 		if res.Waiting > 0 {
 			line += fmt.Sprintf("; %s here", plural(res.Waiting, "change waits", "changes wait"))

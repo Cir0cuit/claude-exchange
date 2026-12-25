@@ -44,6 +44,17 @@ type server struct {
 	config string // ssh config file, "" for the user's own
 	stage  string // name of our staging folder there
 	owner  string // "<client> <run>", the owner of our locks
+	// joining is true for the first sync of a host, which no other one follows
+	// by itself.
+	joining bool
+}
+
+// next says how a sync that broke goes on.
+func (s *server) next() string {
+	if s.joining {
+		return againTheRun
+	}
+	return "the next sync goes on"
 }
 
 // sshOptions go to every ssh and scp, also to the one that rsync starts.
@@ -514,8 +525,12 @@ func (s *server) lookHost(ctx context.Context, host string, lock, clear bool) (*
 			return nil, &Error{Kind: KindServer, Target: s.target, Detail: err.Error()}
 		}
 		if code != 0 || v.Mirror.Shut {
-			return nil, &Error{Kind: KindServer, Target: s.target,
-				Detail: fmt.Sprintf("the folder hosts/%s on server %s changed while it was read, or cannot be read", host, s.target.Host)}
+			e := &Error{Kind: KindServer, Target: s.target, Part: true, Do: readThere,
+				Detail: fmt.Sprintf("something in the folder hosts/%s on server %s cannot be read, so the host %s was not synced", host, s.target.Host, host)}
+			if !v.Mirror.Shut && !denied(a.stderr) {
+				e.Do, e.Detail = "", fmt.Sprintf("the folder hosts/%s on server %s changed while it was read, or cannot be read (%s)", host, s.target.Host, lastLine(a.stderr))
+			}
+			return nil, e
 		}
 	}
 	return v, nil
@@ -713,15 +728,35 @@ n=0
 while IFS= read -r p; do
 	n=$((n + 1))
 	[ -f "$p" ] || continue
+	if [ -n "$WHOLE" ]; then why=$( { cat <"$p" >/dev/null; } 2>&1 )
+	else why=$( { : <"$p"; } 2>&1 ); fi || { say "cannot $n $why"; continue; }
 	ln "$p" "$STG/out/$n" 2>/dev/null || cp -p "$p" "$STG/out/$n" || fail write "$STG/out/$n"
 done <<'CX-END-OF-LIST'
 `
 
 // gather puts files together in <stage>/out under the numbers 1, 2, …, from
-// where one scp fetches them.
-func (s *server) gather(ctx context.Context, files []string) error {
-	_, err := s.call(ctx, enter+gatherBody+strings.Join(files, "\n")+"\nCX-END-OF-LIST\n")
-	return err
+// where one scp fetches them. It leaves out those that cannot be read, because
+// scp fails with them, and returns why. With whole it reads all of each file,
+// which finds a bad place on the disk too.
+func (s *server) gather(ctx context.Context, files []string, whole bool) (cannot map[string]string, err error) {
+	w := ""
+	if whole {
+		w = "1"
+	}
+	a, err := s.call(ctx, enter+gatherBody+strings.Join(files, "\n")+"\nCX-END-OF-LIST\n", value{"WHOLE", w})
+	if err != nil {
+		return nil, err
+	}
+	cannot = map[string]string{}
+	for _, l := range a.lines {
+		t, _ := a.mine(l)
+		rest, ok := strings.CutPrefix(t, "cannot ")
+		n, why, _ := strings.Cut(rest, " ")
+		if i, err := strconv.Atoi(n); ok && err == nil && i >= 1 && i <= len(files) {
+			cannot[files[i-1]] = oneLine(why)
+		}
+	}
+	return cannot, nil
 }
 
 const finishBody = `
@@ -769,7 +804,7 @@ if command -v sha256sum >/dev/null 2>&1; then sum() { sha256sum; }
 elif command -v shasum >/dev/null 2>&1; then sum() { shasum -a 256; }
 elif command -v openssl >/dev/null 2>&1; then sum() { openssl dgst -sha256 -r; }
 elif command -v sha256 >/dev/null 2>&1; then sum() { sha256 -q; }
-else sum() { return 1; }; fi
+else say nosum; fi
 n=0
 while IFS= read -r p; do
 	n=$((n + 1))
@@ -777,13 +812,17 @@ while IFS= read -r p; do
 done <<'CX-END-OF-LIST'
 `
 
-// sums returns the SHA-256 of files on the server, as far as it can tell.
-func (s *server) sums(ctx context.Context, files []string) (map[string]string, error) {
-	out := map[string]string{}
+// sums returns the SHA-256 of files on the server. One that is missing there
+// cannot be read; with able false the server has no program for checksums.
+func (s *server) sums(ctx context.Context, files []string) (out map[string]string, able bool, err error) {
+	out = map[string]string{}
 	for part := range slices.Chunk(files, 4*maxOps) {
 		a, err := s.call(ctx, enter+sumBody+strings.Join(part, "\n")+"\nCX-END-OF-LIST\n")
 		if err != nil {
-			return nil, err
+			return nil, false, err
+		}
+		if _, none := a.find("nosum"); none {
+			return nil, false, nil
 		}
 		for _, l := range a.lines {
 			t, _ := a.mine(l)
@@ -795,6 +834,35 @@ func (s *server) sums(ctx context.Context, files []string) (map[string]string, e
 				out[part[i-1]] = strings.ToLower(f[2])
 			}
 		}
+	}
+	return out, true, nil
+}
+
+// emptyIn empties the part of our staging folder that takes files.
+func (s *server) emptyIn(ctx context.Context) error {
+	_, err := s.call(ctx, enter+`
+rm -rf "$STG/in"
+[ ! -e "$STG/in" ] || fail write "$STG/in"
+`)
+	return err
+}
+
+// listIn lists what arrived there.
+func (s *server) listIn(ctx context.Context) (Listing, error) {
+	a, err := s.call(ctx, enter+`
+mkdir -p "$STG/in" || fail write "$STG/in"
+say in; lst "$STG/in"; say "end $?"
+`)
+	if err != nil {
+		return nil, err
+	}
+	lines, _, ok := a.block("in")
+	if !ok {
+		return nil, s.cutShort()
+	}
+	out := Listing{}
+	if _, err := parseListing(lines, "", runtime.GOOS == "windows", out); err != nil {
+		return nil, &Error{Kind: KindServer, Target: s.target, Detail: err.Error()}
 	}
 	return out, nil
 }

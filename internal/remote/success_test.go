@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -497,6 +498,10 @@ func TestSameBuild(t *testing.T) {
 	write(t, one.file("bin/VERSION"), "1.6.0", 1)
 	write(t, one.file("skill/VERSION"), "1.6.0", 1)
 	check("sent", true)
+	res, err := Sync(t.Context(), a, Options{Runner: scriptRunner{s, noSums}, CompareProgram: true})
+	if err != nil || res.SameBuild || !res.OtherBuild || !strings.Contains(strings.Join(res.Notes, "\n"), "no program for checksums") {
+		t.Errorf("a server that cannot compare: %+v, %v", res, err)
+	}
 }
 
 // chmod changes a file or folder until the test ends.
@@ -613,7 +618,7 @@ mkdir() { case $1 in .cx-lock*) return 1 ;; esac; command mkdir "$@"; }`
 }
 
 // One file that cannot be read, on either side, is no refused login and no file
-// that changed; with rsync the others arrive.
+// that changed; the others arrive.
 func TestUnreadableFile(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root reads every file")
@@ -626,13 +631,10 @@ func TestUnreadableFile(t *testing.T) {
 		write(t, filepath.Join(s.root, "memory/fine.md"), "fine", 1)
 		back := chmod(t, filepath.Join(s.root, "memory/there.md"), 0)
 		res, err := one.try(a)
-		noSuccess(t, a, res, err, KindServer, "")
-		if s.rsync {
-			// scp stops at the first one.
-			wantFile(t, one.file("memory/fine.md"), "fine")
-			if !strings.Contains(res.Err.Error(), "1 file could not be synced") {
-				t.Errorf("there: %v", res.Err)
-			}
+		noSuccess(t, a, res, err, KindServer, "1 file could not be synced")
+		wantFile(t, one.file("memory/fine.md"), "fine")
+		if text := strings.Join(res.Lines(), "\n"); !strings.Contains(text, "there.md") || !strings.Contains(text, "ermission denied") || !strings.Contains(text, readThere) {
+			t.Errorf("there: %s", text)
 		}
 		back()
 		one.sync(a)
@@ -653,15 +655,128 @@ func TestUnreadableFile(t *testing.T) {
 		write(t, one.file("memory/too.md"), "too", 6)
 		back = chmod(t, one.file("memory/here.md"), 0)
 		res, err = one.try(a)
-		if s.rsync {
-			noSuccess(t, a, res, err, KindServer, "1 file could not be synced")
-			wantFile(t, filepath.Join(s.root, "memory/too.md"), "too")
-			wantGone(t, filepath.Join(s.root, "memory/here.md"))
+		noSuccess(t, a, res, err, KindServer, "1 file could not be synced")
+		if text := strings.Join(res.Lines(), "\n"); !strings.Contains(text, "here.md") || !strings.Contains(text, readHere) {
+			t.Errorf("here: %s", text)
 		}
+		wantFile(t, filepath.Join(s.root, "memory/too.md"), "too")
+		wantGone(t, filepath.Join(s.root, "memory/here.md"))
 		back()
 		one.sync(a)
 		wantFile(t, filepath.Join(s.root, "memory/here.md"), "newer")
 	})
+}
+
+// noSums are the commands of a server that has no program for checksums.
+const noSums = `command() { case $2 in sha*|openssl) return 1 ;; esac; }`
+
+// Without checksums on the server, files that rsync brought still count, and an
+// older one of the same size and time does not.
+func TestPartialRsyncWithoutChecksums(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	s := newFakeServer(t, true)
+	r := scriptRunner{s, noSums}
+	one := newComputer(t, s)
+	a := one.host("fedora")
+	one.sync(a)
+	write(t, one.file("memory/here.md"), "older", 5)
+	s.hook = func(_ int, c Command, after bool) error {
+		if after && c.Name == "rsync" {
+			return errors.New("broken")
+		}
+		return nil
+	}
+	if res, err := one.try(a); err != nil || res.Err == nil {
+		t.Errorf("the broken sync = %+v, %v", res, err)
+	}
+	s.hook = nil
+	stages, _ := filepath.Glob(filepath.Join(s.root, ".cx-stage-*/in/memory/here.md"))
+	if len(stages) != 1 {
+		t.Fatalf("the broken sync left %q", stages)
+	}
+	write(t, one.file("memory/here.md"), "newer", 5)
+	write(t, one.file("memory/too.md"), "too", 6)
+	back := chmod(t, one.file("memory/here.md"), 0)
+	res, err := Sync(t.Context(), a, Options{Runner: r, Mirror: mirrorOf(a)})
+	noSuccess(t, a, res, err, KindServer, "1 file could not be synced")
+	wantFile(t, filepath.Join(s.root, "memory/too.md"), "too")
+	wantGone(t, filepath.Join(s.root, "memory/here.md"))
+	back()
+	one.sync(a)
+	wantFile(t, filepath.Join(s.root, "memory/here.md"), "newer")
+}
+
+// badDisk is a server where the files that hold "bad" break off while they are
+// read, which shows only when all of a file is read.
+type badDisk struct{ *fakeServer }
+
+func (b badDisk) Run(ctx context.Context, c Command) (Output, error) {
+	const cat = `cat() {
+	if [ $# -gt 0 ]; then /bin/cat "$@"; return; fi
+	x=$(/bin/cat; echo .)
+	case $x in bad*) echo "cat: read error: Input/output error" >&2; return 1 ;; esac
+	printf %s "${x%.}"
+}`
+	if slices.Contains(c.Args, "-O") {
+		return Output{Code: 1, Stderr: "unknown option -- O"}, nil
+	}
+	out, err := scriptRunner{b.fakeServer, cat}.Run(ctx, c)
+	if c.Name == "scp" && err == nil {
+		from := strings.TrimPrefix(c.Args[len(c.Args)-2], "nas:")
+		files, _ := filepath.Glob(filepath.Join(from, "*"))
+		for _, f := range files {
+			if data, _ := os.ReadFile(f); string(data) == "bad" {
+				out.Code, out.Stderr = 1, "scp: "+f+": Input/output error"
+			}
+		}
+	}
+	return out, err
+}
+
+// A file that scp cannot read to its end does not hold up the others either.
+func TestScpBadFile(t *testing.T) {
+	s := newFakeServer(t, false)
+	one := newComputer(t, s)
+	a := one.host("fedora")
+	one.sync(a)
+	write(t, filepath.Join(s.root, "memory/there.md"), "bad", 1)
+	write(t, filepath.Join(s.root, "memory/fine.md"), "fine", 1)
+	res, err := Sync(t.Context(), a, Options{Runner: badDisk{s}, Mirror: mirrorOf(a)})
+	noSuccess(t, a, res, err, KindServer, "1 file could not be synced (server nas: cat: read error")
+	wantFile(t, one.file("memory/fine.md"), "fine")
+	wantGone(t, one.file("memory/there.md"))
+	one.sync(a)
+	wantFile(t, one.file("memory/there.md"), "bad")
+}
+
+// What earlier versions wrote tells whether the first sync was finished.
+func TestUnfinishedByAnEarlierVersion(t *testing.T) {
+	const token = `"token":"0123456789abcdef"`
+	const others = `"debian":{"fetched":true,"id":"0123456789abcdef","gen":3}`
+	for _, tt := range []struct {
+		name, state string
+		want        bool
+	}{
+		{"broken before the shared files", `"files":{}`, true},
+		{"broken before the hosts", token, true},
+		{"broken in a host", token + `,"hosts":{"fedora":{"id":"0123456789abcdef","gen":1},"debian":{"fetched":true}}`, true},
+		{"broken between two hosts", token + `,"hosts":{` + others + `}`, true},
+		{"works", token + `,"hosts":{"fedora":{"id":"0123456789abcdef","gen":1},` + others + `}`, false},
+		{"works with a host without an id", token + `,"hosts":{"fedora":{"id":"0123456789abcdef","gen":1},"seeded":{"fetched":true}}`, false},
+		{"1.4.3, broken", token + `,"unfinished":true,"hosts":{"fedora":{"id":"0123456789abcdef","gen":1}}`, true},
+		{"done before any host was there", token + `,"unfinished":false`, false},
+	} {
+		s := newFakeServer(t, false)
+		one := newComputer(t, s)
+		target := s.env("fedora", one.share).Remote.Target
+		write(t, one.file("hosts/seeded/host.json"), `{"host":"seeded"}`, 0)
+		write(t, core.RemoteStatePath(one.share, target), fmt.Sprintf(`{"version":1,"target":%q,"client":"0123456789abcdef",%s}`, target, tt.state), 0)
+		if got := Unfinished(one.share, target); got != tt.want {
+			t.Errorf("%s: unfinished = %v", tt.name, got)
+		}
+	}
 }
 
 // A file that is deleted right before its transfer is no error.

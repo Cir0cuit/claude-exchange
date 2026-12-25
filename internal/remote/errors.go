@@ -31,6 +31,11 @@ type Error struct {
 	Kind   Kind
 	Detail string // what the program or the server said, one line
 	Target core.Target
+	// Do is what the user can do, where the kind does not say it.
+	Do string
+	// Part is true when only some files or one host could not be synced, and
+	// the sync goes on with the others.
+	Part bool
 }
 
 // Error is one sentence: what is wrong.
@@ -78,7 +83,67 @@ func (e *Error) Fix() string {
 	case KindNoClient:
 		return "install the OpenSSH client"
 	}
-	return ""
+	return e.Do
+}
+
+// Fixes is what the user can do about err, which can join the errors of several
+// parts of a sync; each advice once.
+func Fixes(err error) string {
+	var out []string
+	var walk func(error)
+	walk = func(err error) {
+		if j, ok := err.(joined); ok {
+			for _, e := range j.errs {
+				walk(e)
+			}
+			return
+		}
+		if e := AsError(err); e != nil && e.Fix() != "" && !slices.Contains(out, e.Fix()) {
+			out = append(out, e.Fix())
+		}
+	}
+	walk(err)
+	return strings.Join(out, "; ")
+}
+
+// onlyParts reports whether err is only about parts that could not be synced.
+func onlyParts(err error) bool {
+	if j, ok := err.(joined); ok {
+		return !slices.ContainsFunc(j.errs, func(e error) bool { return !onlyParts(e) })
+	}
+	e := AsError(err)
+	return e != nil && e.Part
+}
+
+// What helps when a file cannot be read or written. The server's files belong
+// to the login there.
+const (
+	againSync   = ", then run claude-exchange sync"
+	readThere   = "make it readable for the login on the server" + againSync
+	writeThere  = "give the login on the server the right to write there" + againSync
+	readHere    = "make it readable for your user on this computer" + againSync
+	writeHere   = "give your user on this computer the right to write there" + againSync
+	againTheRun = "run the same command again"
+)
+
+// denied reports whether a message says that a permission is missing.
+func denied(why string) bool { return strings.Contains(strings.ToLower(why), "permission denied") }
+
+// remedy is what helps after rsync left out a file for the reason why, "" when
+// that is not about permissions.
+func remedy(why string, upload bool) string {
+	read := strings.Contains(why, "[sender]") || strings.Contains(why, "send_files")
+	switch {
+	case !denied(why):
+		return ""
+	case read && upload:
+		return readHere
+	case read:
+		return readThere
+	case upload:
+		return writeThere
+	}
+	return writeHere
 }
 
 // AsError returns the *Error in err, or nil.

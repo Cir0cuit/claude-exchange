@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -160,6 +161,11 @@ func total(files []File) (n int64) {
 	return n
 }
 
+// toStage are the options of rsync for a staging folder. A sync that broke can
+// have left another version of the same size and time there, as two builds of one
+// commit are, so rsync must not go by those.
+var toStage = []string{"--chmod=D700,F600", "--ignore-times"}
+
 // up brings files of this side, paths in the share root, into our staging
 // folder on the server. It returns the name of each there, "" when it is
 // another version than want by now or did not arrive; the reason for that is in
@@ -170,35 +176,80 @@ func (r *session) up(ctx context.Context, files []string, want []File) ([]string
 		return names, nil
 	}
 	if r.method == core.MethodRsync {
-		partial, err := r.rsync(ctx, []string{"--chmod=D700,F600"}, files, total(want), r.env.ShareRoot+"/", r.srv.place(r.srv.stage+"/in/", false))
+		send := func() (partial string, err error) {
+			partial, err = r.rsync(ctx, toStage, files, total(want), r.env.ShareRoot+"/", r.srv.place(r.srv.stage+"/in/", false))
+			for i, p := range files {
+				names[i] = ""
+				if f, ok := statFile(r.path(p)); ok && f.Size == want[i].Size && f.Nanos == want[i].Nanos {
+					names[i] = p
+				}
+			}
+			return partial, err
+		}
+		partial, err := send()
 		if err != nil {
 			return nil, err
 		}
-		for i, p := range files {
-			if f, ok := statFile(r.path(p)); ok && f.Size == want[i].Size && f.Nanos == want[i].Nanos {
-				names[i] = p
-			}
-		}
 		if partial != "" && !isGone(partial) {
-			return names, r.arrived(ctx, files, names, partial)
+			return names, r.arrived(ctx, files, names, want, partial, send)
 		}
 		return names, nil
 	}
 	dir := r.path(stageDir + "/in")
+	defer os.RemoveAll(dir)
+	err := r.twice(func(whole bool) error {
+		if err := r.pack(dir, files, names, want, whole); err != nil {
+			return err
+		}
+		return r.scp(ctx, true, total(want), dir, r.srv.stage+"/", func() error { return nil })
+	})
+	return names, err
+}
+
+// twice runs a transfer with scp, and once more when scp failed over a file:
+// it does not say which ones arrived. With whole, the files are read to their
+// end before the transfer, and those where that fails are left out.
+func (r *session) twice(try func(whole bool) error) error {
+	err := try(false)
+	if e := AsError(err); e != nil && e.Kind == KindServer {
+		return try(true)
+	}
+	return err
+}
+
+// pack puts files of this side together in dir under the numbers 1, 2, …. names
+// gets the number of each, "" for one that is another version than want or
+// cannot be read; the reason for that is in r.stuck.
+func (r *session) pack(dir string, files, names []string, want []File, whole bool) error {
 	if err := os.RemoveAll(dir); err != nil {
-		return nil, fmt.Errorf("cannot empty %s: %w", dir, err)
+		return fmt.Errorf("cannot empty %s: %w", dir, err)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("cannot create %s: %w", dir, err)
+		return fmt.Errorf("cannot create %s: %w", dir, err)
 	}
-	defer os.RemoveAll(dir)
 	for i, p := range files {
+		names[i] = ""
+		delete(r.stuck, p)
 		name := strconv.Itoa(i + 1)
-		if err := linkOrCopy(r.path(p), filepath.Join(dir, name)); err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
+		err := readable(r.path(p), whole)
+		if err == nil {
+			if cerr := linkOrCopy(r.path(p), filepath.Join(dir, name)); cerr != nil {
+				if err = readable(r.path(p), true); err == nil {
+					return cerr
+				}
+				_ = os.Remove(filepath.Join(dir, name))
 			}
-			return nil, err
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t := trouble{text: oneLine(err.Error())}
+			if errors.Is(err, fs.ErrPermission) {
+				t.do = readHere
+			}
+			r.stuck[p] = t
+			continue
 		}
 		// The link is the version that goes out, also when the file is
 		// replaced meanwhile.
@@ -206,14 +257,28 @@ func (r *session) up(ctx context.Context, files []string, want []File) ([]string
 			names[i] = name
 		}
 	}
-	err := r.scp(ctx, true, total(want), dir, r.srv.stage+"/", func() error { return nil })
-	return names, err
+	return nil
+}
+
+// readable tries to open a file, and with whole to read all of it.
+func readable(p string, whole bool) error {
+	f, err := os.Open(p)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if whole {
+		_, err = io.Copy(io.Discard, f)
+	}
+	return err
 }
 
 // arrived looks which files of a transfer that rsync did not finish are in our
 // staging folder on the server. An earlier sync that broke can have left
-// another version of a file there.
-func (r *session) arrived(ctx context.Context, files, names []string, why string) error {
+// another version of a file there, so the content decides. When the server
+// cannot tell that, the files are sent again into an empty folder: rsync gives
+// a file its name only when it is complete, so size and time are enough then.
+func (r *session) arrived(ctx context.Context, files, names []string, want []File, why string, again func() (string, error)) error {
 	in := r.srv.stage + "/in/"
 	var ask []string
 	for i, p := range files {
@@ -221,16 +286,37 @@ func (r *session) arrived(ctx context.Context, files, names []string, why string
 			ask = append(ask, in+p)
 		}
 	}
-	there, err := r.srv.sums(ctx, ask)
+	there, able, err := r.srv.sums(ctx, ask)
 	if err != nil {
 		return err
 	}
-	for i, p := range files {
-		if names[i] == "" {
-			continue
+	is := func(i int) bool {
+		sum, err := sumFile(r.path(files[i]))
+		return err == nil && there[in+files[i]] == sum
+	}
+	if !able {
+		if err := r.srv.emptyIn(ctx); err != nil {
+			return err
 		}
-		if sum, err := sumFile(r.path(p)); err != nil || there[in+p] != sum {
-			names[i], r.stuck[p] = "", why
+		partial, err := again()
+		if err != nil {
+			return err
+		}
+		if partial != "" && !isGone(partial) {
+			why = partial
+		}
+		list, err := r.srv.listIn(ctx)
+		if err != nil {
+			return err
+		}
+		is = func(i int) bool {
+			f, ok := list[files[i]]
+			return ok && f.Size == want[i].Size && f.Mtime == want[i].Mtime
+		}
+	}
+	for i, p := range files {
+		if names[i] != "" && !is(i) {
+			names[i], r.stuck[p] = "", trouble{why, remedy(why, true)}
 		}
 	}
 	return nil
@@ -250,7 +336,7 @@ func (r *session) down(ctx context.Context, files []string, want []File) ([]stri
 	}
 	at, why := func(i int) string { return filepath.Join(dir, strconv.Itoa(i+1)) }, ""
 	if r.method == core.MethodRsync {
-		partial, err := r.rsync(ctx, []string{"--chmod=D700,F600"}, files, total(want), r.srv.place("", false), dir+"/")
+		partial, err := r.rsync(ctx, toStage, files, total(want), r.srv.place("", false), dir+"/")
 		if err != nil {
 			return nil, err
 		}
@@ -265,22 +351,33 @@ func (r *session) down(ctx context.Context, files []string, want []File) ([]stri
 			}
 			return nil
 		}
-		if err := empty(); err != nil {
-			return nil, err
-		}
 		r.staged = true
-		if err := r.srv.gather(ctx, files); err != nil {
+		var cannot map[string]string
+		err := r.twice(func(whole bool) (err error) {
+			if err := empty(); err != nil {
+				return err
+			}
+			if cannot, err = r.srv.gather(ctx, files, whole); err != nil {
+				return err
+			}
+			return r.scp(ctx, false, total(want), filepath.Dir(dir), r.srv.stage+"/out", empty)
+		})
+		if err != nil {
 			return nil, err
 		}
-		if err := r.scp(ctx, false, total(want), filepath.Dir(dir), r.srv.stage+"/out", empty); err != nil {
-			return nil, err
+		for p, why := range cannot {
+			t := trouble{text: "server " + r.srv.target.Host + ": " + why}
+			if denied(why) {
+				t.do = readThere
+			}
+			r.stuck[p] = t
 		}
 	}
 	for i := range files {
 		if f, ok := statFile(at(i)); ok && same(f, want[i]) {
 			paths[i] = at(i)
 		} else if why != "" {
-			r.stuck[files[i]] = why
+			r.stuck[files[i]] = trouble{why, remedy(why, false)}
 		}
 	}
 	return paths, nil

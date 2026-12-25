@@ -200,6 +200,31 @@ func (s *realServer) sync(t *testing.T, method string) {
 	wantFile(t, filepath.Join(one, "tools", "-rf", "-rf.sh"), "tool -rf")
 	s.sh(`chmod 700 "$1/tools/-rf"`, s.folder)
 	step("readable again", a)
+
+	// One file that cannot be read does not hold up the others.
+	s.sh(`cd "$1/memory" && echo shut >shut.md && echo open >open.md && chmod 0 shut.md`, s.folder)
+	res, err := realSync(t.Context(), a)
+	if text := strings.Join(res.Lines(), "\n"); err != nil || res.Err == nil || !strings.Contains(text, "1 file could not be synced") || !strings.Contains(text, "shut.md") || !strings.Contains(text, readThere) {
+		t.Errorf("sync with an unreadable file = %+v, %v", res, err)
+	}
+	t.Logf("%s", strings.Join(res.Lines(), "; "))
+	wantFile(t, filepath.Join(one, "memory", "open.md"), "open\n")
+	s.sh(`chmod 600 "$1/memory/shut.md"`, s.folder)
+	write(t, filepath.Join(one, "memory", "here.md"), "here", 20)
+	write(t, filepath.Join(one, "memory", "too.md"), "too", 20)
+	if err := os.Chmod(filepath.Join(one, "memory", "here.md"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if os.Getuid() != 0 {
+		if res, err = realSync(t.Context(), a); err != nil || res.Err == nil || res.Sent != 1 || res.Fetched != 1 {
+			t.Errorf("sync with an unreadable file here = %+v, %v", res, err)
+		}
+		t.Logf("%s", strings.Join(res.Lines(), "; "))
+	}
+	if err := os.Chmod(filepath.Join(one, "memory", "here.md"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	step("all readable", a)
 	if left := s.sh(`cd "$1" && ls -d .cx-*`, s.folder); left != ".cx-root\n.cx-tmp\n" {
 		t.Errorf("left on the server: %q", left)
 	}
