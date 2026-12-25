@@ -68,7 +68,7 @@ func loadHostDecisions(env *core.Env, host string) map[string]Decision {
 const decisionsLockWait = 25 * time.Millisecond
 
 // decisionsLockLimit is a variable so tests need not wait the full time.
-var decisionsLockLimit = 3 * time.Second
+var decisionsLockLimit = 15 * time.Second
 
 // writeDecisions writes the decisions file. Tests replace it to count the
 // writes of one call.

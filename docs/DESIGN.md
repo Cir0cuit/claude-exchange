@@ -798,7 +798,7 @@ decision made for one host's copy, and `seen`, `seen_hash`, `seen_at` mark
 information that was noted as seen (the reason code, the content hash, the
 time). A file that holds `null` is empty, and a record whose value is `null` is
 no record. All writes go through one function: lock `decisions` (retried every
-25 ms for up to 3 s), one load, one atomic write.
+25 ms for up to 15 s), one load, one atomic write.
 
 - A `merged` or `declined` decision with the hash of the current content
   settles the item, for the same content on any host (rule P1). `later`
