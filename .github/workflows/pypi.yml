@@ -45,6 +45,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     strategy:
+      fail-fast: false
       matrix:
         runner: [ubuntu-26.04, ubuntu-26.04-arm, windows-2025]
     steps:
@@ -60,7 +61,11 @@ jobs:
         run: |
           python -m pip install --no-index --find-links wheels claude-exchange
           test "$(claude-exchange version | cut -d' ' -f2)" = "${TAG#v}"
-          mkdir -p "$CLAUDE_EXCHANGE_HOME"
+          mkdir -p "$CLAUDE_EXCHANGE_HOME" stub
+          # init looks for the claude command, which the runners do not have
+          printf '#!/bin/sh\nexit 0\n' >stub/claude && chmod +x stub/claude
+          printf '@exit /b 0\r\n' >stub/claude.cmd
+          export PATH="$PWD/stub:$PATH"
           claude-exchange init --share "$CLAUDE_EXCHANGE_HOME/exchange" --no-scheduler --dry-run
 
   publish:
