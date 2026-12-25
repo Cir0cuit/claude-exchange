@@ -146,14 +146,21 @@ func Server(def *ojson.Object, known ...string) bool {
 // alone is not among them: other programs are called that.
 var copyName = regexp.MustCompile(`(?i)^(?:claude-exchangew?|(?:claude-exchangew?|cxw?)-(?:linux|windows)-(?:amd64|arm64))$`)
 
-// packageSpec matches our Python package as uvx takes it, with or without a
-// version.
+// packageSpec matches our Python package as uvx and pipx take it, with or
+// without a version.
 var packageSpec = regexp.MustCompile(`(?i)^claude[-_]exchange(?:(?:@|[=~<>!]=|[<>])[\w.*+!-]+)?$`)
 
+// pythonName matches the file names of Python, without .exe, and pythonVersion
+// the option of the launcher py that chooses one.
+var (
+	pythonName    = regexp.MustCompile(`^(?:pythonw?(?:\d+(?:\.\d+)?t?)?|pyw?)$`)
+	pythonVersion = regexp.MustCompile(`^-\d+(?:\.\d+)?t?(?:-\d+)?$`)
+)
+
 // Copy reports whether def, an entry of mcpServers, starts our MCP server from
-// a copy of the program in any folder, there or not, or with uvx. The name of a
-// file proves less than its place, so this counts only for an entry that has
-// our name too, or where nothing is changed.
+// a copy of the program in any folder, there or not, or from our Python package.
+// The name of a file proves less than its place, so this counts only for an
+// entry that has our name too, or where nothing is changed.
 func Copy(def *ojson.Object) bool {
 	if t := def.String("type"); t != "" && t != "stdio" {
 		return false
@@ -170,7 +177,7 @@ func Copy(def *ojson.Object) bool {
 	if copyName.MatchString(name) {
 		return slices.Equal(args, []string{"mcp"})
 	}
-	return uvxRuns(strings.ToLower(name), args)
+	return packageRuns(strings.ToLower(name), args)
 }
 
 // baseName is the file name of a program without .exe.
@@ -183,16 +190,31 @@ func baseName(path string) string {
 	return name
 }
 
-// uvxRuns reports whether the program name with args is uvx, or uv tool run,
-// that starts our MCP server from our package.
-func uvxRuns(name string, args []string) bool {
+// packageRuns reports whether the program name with args starts our MCP server
+// from our package: uvx or uv tool run, pipx run, or python -m.
+func packageRuns(name string, args []string) bool {
 	if name == "cmd" && len(args) > 1 && strings.EqualFold(args[0], "/c") {
 		name, args = strings.ToLower(baseName(args[1])), args[2:]
 	}
-	if name == "uv" && len(args) > 1 && args[0] == "tool" && args[1] == "run" {
-		name, args = "uvx", args[2:]
+	if pythonName.MatchString(name) {
+		for len(args) > 0 && (slices.Contains([]string{"-I", "-E", "-s", "-u", "-B", "-P"}, args[0]) || pythonVersion.MatchString(args[0])) {
+			args = args[1:]
+		}
+		if len(args) < 2 || args[0] != "-m" {
+			return false
+		}
+		if args[1] == "claude_exchange" {
+			return slices.Equal(args[2:], []string{"mcp"})
+		}
+		name, args = args[1], args[2:]
 	}
-	if name != "uvx" {
+	switch {
+	case name == "uvx":
+	case name == "uv" && len(args) > 1 && args[0] == "tool" && args[1] == "run":
+		args = args[2:]
+	case name == "pipx" && len(args) > 0 && args[0] == "run":
+		args = args[1:]
+	default:
 		return false
 	}
 	from := ""
@@ -200,14 +222,14 @@ func uvxRuns(name string, args []string) bool {
 		option, value, joined := strings.Cut(args[0], "=")
 		args = args[1:]
 		switch option {
-		case "--from", "--python", "-p":
+		case "--from", "--spec", "--python", "-p":
 			if !joined {
 				if len(args) == 0 {
 					return false
 				}
 				value, args = args[0], args[1:]
 			}
-			if option == "--from" {
+			if option == "--from" || option == "--spec" {
 				from = value
 			}
 		case "-q", "--quiet", "--refresh", "--isolated", "--no-cache", "-n", "--offline":
