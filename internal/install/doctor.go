@@ -370,7 +370,11 @@ func doctorScheduler(env *core.Env, c *checker, run Runner, goos string) {
 		}
 		c.ok("%s enabled", unit)
 	}
-	if what, fix := lateLastSync(env, run, os.Getuid()); what != "" {
+	switch what, fix, network := lateLastSync(env, run, os.Getuid()); {
+	case what == "":
+	case network:
+		c.warn("%s\n         to change that, at the price that a login waits for the network and the server: %s", what, fix)
+	default:
 		c.bad(what, fix)
 	}
 }

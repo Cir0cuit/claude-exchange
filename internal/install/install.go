@@ -696,7 +696,7 @@ func (in *installer) checkFstab() {
 		return
 	}
 	if !in.opts.NoScheduler && !in.opts.DryRun {
-		if what, fix := lateLastSync(in.env, in.run, os.Getuid()); what != "" {
+		if what, fix, network := lateLastSync(in.env, in.run, os.Getuid()); what != "" && !network {
 			in.step("fstab", "%s. Set that right now: ask the user once, then do it yourself: %s", what, fix)
 			return
 		}

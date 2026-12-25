@@ -11,13 +11,16 @@ import (
 // showUnit fakes what systemctl show prints for the mount and for the user's
 // systemd.
 func showUnit(f *fakeRunner, dir, before, fragment string) {
-	f.outputs["systemctl show --property=Before,FragmentPath,SourcePath -- "+dir] =
-		"FragmentPath=" + fragment + "\nBefore=" + before + "\nSourcePath="
+	f.outputs["systemctl show --property=Before,FragmentPath -- "+dir] =
+		"FragmentPath=" + fragment + "\nBefore=" + before
 	f.outputs["systemctl show --property=After -- user@1000.service"] =
 		"After=basic.target systemd-user-sessions.service user-1000.slice"
 }
 
 func TestLateLastSync(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("systemd units")
+	}
 	const (
 		generated = "/run/systemd/generator/mnt-x.mount"
 		local     = "UUID=AB  /mnt/x\tntfs3 uid=1000,nofail 0 0"
@@ -56,7 +59,10 @@ func TestLateLastSync(t *testing.T) {
 			fakeMounts(t, tc.device+" /mnt/x ntfs3 rw 0 0\n", tc.fstab)
 			f := newFakeRunner()
 			showUnit(f, "/mnt/x", tc.before, tc.fragment)
-			what, fix := lateLastSync(env, f.run, 1000)
+			what, fix, network := lateLastSync(env, f.run, 1000)
+			if want := tc.fix != "" && !strings.HasPrefix(tc.device, "/dev/"); network != want {
+				t.Errorf("network is %v", network)
+			}
 			if (what == "") != (tc.fix == "") || !strings.Contains(fix, tc.fix) {
 				t.Errorf("got (%q, %q), want a fix with %q", what, fix, tc.fix)
 			}

@@ -57,20 +57,22 @@ func exchangeMount(env *core.Env) (mountEntry, bool) {
 
 // lateLastSync says why the exchange can be gone at shutdown before the last
 // sync, and the exact change that puts it right. what is "" when the order is
-// right or cannot be told.
-func lateLastSync(env *core.Env, run Runner, uid int) (what, fix string) {
+// right or cannot be told. network is set for a mount that is not on a disk of
+// this computer: a login that waits for a server can be worse than a late sync.
+func lateLastSync(env *core.Env, run Runner, uid int) (what, fix string, network bool) {
 	if env.IsLocalCopy() {
-		return "", ""
+		return "", "", false
 	}
 	m, ok := exchangeMount(env)
 	if !ok || m.dir == "/" {
-		return "", ""
+		return "", "", false
 	}
 	// systemctl takes the path of a mount for its unit.
-	unit := properties(run, m.dir, "Before", "FragmentPath", "SourcePath")
+	unit := properties(run, m.dir, "Before", "FragmentPath")
 	if unit["Before"] == "" {
-		return "", ""
+		return "", "", false
 	}
+	network = !strings.HasPrefix(m.device, "/dev/")
 	manager := userManager(uid)
 	// The user's systemd starts after local-fs.target, as every service does,
 	// and stops before it.
@@ -82,7 +84,7 @@ func lateLastSync(env *core.Env, run Runner, uid int) (what, fix string) {
 	}
 	for _, b := range strings.Fields(unit["Before"]) {
 		if slices.Contains(inTime, b) {
-			return "", ""
+			return "", "", false
 		}
 	}
 	what = fmt.Sprintf("at shutdown %s can be unmounted before the last sync, which then does nothing; what is new since the sync before it reaches the exchange after the next start", m.dir)
@@ -92,18 +94,18 @@ func lateLastSync(env *core.Env, run Runner, uid int) (what, fix string) {
 	const reload = "sudo systemctl daemon-reload"
 	switch path := unit["FragmentPath"]; {
 	case line != "" && slices.Contains(strings.Split(fields[3], ","), "x-systemd.before="+manager):
-		return what, "systemd has not read the present " + fstabFile + " yet; run: " + reload
+		return what, "systemd has not read the present " + fstabFile + " yet; run: " + reload, network
 	case line != "":
 		return what, fmt.Sprintf("in %s, replace the line\n           %s\n         by\n           %s\n         then run: %s",
-			fstabFile, line, withOrder(line, fields, m.device, uid), reload)
+			fstabFile, line, withOrder(line, fields, m.device, uid), reload), network
 	case path != "" && !strings.HasPrefix(path, "/run/"):
-		return what, fmt.Sprintf("in the section [Unit] of %s, add the line\n           Before=%s\n         then run: %s", path, manager, reload)
+		return what, fmt.Sprintf("in the section [Unit] of %s, add the line\n           Before=%s\n         then run: %s", path, manager, reload), network
 	}
 	fix = "mount it from " + fstabFile + ", with the option x-systemd.before=" + manager
 	if _, line := fstabSuggestion(filepath.Join(m.dir, "x"), readText(mountsFile), string(fstab), uuidFromDisk, uid, os.Getgid()); line != "" {
 		fix = fmt.Sprintf("it is not mounted from %s; add the line\n           %s\n         then run: %s", fstabFile, line, reload)
 	}
-	return what, fix
+	return what, fix, network
 }
 
 func readText(path string) string {
