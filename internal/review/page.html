@@ -73,22 +73,24 @@ footer .send:disabled{opacity:.6;cursor:default}
 <b>Adapt</b>, where it is offered, brings it here in the changed text that the card shows under Details.
 <b>Decline</b> leaves it out; it is not offered again unless it changes.
 <b>Later</b> leaves it undecided.
+{{- if .HasRemoved}}
+For an item that another host removed, <b>Remove here</b> removes it from this host too, and <b>Keep</b> leaves it here.{{end}}
 An item without an answer also stays undecided; it is never declined for you.</p>
-<p class="lead">{{if .HasSuggest}}Each card says what Claude recommends. Nothing is selected for you: an answer counts only when you click it, or when you press an "As recommended" button. {{end}}Nothing changes on this host until you press Send. Then Claude brings over what you chose to merge or adapt, and nothing else. This page stays open until {{.Until}}.</p>
+<p class="lead">{{if .HasSuggest}}Each card says what Claude recommends. Nothing is selected for you: an answer counts only when you click it, or when you press an "As recommended" button. {{end}}Nothing changes on this host until you press Send. Then Claude brings over what you chose to merge or adapt{{if .HasRemoved}}, removes what you chose to remove{{end}}, and nothing else. This page stays open until {{.Until}}.</p>
 {{- if .HasSuggest}}
 <p class="all"><button type="button" data-set="suggest" data-all="1">Answer every item as recommended</button></p>{{end}}
 <noscript><p class="lead"><b>This page needs JavaScript to send your answers.</b> Without it, go back to Claude Code and answer there.</p></noscript>
 {{- range .Groups}}{{$g := .}}
 <section>
 <header><h2>{{.Title}} <span>({{.Count}})</span></h2>
-<div class="bulk">Set all:{{if .HasSuggest}}<button type="button" data-set="suggest">As recommended</button>{{end}}{{range $.Choices}}{{if or (ne .Value "adapt") $g.HasAdapted}}<button type="button" data-set="{{.Value}}">{{.Label}}</button>{{end}}{{end}}</div></header>
+<div class="bulk">Set all:{{if .HasSuggest}}<button type="button" data-set="suggest">As recommended</button>{{end}}{{range $g.Choices}}{{if or (ne .Value "adapt") $g.HasAdapted}}<button type="button" data-set="{{.Value}}">{{.Label}}</button>{{end}}{{end}}</div></header>
 {{- range .Cards}}{{$card := .}}
 <article class="unset" data-id="{{.ID}}" data-suggest="{{.Suggest}}">
 <div class="top">
-<div class="t"><b>{{.Summary}}</b> <span class="from">from {{.Sources}}</span>
+<div class="t"><b>{{.Summary}}</b>{{if not .Removed}} <span class="from">from {{.Sources}}</span>{{end}}
 {{if or .Suggest .Note}}<p class="rec">{{if .Suggest}}<span class="tag">Claude recommends: {{.SuggestLabel}}.</span> {{end}}{{.Note}}</p>{{end}}</div>
 <div class="opts" role="radiogroup" aria-label="Your answer for {{.ID}}">
-{{range $.Choices}}{{if or (ne .Value "adapt") $card.HasText}}<label class="o {{.Value}}"><input type="radio" name="c{{$card.N}}" value="{{.Value}}"><span>{{.Label}}</span></label>{{end}}{{end}}
+{{range $g.Choices}}{{if or (ne .Value "adapt") $card.HasText}}<label class="o {{.Value}}"><input type="radio" name="c{{$card.N}}" value="{{.Value}}"><span>{{.Label}}</span></label>{{end}}{{end}}
 </div>
 </div>
 {{- if .Notes}}
@@ -110,10 +112,13 @@ An item without an answer also stays undecided; it is never declined for you.</p
 {{- if .Theirs}}
 <p>The full text on {{.Source}}:</p>
 <pre>{{.Theirs}}</pre>{{end}}
+{{- if .Mine}}
+<p>The text on this host, which "Remove here" removes:</p>
+<pre>{{.Mine}}</pre>{{end}}
 {{- if .Truncated}}
-<p>The text above is shortened. Claude reads the whole file before it brings anything here.</p>{{end}}
+<p>The text above is shortened.{{if not .Removed}} Claude reads the whole file before it brings anything here.{{end}}</p>{{end}}
 {{- if .Masked}}
-<p>Values that look like keys or passwords are shown as {{$.HiddenMark}}. The real values are kept when the item is brought here.</p>{{end}}
+<p>Values that look like keys or passwords are shown as {{$.HiddenMark}}.{{if not .Removed}} The real values are kept when the item is brought here.{{end}}</p>{{end}}
 </details>
 </article>
 {{- end}}

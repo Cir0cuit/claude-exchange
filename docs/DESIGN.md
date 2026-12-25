@@ -694,6 +694,31 @@ column is `Item.Why`.
 | Q2 | `marketplace_alone` | Marketplace missing here: a part of an asked plugin `*@<name>`, of the same host before any other host; when no host offers such a plugin, alone. | part, or info | "known on fedora; no plugin from it is offered" |
 | Q3 | (fold) | Group by id; CLAUDE.md sections and rule files that are to review and have the same body are one group under the id of the instance that speaks for them (flag `also_as:<host>: <title>`). The instance that speaks for the item: ask before info before hidden, a fresh one before one left for later, a host with this host's OS before the others, then host name. Same hash: `Sources`. Other hash: `Variants`. Lists that gain entries: see "List settings entry by entry". An item is decided when every instance is. | one item per id | `[fedora, windows]` / "windows has another version" |
 
+**Removed there** (`removed_there`). What another host has no longer is no
+entry of its mirror; the settled pair still names it. It is listed when the
+pair's `m` equals the hash of this host's item (a CLAUDE.md section also under
+another heading) and the source has no entry of that id. Settings, CLAUDE.md
+sections and rule files: **ask**. Other kinds: info. Text: "removed on fedora
+since both were the same; this host still has it, and so do kali and windows".
+The rules above do not judge it. It is not listed when
+
+- the mirror does not prove it: `host.json`, `settings.json` (every install has
+  one, the hooks are in it) or the file that would hold the item is missing or
+  empty, anything of that mirror could not be read, something still stands at
+  the path of the file or skill, or `skip` in `exchange.json` covers it;
+- the source has the pair's content under another heading or name (all kinds
+  but settings, plugins and marketplaces);
+- it is a setting of rule 5, was written by a tool, is a hook of which only the
+  time limit changed there, or belongs to a plugin, marketplace or skill that
+  both hosts have in different versions.
+
+A plugin or marketplace and the setting that names it are one item, and the
+setting speaks for it. Several hosts that removed the item are its `Sources`;
+`StillOn` names the others that have it, whichever hosts are compared. When
+another host offers the same id with other content, that is asked first, with
+the flag `removed_on:<host>`. `Item.Removed` is set, `Mine` holds the content
+and `Theirs` is empty.
+
 Fallbacks, all towards asking: no settled pair (first run, lost file) means
 rules 4 and 12 do not match; no version or versions not comparable means
 rule 11 does not match; an unknown source OS never hides. A part whose head
@@ -701,7 +726,8 @@ is identical here or not a difference is judged alone by the rules.
 
 Invariants (tested over every fixture): one disposition and a non-empty
 reason and sentence per item; each id once; no `ask` has a local counterpart
-unless its kind is `claude_md` or `rule` or its reason is `adds_entries`;
+unless its kind is `claude_md` or `rule` or its reason is `adds_entries` or
+`removed_there`;
 parts are never listed on their own; asks + info + hidden + parts + folded
 instances = raw differences.
 
@@ -776,8 +802,13 @@ only way to tell "this host is ahead" (rule 4) from "the other host changed"
 (rules 12, 14); file times are not used (clocks differ between the hosts).
 The file is saved only when changed, under lock `baseline`, best effort: the
 save applies this run's changes to the file as it is under the lock and
-gives up when the lock is held. Pairs whose source entry no longer exists
-are dropped only in a run that read every mirror. The generation before
+gives up when the lock is held. A pair whose source entry no longer exists is
+kept as long as this host has the item, with the time it was first missed in
+`gone`: "Removed there" lives on it. When the item is the same on both hosts
+again, the pair gets a new `at` and loses `gone`. When the item is gone here
+too, `m` becomes empty, and the pair is dropped a day later, in a run that read
+every mirror; until then `merged` for it is answered with "already the same".
+The field `gone` is optional, and a file without it is read as before. The generation before
 each save is kept as `baseline.json.bak` (after the first save: a copy of
 the file itself) and is read when the file is missing or damaged. A damaged
 file is moved aside (`baseline.json.damaged`) as soon as it is read, under
@@ -824,6 +855,11 @@ no record. All writes go through one function: lock `decisions` (retried every
   names the hosts whose listed memory notes are now all decided
   (`MemoryDone`) and the items still to review that the call did not name
   (`Open`).
+- A decision on a removal is kept under `removed:<item id>@<host>`, with the
+  hash of `"removed\n" + m`, so it says nothing about the item itself. `declined`
+  means that this host keeps it, whichever host removes it; it does not count
+  when the pair is younger (the item was the same on both hosts again since).
+  `merged` is refused while this host has the item (`StillHere`).
 - `Decide` is `DecideMany` with one choice.
 
 `items.Pending(env)` gives the `Summary` for the digest and the status
@@ -1196,7 +1232,9 @@ questions of four options, and a page is the form that works for a long list.
   claude-exchange's notes, the session's note and suggestion, and under
   "Details" what comes with it, the new entries, the full text or diff (through
   `RedactDetail`). Answers: Merge, Decline, Later, and Adapt on a card whose
-  notes hold an adapted text; per group "Set all". The suggestion from the
+  notes hold an adapted text; per group "Set all". Items that another host
+  removed stand in groups of their own after the others, with the text of this
+  host and the answers Remove here (`merge`), Keep (`decline`) and Later. The suggestion from the
   notes file is shown as text ("Claude recommends: …") and is never selected:
   an answer counts only after a click on it, or on an "As recommended" button
   (one per group, one for the whole page). An item without an answer stays

@@ -42,6 +42,16 @@ MCP servers (1)
   were the same before and only this host changed it, you are not asked.
 - **Lists that would grow**: a list in the settings, for example `deniedMcpServers`, that has more entries on another
   host. Only the missing entries are offered; nothing that is here is removed or put in another order.
+- **Removed on another host**: a setting, a `CLAUDE.md` section or a rule file that was the same on both hosts, that the
+  other host has no longer, and that is still here unchanged. You choose whether it is removed here too. The item names
+  the hosts that still have it.
+
+  ```
+  - setting:env.EDITOR — setting env.EDITOR = "vim": removed on windows since both were the same; this host still has it [windows]
+  ```
+
+A section or rule file that only has another heading or name there is not a removal. Nothing is reported as removed
+while the copy of the other host is incomplete or cannot be read.
 
 Notes behind an item help to decide: a section here says nearly the same, the text names paths or programs of another
 operating system, a skill has its own installer, a path that an MCP server needs is not here.
@@ -57,6 +67,7 @@ One line *For information* names what needs no choice:
 - something that is here in its own version and has changed on another host since both were the same
 - a setting that every host keeps for itself, such as the status line, when a host with the same operating system has it
   and this one has none
+- a skill, agent, command, hook script, plugin, marketplace or MCP server that both hosts had and the other one removed
 - something you declined before and that has changed since; a text is asked again instead
 - a marketplace that another host knows, when no plugin from it is offered
 - a hook from a host with another operating system, when nothing in it shows where it runs
@@ -82,6 +93,10 @@ three items of a kind, opens as [a page in the browser](#the-local-page).
 - **Adapt**: the same, in a text that Claude changed to fit this host. You see the text before you answer.
 - **Decline**: it stays out. It is not offered again as long as it does not change.
 - **Later**: undecided. It stays on the list.
+
+For an item that another host removed, the answers are **Remove here**, **Keep** and **Later**. Claude removes it after
+your answer; claude-exchange itself removes nothing. What you keep is not asked again, unless both hosts have it once
+more and one of them removes it again.
 
 An item without an answer counts as Later, never as Decline.
 
@@ -111,8 +126,8 @@ where they are.
 ## The local page
 
 `claude-exchange review` shows all items on one page, with the full texts and differences, Claude's recommendation,
-and the answers Merge, Adapt, Decline and Later. No answer is selected beforehand; *As recommended* takes the
-recommendations of a group or of the whole page.
+and the answers Merge, Adapt, Decline and Later. What another host removed stands in groups of its own. No answer is
+selected beforehand; *As recommended* takes the recommendations of a group or of the whole page.
 
 - The page comes from your own computer, at `127.0.0.1` and an address with a random part. It loads nothing from the
   internet.

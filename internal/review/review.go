@@ -139,8 +139,21 @@ var choices = []choice{
 	{answerMerge, "Merge"}, {answerAdapt, "Adapt"}, {answerDecline, "Decline"}, {answerLater, "Later"},
 }
 
-func choiceLabel(value string) string {
-	for _, c := range choices {
+// removedChoices are the answers for an item that other hosts removed.
+var removedChoices = []choice{
+	{answerMerge, "Remove here"}, {answerDecline, "Keep"}, {answerLater, "Later"},
+}
+
+// choicesFor returns the answers offered for an item.
+func choicesFor(removed bool) []choice {
+	if removed {
+		return removedChoices
+	}
+	return choices
+}
+
+func choiceLabel(value string, removed bool) string {
+	for _, c := range choicesFor(removed) {
 		if c.Value == value {
 			return c.Label
 		}
@@ -175,6 +188,8 @@ type card struct {
 	// records. An answer for a card whose stamp no longer matches is
 	// dropped: the user answered something else than what is there now.
 	stamp     string
+	Removed   bool   // other hosts removed it: Merge means remove it here, Decline means keep it
+	Mine      string // a removed item: the text on this host
 	comesWith string // for the result: "3 hooks and a status line"
 	installer string // for the result: the skill's own installer
 	HasText   bool   // the notes file holds an adapted text: Adapt is offered
@@ -186,6 +201,8 @@ type group struct {
 	Count      int
 	HasSuggest bool
 	HasAdapted bool // a card of the group offers Adapt
+	Removed    bool // its cards are items that other hosts removed
+	Choices    []choice
 	Cards      []*card
 }
 
@@ -198,7 +215,7 @@ type pageData struct {
 	UntilMs    int64  // the same moment in milliseconds since 1970, for the page's clock
 	Nonce      string
 	HasSuggest bool
-	Choices    []choice
+	HasRemoved bool
 	Groups     []group
 	Rest       string // one line about what is not on the page
 	HiddenMark string
@@ -259,8 +276,10 @@ func buildCards(all []items.Item, notes map[string]note) []*card {
 			continue
 		}
 		n := notes[it.ID]
+		if it.Removed {
+			n.Adapted = "" // there is no text to adapt
+		}
 		c := &card{
-			N:       len(cards) + 1,
 			ID:      it.ID,
 			Kind:    it.Kind,
 			Summary: upperFirst(items.Redact(it.Summary)),
@@ -276,16 +295,20 @@ func buildCards(all []items.Item, notes map[string]note) []*card {
 			Theirs:  items.RedactDetail(it.ID, strings.TrimRight(it.Theirs, "\n")),
 
 			Truncated: it.Truncated,
+			Removed:   it.Removed,
 			stamp:     stamp(it),
 			comesWith: app.ComesWith(it),
 			HasText:   strings.TrimSpace(n.Adapted) != "",
+		}
+		if it.Removed {
+			c.Mine = items.RedactDetail(it.ID, strings.TrimRight(it.Mine, "\n"))
 		}
 		// A list that only gains entries shows those entries and nothing
 		// else.
 		if it.Reason == items.ReasonAddsEntries && c.Adds != "" {
 			c.Diff, c.Theirs = "", ""
 		}
-		c.SuggestLabel = choiceLabel(c.Suggest)
+		c.SuggestLabel = choiceLabel(c.Suggest, c.Removed)
 		for _, p := range app.Parts(it) {
 			p.Title = items.Redact(p.Title)
 			c.Parts = append(c.Parts, p)
@@ -295,10 +318,16 @@ func buildCards(all []items.Item, notes map[string]note) []*card {
 				c.installer = rel
 			}
 		}
-		for _, s := range []string{c.Summary, c.Notes, c.Note, c.Adapted, c.Adds, c.Diff, c.Theirs} {
+		for _, s := range []string{c.Summary, c.Notes, c.Note, c.Adapted, c.Adds, c.Diff, c.Theirs, c.Mine} {
 			c.Masked = c.Masked || strings.Contains(s, items.HiddenMark)
 		}
 		cards = append(cards, c)
+	}
+	// What other hosts removed has answers of its own, so it stands in groups
+	// of its own, after the rest.
+	sort.SliceStable(cards, func(i, j int) bool { return !cards[i].Removed && cards[j].Removed })
+	for i, c := range cards {
+		c.N = i + 1
 	}
 	return cards
 }
@@ -346,14 +375,19 @@ func render(env *core.Env, cards []*card, rest string, until time.Time, nonce st
 	if err != nil {
 		return nil, fmt.Errorf("the review page cannot be built: %w", err)
 	}
-	data := pageData{Host: env.Host, Total: len(cards), Until: until.Format("15:04"), UntilMs: until.UnixMilli(), Nonce: nonce, Choices: choices, Rest: rest, HiddenMark: items.HiddenMark}
+	data := pageData{Host: env.Host, Total: len(cards), Until: until.Format("15:04"), UntilMs: until.UnixMilli(), Nonce: nonce, Rest: rest, HiddenMark: items.HiddenMark}
 	hosts := map[string]bool{}
 	for _, c := range cards {
 		for _, h := range strings.Split(c.Sources, ", ") {
 			hosts[h] = true
 		}
-		if len(data.Groups) == 0 || data.Groups[len(data.Groups)-1].Cards[0].Kind != c.Kind {
-			data.Groups = append(data.Groups, group{Title: app.KindTitle(c.Kind)})
+		if n := len(data.Groups); n == 0 || data.Groups[n-1].Cards[0].Kind != c.Kind || data.Groups[n-1].Removed != c.Removed {
+			g := group{Title: app.KindTitle(c.Kind), Removed: c.Removed, Choices: choicesFor(c.Removed)}
+			if c.Removed {
+				g.Title += " removed on another host"
+				data.HasRemoved = true
+			}
+			data.Groups = append(data.Groups, g)
 		}
 		g := &data.Groups[len(data.Groups)-1]
 		g.Cards = append(g.Cards, c)
@@ -670,8 +704,18 @@ func finish(env *core.Env, cards []*card, answers map[string]string, stdout io.W
 	approved := len(out.Merge) + len(out.Adapt)
 	later := len(out.Later) + len(out.Unanswered)
 	total := approved + len(out.Declined) + later + len(out.Changed)
-	fmt.Fprintf(&b, "The user answered the review page (%s): %d to bring here, %d declined, %d left for later.\n",
-		count(total, "item", "items"), approved, len(out.Declined), later)
+	remove := 0
+	for _, id := range out.Merge {
+		if byID[id].Removed {
+			remove++
+		}
+	}
+	removals := ""
+	if remove > 0 {
+		removals = fmt.Sprintf(" %d to remove here,", remove)
+	}
+	fmt.Fprintf(&b, "The user answered the review page (%s): %d to bring here,%s %d declined, %d left for later.\n",
+		count(total, "item", "items"), approved-remove, removals, len(out.Declined), later)
 
 	if approved > 0 {
 		fmt.Fprintf(&b, "Approved by the user (%d). Apply these now without asking again, then record them in one call: decide merged=[the ids you applied].\n", approved)
@@ -681,6 +725,8 @@ func finish(env *core.Env, cards []*card, answers map[string]string, stdout io.W
 			switch {
 			case contains(out.Adapt, c.ID):
 				remarks = append(remarks, "adapted: use the adapted text from your notes")
+			case contains(out.Merge, c.ID) && c.Removed:
+				remarks = append(remarks, "remove it from this host")
 			case contains(out.Merge, c.ID) && c.HasText:
 				remarks = append(remarks, "as it is, not your adapted text")
 			case !contains(out.Merge, c.ID):

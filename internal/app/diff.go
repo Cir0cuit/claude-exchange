@@ -279,9 +279,16 @@ func flagNotes(it items.Item) []string {
 			notes = append(notes, fmt.Sprintf("%s has the same text as %q", host, title))
 		case strings.HasPrefix(f, items.FlagLauncher):
 			notes = append(notes, "written for Windows: drop "+strings.TrimPrefix(f, items.FlagLauncher))
+		case strings.HasPrefix(f, items.FlagRemovedOn):
+			notes = append(notes, removedNote(f))
 		}
 	}
 	return notes
+}
+
+// removedNote words FlagRemovedOn.
+func removedNote(flag string) string {
+	return fmt.Sprintf("%s had the one that is here and removed it", strings.TrimPrefix(flag, items.FlagRemovedOn))
 }
 
 // variantHosts lists the hosts that have the item with other content.
@@ -455,6 +462,7 @@ var infoReasons = []struct{ reason, label string }{
 	{items.ReasonBanned, "blocked in exchange.json, do not install"},
 	{items.ReasonNewerThere, "newer version there, update with its own installer"},
 	{items.ReasonChangedThere, "changed on another host since both were the same, this host keeps its own"},
+	{items.ReasonRemovedThere, "removed on another host since both were the same, still on this host"},
 	{items.ReasonDeclinedChanged, "declined before, changed since"},
 	{items.ReasonOtherOSOnly, "made for another OS only"},
 	{items.ReasonOtherOS, "made for another OS, as far as claude-exchange can tell"},
@@ -603,6 +611,9 @@ func diffItem(env *core.Env, id, host string, by caller) (string, error) {
 	fmt.Fprintf(&b, "%s — %s\n", items.Printable(it.ID), it.Summary)
 
 	from := "From " + strings.Join(it.Sources, ", ") + "."
+	if it.Removed {
+		from = "Bringing that here means removing it from this host."
+	}
 	others := variantHosts(it)
 	if len(others) > 0 {
 		from += " Other versions: " + strings.Join(others, ", ") + "."
@@ -664,12 +675,19 @@ func diffItem(env *core.Env, id, host string, by caller) (string, error) {
 		b.WriteString("Notes: " + strings.TrimSuffix(strings.Join(notes, "; "), ".") + ".\n")
 	}
 
-	fmt.Fprintf(&b, "Source: %s\n", it.SourcePath)
+	apply := "Apply"
+	if it.Removed {
+		apply = "Remove"
+	} else {
+		fmt.Fprintf(&b, "Source: %s\n", it.SourcePath)
+	}
 	switch cmd, unusual := applyCommand(it); {
 	case unusual != "":
 		fmt.Fprintf(&b, "No command: %s is unusual and could do harm on a command line; check the source file and ask the user.\n", unusual)
 	case cmd != "":
-		fmt.Fprintf(&b, "Apply with: %s\n", cmd)
+		fmt.Fprintf(&b, "%s with: %s\n", apply, cmd)
+	case it.Removed:
+		fmt.Fprintf(&b, "Remove from: %s\n", it.LocalPath)
 	default:
 		fmt.Fprintf(&b, "Apply to: %s\n", it.LocalPath)
 	}
@@ -680,7 +698,7 @@ func diffItem(env *core.Env, id, host string, by caller) (string, error) {
 	if it.Adds != "" {
 		fmt.Fprintf(&b, "--- adds (only these entries are new here) ---\n%s\n", strings.TrimRight(it.Adds, "\n"))
 	}
-	if !addsOnly {
+	if !addsOnly && !it.Removed {
 		fmt.Fprintf(&b, "--- theirs (%s) ---\n%s\n", it.Source, strings.TrimRight(it.Theirs, "\n"))
 	}
 	switch {
@@ -691,7 +709,7 @@ func diffItem(env *core.Env, id, host string, by caller) (string, error) {
 		fmt.Fprintf(&b, "--- mine (%s) ---\n%s\n", env.Host, strings.TrimRight(it.Mine, "\n"))
 	}
 	if it.Truncated {
-		b.WriteString("(Shortened; read the full source file above.)\n")
+		b.WriteString("(Shortened; read the full file above.)\n")
 	}
 	b.WriteString("---\n")
 	b.WriteString(closing(it, by) + "\n")
@@ -725,6 +743,8 @@ func detailNotes(it items.Item, parts []items.Part) []string {
 			notes = append(notes, fmt.Sprintf("%s has the same text under the name %q; one decision covers both", host, title))
 		case strings.HasPrefix(f, items.FlagLauncher):
 			notes = append(notes, fmt.Sprintf("written for Windows: drop %s when you bring it here", strings.TrimPrefix(f, items.FlagLauncher)))
+		case strings.HasPrefix(f, items.FlagRemovedOn):
+			notes = append(notes, removedNote(f))
 		}
 	}
 	for _, n := range strings.Split(it.Note, "; ") {
@@ -754,6 +774,10 @@ func closing(it items.Item, from caller) string {
 		return "Do not ask the user about memory notes. When this one holds on every host, save it with the remember tool (name, description, body). Then record all notes in one call: " + from.call("decide", "kind", "memory", "merged", "[ids you saved]", "rest", "declined") + "."
 	case it.PartOf != "":
 		return fmt.Sprintf("It is applied and recorded together with %s: see %s.", it.PartOf, from.call("diff", "item", it.PartOf))
+	case it.Removed && it.Disposition == items.DispInfo:
+		return "For information only: no decision is needed and nothing is removed. Remove it here only when the user asks for this item by name. The call " + from.call("decide", "dismiss_info", "true") + " notes the information items as seen."
+	case it.Removed && it.Disposition == items.DispAsk:
+		return "claude-exchange removes nothing. Remove it here only when the user approved that in the review prompt: merged then means that you removed it, declined that this host keeps it. Then " + record
 	case it.Disposition == items.DispInfo:
 		return "For information only: no decision is needed and nothing is applied. " + byName + ". The call " + from.call("decide", "dismiss_info", "true") + " notes the information items as seen."
 	case it.Disposition != items.DispAsk:
@@ -781,6 +805,9 @@ var plainName = regexp.MustCompile(`^[A-Za-z0-9_@.][A-Za-z0-9_@./-]*$`)
 // from the other host does not belong on a command line; then there is no
 // command.
 func applyCommand(it items.Item) (cmd, unusual string) {
+	if it.Removed {
+		return removeCommand(it)
+	}
 	_, key, _ := strings.Cut(it.ID, ":")
 	switch it.Kind {
 	case items.KindMCP:
@@ -812,6 +839,36 @@ func applyCommand(it items.Item) (cmd, unusual string) {
 		return "", "the name " + items.Printable(key)
 	}
 	return cmd, ""
+}
+
+// removeCommand is the claude command that removes an item from this host, as
+// applyCommand is the one that brings it here. A setting that came with its
+// plugin or marketplace goes with that.
+func removeCommand(it items.Item) (cmd, unusual string) {
+	id := it.ID
+	if len(it.Parts) > 0 {
+		id = it.Parts[0].ID
+	}
+	kind, key, _ := strings.Cut(id, ":")
+	hint := ""
+	switch kind {
+	case items.KindMCP:
+		cmd = "claude mcp remove --scope user "
+		if strings.Contains(it.Note, "project scope") {
+			_, key, _ = strings.Cut(key, "/")
+			cmd, hint = "claude mcp remove --scope local ", " (run in that project's folder on this host)"
+		}
+	case items.KindPlugin:
+		cmd = "claude plugin uninstall "
+	case items.KindMarketplace:
+		cmd = "claude plugin marketplace remove "
+	default:
+		return "", ""
+	}
+	if !plainName.MatchString(key) {
+		return "", "the name " + items.Printable(key)
+	}
+	return cmd + key + hint, ""
 }
 
 func compactJSON(s string) string {
@@ -985,6 +1042,10 @@ func runDecide(env *core.Env, a request) (string, error) {
 	if n := len(res.Incomplete); n > 0 {
 		fmt.Fprintf(&b, "Not recorded as merged for every host (%d): %s. Entries of that list are still missing here: %s shows them under \"adds\". Add them, or record the item as later.\n",
 			n, items.Printable(strings.Join(res.Incomplete, ", ")), a.from.call("diff", "item", "<id>"))
+	}
+	if n := len(res.StillHere); n > 0 {
+		fmt.Fprintf(&b, "Not recorded as merged (%d): %s. Another host removed it, and it is still on this host. Remove it here, or record it as declined (this host keeps it) or later.\n",
+			n, items.Printable(strings.Join(res.StillHere, ", ")))
 	}
 	if n := len(res.Parts); n > 0 {
 		fmt.Fprintf(&b, "Not recorded (%d): %s.\n", n, items.PartsSentence(res.Parts))

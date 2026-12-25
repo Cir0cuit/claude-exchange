@@ -398,7 +398,8 @@ func TestDiffSettlesBaseline(t *testing.T) {
 	}
 
 	// The entry disappears on windows. A run for one host is not complete
-	// and keeps the pair; a full run drops it.
+	// and keeps the pair; a full run keeps it too, because this host still
+	// has the entry.
 	f.mirror("windows", "settings.json", `{"theme": "light", "effortLevel": "high"}`)
 	if _, err := Diff(f.env, Filter{Hosts: []string{"windows"}}); err != nil {
 		t.Fatal(err)
@@ -419,8 +420,27 @@ func TestDiffSettlesBaseline(t *testing.T) {
 	// Asking for one kind still looks at every kind of every host.
 	f.diff(Filter{Kinds: []string{KindSetting}})
 	pairs = readPairs(t, f.env)
-	if _, ok := pairs["setting:model@windows"]; ok || len(pairs) != 2 {
+	if _, ok := pairs["setting:model@windows"]; !ok || len(pairs) != 3 {
 		t.Errorf("after a full run: %v", pairs)
+	}
+	// Gone here too, it is dropped a day later.
+	f.hostInfo("windows", "windows", "wu", `C:\Users\wu`)
+	f.local("settings.json", `{"theme": "dark"}`)
+	f.diff(Filter{})
+	if p, ok := readPairs(t, f.env)["setting:model@windows"]; !ok || p.M != "" {
+		t.Errorf("right after it is gone on both: %+v, %v", p, ok)
+	}
+	later := f.env.Now().Add(25 * time.Hour)
+	t.Setenv("CLAUDE_EXCHANGE_NOW", later.Format(time.RFC3339))
+	env, err := core.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.OS = f.env.OS
+	f.env = env
+	f.diff(Filter{})
+	if pairs := readPairs(t, f.env); len(pairs) != 2 {
+		t.Errorf("a day later: %v", pairs)
 	}
 }
 

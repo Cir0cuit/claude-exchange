@@ -70,8 +70,9 @@ A server that cannot be reached is no error. The output says how many changes wa
 
 ### diff [ITEM]
 
-What the other hosts have and this one lacks. With the id of an item, for example `skill:pdf-tools`, it shows that one
-in full, API keys included. [Comparing hosts](REVIEW.md) explains the sorting.
+What the other hosts have and this one lacks, and what they removed and this one still has. With the id of an item,
+for example `skill:pdf-tools`, it shows that one in full, API keys included. [Comparing hosts](REVIEW.md) explains the
+sorting.
 
 - `--kind`: `claude_md`, `setting`, `skill`, `agent`, `command`, `rule`, `plugin`, `marketplace`, `mcp`, `hook_script`
   or `all`; `memory` lists the memory notes of other hosts
@@ -84,7 +85,8 @@ in full, API keys included. [Comparing hosts](REVIEW.md) explains the sorting.
 
 Records what you decided about the items of `diff`. It applies nothing.
 
-- `--merged`, `--declined`, `--later`: lists of ids
+- `--merged`, `--declined`, `--later`: lists of ids. For an item that another host removed, `--merged` means that it is
+  removed here too, and `--declined` that this host keeps it
 - `--note TEXT`: a reason, kept with every decision of this call
 - `--dismiss-info`: note the items *For information* as seen
 - `--kind memory` with `--rest declined` or `--rest later`: the lists hold memory notes, and this is recorded for all

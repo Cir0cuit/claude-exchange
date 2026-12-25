@@ -626,3 +626,46 @@ func TestListLineNotesSignsOfAnotherOS(t *testing.T) {
 		"- command:report.md — new command report.md [windows; names paths or programs of another OS]\n",
 		"- command:plain.md — new command plain.md [windows]\n")
 }
+
+// An item that another host removed: its list line, its detail, and what
+// decide answers before and after it was removed here.
+func TestRemovedOnAnotherHost(t *testing.T) {
+	w := newReviewWorld(t)
+	set := func(path string, keys obj) {
+		write(t, path, mustJSON(t, keys))
+	}
+	here := filepath.Join(w.claude, "settings.json")
+	there := filepath.Join(w.share, "hosts", "fedora", "claude", "settings.json")
+	hereJSON := filepath.Join(w.home, ".claude.json")
+	thereJSON := filepath.Join(w.share, "hosts", "fedora", "claude.json")
+	db := obj{"mcpServers": obj{"db": obj{"command": "db-server"}}}
+	for _, p := range []string{here, there} {
+		set(p, obj{"skillOverrides": obj{"docs:writer": "off"}})
+	}
+	set(hereJSON, db)
+	set(thereJSON, db)
+	w.out("diff", nil)
+	set(there, obj{"other": 1})
+	set(thereJSON, obj{"mcpServers": obj{}})
+
+	const id = "setting:skillOverrides.docs:writer"
+	list := w.out("diff", nil)
+	wantContains(t, list,
+		"- "+id+` — setting skillOverrides.docs:writer = "off": removed on fedora since both were the same; this host still has it [fedora]`+"\n",
+		"removed on another host since both were the same, still on this host: MCP server db (on fedora)")
+	wantText(t, w.out("diff", map[string]any{"item": id}), id+` — setting skillOverrides.docs:writer = "off": removed on fedora since both were the same; this host still has it
+To review: removed on fedora since both were the same; this host still has it. Bringing that here means removing it from this host.
+Remove from: <home>/.claude/settings.json
+--- mine (debian) ---
+"off"
+---
+claude-exchange removes nothing. Remove it here only when the user approved that in the review prompt: merged then means that you removed it, declined that this host keeps it. Then record the whole review in one decide call.
+`)
+	wantContains(t, w.out("diff", map[string]any{"item": "mcp:db"}),
+		"For information: removed on fedora", "Remove with: claude mcp remove --scope user db\n", "nothing is removed")
+
+	merged := map[string]any{"merged": []any{id}}
+	wantContains(t, w.out("decide", merged), "Not recorded as merged (1): "+id+". Another host removed it, and it is still on this host.")
+	set(here, obj{})
+	wantContains(t, w.out("decide", merged), "Already the same here, nothing to record (1): "+id+".")
+}

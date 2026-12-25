@@ -8,6 +8,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Cir0cuit/claude-exchange/internal/core"
@@ -33,6 +34,7 @@ const (
 	StatusMissingHere          = "missing_here"
 	StatusDiffers              = "differs"
 	StatusChangedSinceDecision = "changed_since_decision"
+	StatusRemovedThere         = "removed_there"
 )
 
 // Item classes.
@@ -80,7 +82,7 @@ type Item struct {
 	ID         string // "<kind>:<key>", stable
 	Kind       string
 	Source     string // the other host; Sources[0]
-	Status     string // missing_here | differs | changed_since_decision
+	Status     string // missing_here | differs | changed_since_decision | removed_there
 	Title      string
 	Class      string // portable | os_specific | tool_injected | banned; kept for compatibility, it no longer decides what is listed
 	Theirs     string // content / definition on the source host (possibly truncated, see Truncated)
@@ -112,6 +114,11 @@ type Item struct {
 	SeenAt, SeenBefore string
 	Tier               string // memory notes: likely | other | in_bank
 	MemType            string // memory notes: the type the note names (user, feedback, project, reference), lower case; "" when it names none
+	// Removed marks an item that this host has and that Sources had like it
+	// and removed: Mine holds it, Theirs is empty, and to apply it is to
+	// remove it here. StillOn are the further hosts that have it.
+	Removed bool
+	StillOn []string
 	// Records is what one decision on this item writes: every host that has
 	// it with the content shown, and the parts that come with that content.
 	// The records of its other versions are marked Variant.
@@ -144,6 +151,8 @@ type Record struct {
 	Variant bool
 	// Hook is set for a hook entry: see Decision.Hook.
 	Hook string
+	// Removed marks a record about the removal of the item on Host.
+	Removed bool
 }
 
 // Decision is the user's last decision on an item from one source host.
@@ -352,6 +361,10 @@ func fillContent(it *Item, c *cand) {
 	limit := maxText
 	if it.Kind == KindSkill {
 		limit = maxSkillText
+	}
+	if c.removed {
+		it.Mine = clip(c.src.text, limit, &it.Truncated)
+		return
 	}
 	it.Theirs = clip(c.src.text, limit, &it.Truncated)
 	if c.loc != nil {
@@ -593,6 +606,8 @@ type pass struct {
 	// same holds what another host has and this host has too, with the same
 	// content: "<id>" and "<id>@<host>". Such an entry is no difference.
 	same map[string]bool
+	// gone holds, in the same form, what both hosts had and neither has now.
+	gone map[string]bool
 	byID map[string]*node // built by find
 }
 
@@ -645,7 +660,7 @@ func run(env *core.Env, wantHosts []string, memory bool) (*pass, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &pass{dx: newDecIndex(nil), same: map[string]bool{}}
+	p := &pass{dx: newDecIndex(nil), same: map[string]bool{}, gone: map[string]bool{}}
 	if len(hosts) == 0 {
 		return p, nil
 	}
@@ -684,8 +699,13 @@ func run(env *core.Env, wantHosts []string, memory bool) (*pass, error) {
 	}
 
 	var cands []*cand
+	read := &compared{env: env, inv: map[string]map[string]*inventory{}}
+	perHost := map[string][]*cand{} // only the hosts that were read completely
 	for _, h := range hosts {
-		src := side{env: env, host: h.Host, dir: env.ClaudeDirOf(h.Host), json: env.ClaudeJSONOf(h.Host), mirror: true, cache: cache, shared: env.Shared()}
+		var unread atomic.Bool
+		src := side{env: env, host: h.Host, dir: env.ClaudeDirOf(h.Host), json: env.ClaudeJSONOf(h.Host), mirror: true, cache: cache, shared: env.Shared(), unread: &unread}
+		read.inv[h.Host] = map[string]*inventory{}
+		var own []*cand
 		theirDecisions := loadHostDecisions(env, h.Host)
 		for _, kind := range kinds {
 			// Another host's mirror that is incomplete or damaged simply
@@ -693,9 +713,25 @@ func run(env *core.Env, wantHosts []string, memory bool) (*pass, error) {
 			// kept: what could not be read is not gone.
 			entries, err := collect(src, kind)
 			if err != nil {
-				complete = false
+				unread.Store(true)
 			}
-			cands = append(cands, compare(kind, h, env.Host, entries, localInv[kind], p, theirDecisions, settled)...)
+			read.inv[h.Host][kind] = newInventory(entries)
+			own = append(own, compare(kind, h, env.Host, entries, localInv[kind], p, theirDecisions, settled)...)
+		}
+		cands = append(cands, own...)
+		if unread.Load() {
+			complete = false
+		} else {
+			perHost[h.Host] = own
+		}
+	}
+	others, err := env.OtherHosts()
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range hosts {
+		if own, ok := perHost[h.Host]; ok {
+			cands = append(cands, removedThere(read, h, others, localInv, own, p, settled)...)
 		}
 	}
 	p.raw = len(cands)

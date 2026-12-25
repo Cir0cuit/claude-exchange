@@ -84,7 +84,7 @@ func buildRegistry() []*tool {
 			name:  "diff",
 			title: "Compare setups",
 			hints: reads,
-			desc: "Compare the Claude Code setup of this host with the user's other hosts and list what is missing here (CLAUDE.md sections, settings, skills, agents, commands, rules, plugins, MCP servers, hook scripts), already sorted by claude-exchange: only real choices are listed, grouped by kind, then one line of information and a count of what was left out (show=all lists it); with item, one item in full. " +
+			desc: "Compare the Claude Code setup of this host with the user's other hosts and list what is missing here (CLAUDE.md sections, settings, skills, agents, commands, rules, plugins, MCP servers, hook scripts), or what another host removed and this one still has, already sorted by claude-exchange: only real choices are listed, grouped by kind, then one line of information and a count of what was left out (show=all lists it); with item, one item in full. " +
 				"Use it when the user wants to review or merge config from another host (skill /claude-exchange): prepare a recommendation for each item, ask the user once in groups, and apply nothing without the user's approval.",
 			params: []param{
 				enum("kind", "only one kind of item, or all (every kind except memory); memory lists the memory notes of other hosts that are still to sort", kinds...),
@@ -106,8 +106,8 @@ func buildRegistry() []*tool {
 				"Use it once after the user answered the grouped prompt. An item the user left unticked or did not answer is undecided: put it in later, never in declined. " +
 				"Also use it once for the memory notes of other hosts, which you sort yourself (listed by the diff tool with kind=memory): kind=memory, merged for the notes you saved as shared notes, rest=declined for every other note on the list.",
 			params: []param{
-				strList("merged", "ids of the items the user approved and you have applied on this host"),
-				strList("declined", "ids of the items the user said no to; only an explicit no counts"),
+				strList("merged", "ids of the items the user approved and you have applied on this host; for an item that another host removed: you removed it here too"),
+				strList("declined", "ids of the items the user said no to; only an explicit no counts; for an item that another host removed: this host keeps it"),
 				strList("later", "ids of the items the user left unticked, did not answer or wants to decide later; they stay on the list"),
 				str("note", "optional reason, kept with every decision of this call (with the merged and declined ones too, so do not use it for the reason of one item)"),
 				boolean("dismiss_info", "note the items listed under \"For information\" as seen. It is a mark, not a decision: they are mentioned again when they change, and listed again when they become a choice"),

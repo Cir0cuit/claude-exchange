@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -32,6 +33,14 @@ type side struct {
 	mirror bool   // file names are escaped with core.ShareSafeName
 	cache  *hashCache
 	shared core.SharedSettings // blocked words and tool sections
+	unread *atomic.Bool        // set when something of a mirror could not be read; may be nil
+}
+
+// missed notes that something of a mirror could not be read and was left out.
+func (s side) missed() {
+	if s.unread != nil {
+		s.unread.Store(true)
+	}
 }
 
 // entry is one item as found on one side.
@@ -449,6 +458,7 @@ func skillEntries(s side) ([]entry, error) {
 		switch {
 		case j.skip:
 		case j.err != nil && s.mirror:
+			s.missed()
 		case j.err != nil:
 			return nil, j.err
 		default:
@@ -474,7 +484,7 @@ func skillEntry(s side, name, dir string) (entry, error) {
 	var lines, runtime, refs, versionFiles, installers []string
 	var marks []int
 	abs := false
-	for _, f := range walkFiles(resolved, s.mirror) {
+	for _, f := range walkFiles(s, resolved) {
 		if where, ok := runtimeData(f.rel); ok {
 			if !contains(runtime, where) {
 				runtime = append(runtime, where)
@@ -672,10 +682,11 @@ type fileRef struct{ rel, abs string }
 
 // walkFiles lists the regular files under root with slash-separated relative
 // paths (unescaped on the mirror), skipping what the mirror never copies.
-func walkFiles(root string, mirror bool) []fileRef {
+func walkFiles(s side, root string) []fileRef {
 	var out []fileRef
 	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			s.missed()
 			if d != nil && d.IsDir() && path != root {
 				return fs.SkipDir
 			}
@@ -696,7 +707,7 @@ func walkFiles(root string, mirror bool) []fileRef {
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
-		if mirror {
+		if s.mirror {
 			rel = unescapeRel(rel)
 		}
 		out = append(out, fileRef{rel: rel, abs: path})
@@ -726,13 +737,17 @@ func unescapeRel(rel string) string {
 func fileEntries(s side, sub string, hookScripts bool) ([]entry, error) {
 	root := filepath.Join(s.dir, sub)
 	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			s.missed()
+		}
 		return nil, nil
 	}
 	var out []entry
-	for _, f := range walkFiles(root, s.mirror) {
+	for _, f := range walkFiles(s, root) {
 		data, err := os.ReadFile(f.abs)
 		if err != nil {
 			if s.mirror {
+				s.missed()
 				continue
 			}
 			return nil, fmt.Errorf("cannot read %s: %w", f.abs, err)

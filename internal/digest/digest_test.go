@@ -792,3 +792,21 @@ func TestNewsBudget(t *testing.T) {
 		t.Errorf("news lost after a timeout: %q", n)
 	}
 }
+
+// A setting that another host removed is news once.
+func TestRemovedOnAnotherHostIsNews(t *testing.T) {
+	f := newFixture(t)
+	f.host("windows", time.Date(2026, 12, 18, 19, 48, 0, 0, time.UTC))
+	writeFile(t, filepath.Join(f.env.ClaudeDir, "settings.json"), `{"theme": "dark"}`)
+	f.mirror("windows", "settings.json", `{"theme": "dark"}`)
+	if news := newsOf(startDigest(f.env, "startup")); news != "" {
+		t.Fatalf("news while both are the same: %q", news)
+	}
+	f.mirror("windows", "settings.json", `{"statusLine": {}}`)
+	if news := newsOf(startDigest(f.env, "startup")); !strings.Contains(news, "1 to review (1 setting; from windows)") {
+		t.Errorf("news = %q", news)
+	}
+	if news := newsOf(startDigest(f.env, "startup")); news != "" {
+		t.Errorf("repeated: %q", news)
+	}
+}

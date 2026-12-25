@@ -24,19 +24,25 @@ import (
 // damaged file is moved aside as baseline.json.damaged as soon as it is
 // read, and never overwritten.
 //
+// A pair outlives the item on the other host as long as this host has the
+// item: it is what a removal there is seen by (removed.go).
+//
 // Without a pair nothing is ever hidden as "only this host changed it". What
 // is lost with it: a text that this host changed on purpose is asked once
 // more, and an item that exists here and changed on the other host is no
 // longer one line of information ("changed there since both were the
-// same") but out of sight as "already here".
+// same") but out of sight as "already here". An item that was removed on
+// the other host is not noticed.
 
 const baselineVersion = 1
 
 // pair is the settled state of one item of one other host.
 type pair struct {
 	T  string `json:"t"`  // their hash
-	M  string `json:"m"`  // this host's hash
+	M  string `json:"m"`  // this host's hash; "" once the item is gone on both hosts
 	At string `json:"at"` // when it was seen, RFC 3339
+	// Gone is when the item was first seen to be gone on the other host.
+	Gone string `json:"gone,omitempty"`
 }
 
 type baselineFile struct {
@@ -126,13 +132,14 @@ func loadBaseline(env *core.Env) *baseline {
 	return b
 }
 
-// get returns the settled pair of key ("<id>@<host>").
+// get returns the settled pair of key ("<id>@<host>"); one that is gone on
+// both hosts settles nothing.
 func (b *baseline) get(key string) (pair, bool) {
 	if b == nil {
 		return pair{}, false
 	}
 	p, ok := b.pairs[key]
-	return p, ok
+	return p, ok && p.M != ""
 }
 
 // settle records that key was just seen settled with these two hashes. A
@@ -141,11 +148,37 @@ func (b *baseline) settle(key, theirs, mine string) {
 	if b == nil || theirs == "" || mine == "" {
 		return
 	}
-	if p, ok := b.pairs[key]; ok && p.T == theirs && p.M == mine {
+	if p, ok := b.pairs[key]; ok && p.T == theirs && p.M == mine && p.Gone == "" {
 		return
 	}
 	b.pairs[key] = pair{T: theirs, M: mine, At: b.now.UTC().Format(time.RFC3339)}
 	b.changed[key] = true
+}
+
+// goneThere notes that the item of a pair is gone on the other host. When it
+// comes back, the pair gets a new date.
+func (b *baseline) goneThere(key string) {
+	if p := b.pairs[key]; p.Gone == "" && p.M != "" {
+		p.Gone = b.now.UTC().Format(time.RFC3339)
+		b.pairs[key] = p
+		b.changed[key] = true
+	}
+}
+
+// keepGone is how long a pair is kept after its item is gone on both hosts.
+const keepGone = 24 * time.Hour
+
+// goneHere notes that the item of a pair is gone on both hosts and reports
+// whether the pair is still to be kept.
+func (b *baseline) goneHere(key string) (keep bool) {
+	p := b.pairs[key]
+	if p.M == "" {
+		return newerThan(p.At, b.now.Add(-keepGone).UTC().Format(time.RFC3339))
+	}
+	now := b.now.UTC().Format(time.RFC3339)
+	b.pairs[key] = pair{T: p.T, At: now, Gone: now}
+	b.changed[key] = true
+	return true
 }
 
 // Waiting for the baseline lock: short, because saving is best effort and a

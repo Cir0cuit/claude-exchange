@@ -59,6 +59,7 @@ const (
 	ReasonWrittenElsewhere   = "written_on_other_os"
 	ReasonOneProject         = "one_project"
 	ReasonMemoryNote         = "memory_note"
+	ReasonRemovedThere       = "removed_there"
 )
 
 // Flags on an item. The three with a colon carry a value after it.
@@ -70,6 +71,7 @@ const (
 	FlagNeeds        = "needs:"         // + a path the definition names that is not here
 	FlagOwnInstaller = "own_installer:" // + relative path of the skill's own installer
 	FlagAlsoAs       = "also_as:"       // + "<host>: <title>": that host has the same text under another heading or name
+	FlagRemovedOn    = "removed_on:"    // + a host that had it like this one and removed it, on an item that another host offers
 	FlagLauncher     = "launcher:"      // + what to take off an MCP definition written for Windows: "the cmd /c launcher"
 )
 
@@ -210,11 +212,18 @@ type cand struct {
 	// events are the further events the same hook is set under on this
 	// host; those entries are parts of this one.
 	events []string
-	head   *cand // the item this one is a part of
-	parts  []*cand
+	// removed: the source host had it like this one and has it no longer;
+	// src is this host's entry then, and loc is nil. adapted: that host had
+	// its own version of it.
+	removed, adapted bool
+
+	head  *cand // the item this one is a part of
+	parts []*cand
 }
 
-func (c *cand) key() string { return c.it.ID + "@" + c.host.Host }
+// key is the key of its decisions, and of its settled pair unless it is a
+// removal.
+func (c *cand) key() string { return c.recID() + "@" + c.host.Host }
 
 // node is one listed item after folding: the instance that speaks for it,
 // every instance it stands for and every part that comes with them.
@@ -410,9 +419,19 @@ func (x *decIndex) declinedElems(id string) []string {
 // the rules for earlier decisions and for marketplaces, folds the instances
 // of one item together and sorts the result.
 func triage(ctx *triageCtx, cands []*cand) []*node {
-	attachParts(cands)
+	var offered []*cand
 	for _, c := range cands {
-		if c.head == nil {
+		if !c.removed {
+			offered = append(offered, c)
+		}
+	}
+	attachParts(offered)
+	attachRemovedTwins(cands)
+	for _, c := range cands {
+		if c.head == nil && c.removed {
+			c.judgeRemoved()
+			c.noteSeen()
+		} else if c.head == nil {
 			ctx.judge(c)
 			ctx.afterDecline(c)
 			c.noteSeen()
@@ -421,7 +440,11 @@ func triage(ctx *triageCtx, cands []*cand) []*node {
 	foldHookEvents(cands)
 	attachMarketplaces(cands)
 	for _, c := range cands {
-		c.it.Summary = Printable(summarize(c))
+		if c.removed {
+			c.wordRemoved(&c.it)
+		} else {
+			c.it.Summary = Printable(summarize(c))
+		}
 		if c.later {
 			c.it.Flags = append(c.it.Flags, FlagLater)
 		}
@@ -1292,6 +1315,9 @@ func (ctx *triageCtx) better(a, b *cand) bool {
 	if a.later != b.later {
 		return !a.later
 	}
+	if a.removed != b.removed {
+		return !a.removed // first what a host offers, then what one removed
+	}
 	if sa, sb := a.host.OS == ctx.selfOS, b.host.OS == ctx.selfOS; sa != sb {
 		return sa
 	}
@@ -1448,15 +1474,17 @@ func (ctx *triageCtx) fold(all []*cand) *node {
 			if !contains(it.Sources, c.host.Host) {
 				it.Sources = append(it.Sources, c.host.Host)
 			}
-			if c.it.ID != prim.it.ID {
+			if c.it.ID != prim.it.ID && !c.removed {
 				it.Flags = append(it.Flags, FlagAlsoAs+c.host.Host+": "+c.src.title)
 			}
+		} else if c.removed {
+			it.Flags = append(it.Flags, FlagRemovedOn+c.host.Host)
 		} else if !(union && c.it.Reason == ReasonNothingNew) {
 			// A list of another host that has nothing to add is no
 			// "other version" worth a note.
 			it.Variants = append(it.Variants, Variant{Host: c.host.Host, Hash: c.it.Hash, Disposition: c.it.Disposition, Reason: c.it.Reason})
 		}
-		it.Records = append(it.Records, Record{ID: c.it.ID, Host: c.host.Host, Hash: c.it.Hash, Elems: c.elems, Variant: !isShown, Hook: c.hookKey})
+		it.Records = append(it.Records, Record{ID: c.recID(), Host: c.host.Host, Hash: c.it.Hash, Elems: c.elems, Variant: !isShown, Hook: c.hookKey, Removed: c.removed})
 	}
 	if union && len(joinedElems) > len(primElems) {
 		if primIsList {
@@ -1485,10 +1513,13 @@ func (ctx *triageCtx) fold(all []*cand) *node {
 			if isShown {
 				it.Parts = append(it.Parts, Part{ID: p.it.ID, Source: p.host.Host, Hash: p.it.Hash, Title: describe(p.it.Kind, p.src), ExistsHere: p.loc != nil})
 			}
-			it.Records = append(it.Records, Record{ID: p.it.ID, Host: p.host.Host, Hash: p.it.Hash, Part: true, Variant: !isShown, Hook: p.hookKey})
+			it.Records = append(it.Records, Record{ID: p.recID(), Host: p.host.Host, Hash: p.it.Hash, Part: true, Variant: !isShown, Hook: p.hookKey, Removed: p.removed})
 		}
 	}
 	it.Source = it.Sources[0]
+	if prim.removed {
+		prim.wordRemoved(it)
+	}
 	return n
 }
 

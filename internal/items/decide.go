@@ -2,6 +2,7 @@ package items
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -86,8 +87,11 @@ type DecideResult struct {
 	// for every host: the list of a host still has entries that are missing
 	// here.
 	Incomplete []string
+	// StillHere are the removals that could not be recorded as merged,
+	// because this host still has the item.
+	StillHere []string
 	// Open are the items still to review that the call did not name. An id
-	// in Incomplete was named and is not repeated here.
+	// in Incomplete or StillHere was named and is not repeated here.
 	Open []string
 }
 
@@ -107,9 +111,9 @@ func (n *node) records(host string) []Record {
 			if c.host.Host != host || c.it.Kind == KindMemory && c.it.Disposition == DispHidden {
 				continue
 			}
-			own = append(own, Record{ID: c.it.ID, Host: c.host.Host, Hash: c.it.Hash, Elems: c.elems, Hook: c.hookKey})
+			own = append(own, Record{ID: c.recID(), Host: c.host.Host, Hash: c.it.Hash, Elems: c.elems, Hook: c.hookKey, Removed: c.removed})
 			for _, p := range c.parts {
-				parts = append(parts, Record{ID: p.it.ID, Host: p.host.Host, Hash: p.it.Hash, Part: true, Hook: p.hookKey})
+				parts = append(parts, Record{ID: p.recID(), Host: p.host.Host, Hash: p.it.Hash, Part: true, Hook: p.hookKey, Removed: p.removed})
 			}
 		}
 		return append(own, parts...)
@@ -209,10 +213,15 @@ func DecideMany(env *core.Env, choices []Choice, opt DecideOptions) (DecideResul
 	at := env.Now().UTC().Format(time.RFC3339)
 	updates := map[string]Decision{}
 	named := map[*node]bool{}
-	tried := map[*node]bool{}    // named, but not recorded as merged for every host (Incomplete)
+	tried := map[*node]bool{}    // named, but not recorded as merged for every host (Incomplete, StillHere)
 	final := map[*node]bool{}    // memory notes that got a final decision in this call
 	touched := map[string]bool{} // hosts whose memory notes were recorded in this call
 	record := func(p *pass, n *node, recs []Record, decision, note string, only bool) {
+		if decision == DecisionMerged && slices.ContainsFunc(recs, func(r Record) bool { return r.Removed && !r.Variant }) {
+			res.StillHere = append(res.StillHere, n.it.ID)
+			tried[n] = true
+			return
+		}
 		ups, written, incomplete := decisionRecords(p.dx, n.it.ID, recs, decision, note, at, only)
 		if incomplete {
 			res.Incomplete = append(res.Incomplete, n.it.ID)
@@ -248,6 +257,12 @@ func DecideMany(env *core.Env, choices []Choice, opt DecideOptions) (DecideResul
 			from, sameKey = c.Host, c.ID+"@"+c.Host
 		}
 		n := p.find(c.ID)
+		if c.Decision == DecisionMerged && p.gone[sameKey] && (n == nil || n.it.Decided || n.it.Disposition != DispAsk) {
+			// Removed here too, as the user approved.
+			res.AlreadySame = append(res.AlreadySame, c.ID)
+			valid = true
+			continue
+		}
 		if n != nil && n.isPart(c.ID) && !sameChange(c.ID, n.it.ID) {
 			res.Parts = append(res.Parts, PartNamed{ID: c.ID, Head: n.it.ID})
 			continue
@@ -264,7 +279,7 @@ func DecideMany(env *core.Env, choices []Choice, opt DecideOptions) (DecideResul
 		case len(recs) > 0:
 			record(p, n, recs, c.Decision, c.Note, c.Host != "")
 			valid = true
-		case p.same[sameKey]:
+		case p.same[sameKey] || p.gone[sameKey]:
 			res.AlreadySame = append(res.AlreadySame, c.ID)
 			valid = true
 		default:

@@ -252,6 +252,23 @@ out=$(prog beta diff)
 check "changed rule returns with the earlier decision" "$out" \
 	eval 'has "$out" "claude_md:alpha-only-rule" && grep -F "claude_md:alpha-only-rule" <<<"$out" | grep -qF "changed since"'
 
+# A rule that both hosts had and alpha removes.
+printf '\n# Shared for now\nBoth hosts have this rule.\n' | tee -a "$A/CLAUDE.md" >>"$B/CLAUDE.md"
+prog alpha sync >/dev/null
+out=$(prog beta diff)
+check "a rule that both hosts have is not listed" "$out" lacks "$out" "claude_md:shared-for-now"
+cp "$B/CLAUDE.md" "$ROOT/beta-before.md"
+sed -i '/^# Shared for now/,$d' "$A/CLAUDE.md"
+prog alpha sync >/dev/null
+out=$(prog beta diff)
+check "a rule that alpha removed is listed on beta" "$out" \
+	has "$out" 'section "Shared for now": removed on alpha since both were the same; this host still has it'
+out=$(prog beta decide claude_md:shared-for-now merged)
+check "it is not merged while beta has it" "$out" has "$out" "it is still on this host"
+out=$(prog beta decide claude_md:shared-for-now declined; prog beta diff)
+check "beta keeps it and is not asked again" "$out" \
+	eval 'has "$out" "Recorded: claude_md:shared-for-now" && lacks "$out" "removed on alpha" && cmp -s "$B/CLAUDE.md" "$ROOT/beta-before.md"'
+
 out=$(prog beta search "$MARK"); rc=$?
 check "beta search finds alpha's transcript with host and session" "$out" \
 	eval 'test $rc -eq 0 && has "$out" alpha && has "$out" "$SESSION"'
