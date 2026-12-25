@@ -178,10 +178,10 @@ Another computer, another user or another home folder on this computer has the n
 host its own name with `claude-exchange install --host NAME`. Or take the name over with `--host` and that name, when
 the other install is gone or its home folder has moved.
 
-**the exchange folder … belongs to the home folder …, which is still set up**\
-This home folder is a copy of the other one, with its settings. Give it a name of its own with
-`claude-exchange install --host NAME`. If the other one is not used any more, take the name over with `--host` and
-that name.
+**… was last written from the home folder …, which has the same settings as the one here**\
+There are two home folders on this computer with one setup, because one is a copy of the other. In the copy, run
+`claude-exchange install --host NAME` with a new name. In the one that keeps the name, run the same command with the
+old one.
 
 **another computer writes … as this same host**\
 One of the two is a copy of the other, for example a cloned disk. On the copy, run

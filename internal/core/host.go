@@ -162,8 +162,9 @@ func SameFolder(system, a, b string) bool {
 }
 
 // InUseIn reports whether home is another home folder on this computer that has
-// the mirror with this id in its state: then the state here is a copy of that
-// one, or that one itself. A home folder that was moved is not there any more.
+// the mirror with this id in its state. When the state here has it too, one of
+// the two is a copy of the other, or both use one. A home folder that was moved
+// is not there any more.
 func (e *Env) InUseIn(home, id string) bool {
 	return filepath.IsAbs(home) && !SameFolder(e.OS, home, e.Home) && ReadOwnMirrors(defaultDirs(home, true).state).Has(id)
 }

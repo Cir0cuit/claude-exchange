@@ -399,11 +399,16 @@ func TestCopiedHomeOnOneComputer(t *testing.T) {
 		t.Errorf("after the move the mirror holds %q", got)
 	}
 
-	// The copy may still take the name on purpose.
+	// The copy may still take the name on purpose, and has the mirror alone then.
 	home("second")
 	f.run(t, Options{TakeOver: true})
-	if got := read(t, f.mirrored("claude/CLAUDE.md")); got != "test rules" {
-		t.Errorf("after the takeover the mirror holds %q", got)
+	if id, _ := f.id(t); id == before || read(t, f.mirrored("claude/CLAUDE.md")) != "test rules" {
+		t.Errorf("the takeover kept the id %s, or did not mirror", id)
+	}
+	f.run(t, Options{})
+	home("moved")
+	if _, err := Run(f.env(t), Options{}); err == nil {
+		t.Error("the former owner took the mirror back")
 	}
 }
 
