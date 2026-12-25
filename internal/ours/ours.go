@@ -141,6 +141,95 @@ func Server(def *ojson.Object, known ...string) bool {
 	return len(args) == 1 && args[0] == "mcp" && (t == "" || t == "stdio") && Program(def.String("command"), known...)
 }
 
+// copyName matches the file names, without .exe, that our program has in a
+// release and as the command of the Python package, now and before 1.4.0. cx
+// alone is not among them: other programs are called that.
+var copyName = regexp.MustCompile(`(?i)^(?:claude-exchangew?|(?:claude-exchangew?|cxw?)-(?:linux|windows)-(?:amd64|arm64))$`)
+
+// packageSpec matches our Python package as uvx takes it, with or without a
+// version.
+var packageSpec = regexp.MustCompile(`(?i)^claude[-_]exchange(?:(?:@|[=~<>!]=|[<>])[\w.*+!-]+)?$`)
+
+// Copy reports whether def, an entry of mcpServers, starts our MCP server from
+// a copy of the program in any folder, there or not, or with uvx. The name of a
+// file proves less than its place, so this counts only for an entry that has
+// our name too, or where nothing is changed.
+func Copy(def *ojson.Object) bool {
+	if t := def.String("type"); t != "" && t != "stdio" {
+		return false
+	}
+	var args []string
+	for _, v := range def.Array("args") {
+		s, ok := v.(string)
+		if !ok {
+			return false
+		}
+		args = append(args, s)
+	}
+	name := baseName(def.String("command"))
+	if copyName.MatchString(name) {
+		return slices.Equal(args, []string{"mcp"})
+	}
+	return uvxRuns(strings.ToLower(name), args)
+}
+
+// baseName is the file name of a program without .exe.
+func baseName(path string) string {
+	p := slashed(path)
+	name := p[strings.LastIndexByte(p, '/')+1:]
+	if n := len(name) - len(".exe"); n > 0 && strings.EqualFold(name[n:], ".exe") {
+		name = name[:n]
+	}
+	return name
+}
+
+// uvxRuns reports whether the program name with args is uvx, or uv tool run,
+// that starts our MCP server from our package.
+func uvxRuns(name string, args []string) bool {
+	if name == "cmd" && len(args) > 1 && strings.EqualFold(args[0], "/c") {
+		name, args = strings.ToLower(baseName(args[1])), args[2:]
+	}
+	if name == "uv" && len(args) > 1 && args[0] == "tool" && args[1] == "run" {
+		name, args = "uvx", args[2:]
+	}
+	if name != "uvx" {
+		return false
+	}
+	from := ""
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		option, value, joined := strings.Cut(args[0], "=")
+		args = args[1:]
+		switch option {
+		case "--from", "--python", "-p":
+			if !joined {
+				if len(args) == 0 {
+					return false
+				}
+				value, args = args[0], args[1:]
+			}
+			if option == "--from" {
+				from = value
+			}
+		case "-q", "--quiet", "--refresh", "--isolated", "--no-cache", "-n", "--offline":
+		default:
+			return false // it can bring in another program
+		}
+	}
+	if len(args) != 2 || args[1] != "mcp" {
+		return false
+	}
+	if from != "" {
+		return packageSpec.MatchString(from) && args[0] == Name
+	}
+	return packageSpec.MatchString(args[0])
+}
+
+// Entry reports whether def, the entry name of mcpServers, is ours: it starts
+// the installed program, or it has our present name and starts a copy of it.
+func Entry(name string, def *ojson.Object, known ...string) bool {
+	return Server(def, known...) || (name == Name && Copy(def))
+}
+
 // Skill reports whether text is a SKILL.md of ours: it has one of our names
 // and says where our program is, as every version of the skill does.
 func Skill(text string) bool {

@@ -35,6 +35,12 @@ func ownerOf(proven bool) owner {
 // readServers reads the user-scope MCP servers of a .claude.json, which this
 // program never writes. A file that does not exist has none.
 func readServers(claudeJSON string) (*ojson.Object, error) {
+	root, err := readClaudeJSON(claudeJSON)
+	return root.Object("mcpServers"), err
+}
+
+// readClaudeJSON reads a .claude.json, nil when it does not exist.
+func readClaudeJSON(claudeJSON string) (*ojson.Object, error) {
 	data, err := core.ReadFileShared(claudeJSON)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -46,7 +52,7 @@ func readServers(claudeJSON string) (*ojson.Object, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s cannot be read as JSON: %w", claudeJSON, err)
 	}
-	return root.Object("mcpServers"), nil
+	return root, nil
 }
 
 // serverState says whose the server name is, and whether it runs the program
@@ -56,10 +62,10 @@ func serverState(servers *ojson.Object, name string, env *core.Env) (o owner, cu
 		return absent, false
 	}
 	def := servers.Object(name)
-	if !ours.Server(def, env.Programs()...) {
+	if !ours.Entry(name, def, env.Programs()...) {
 		return foreign, false
 	}
-	return mine, samePath(def.String("command"), env.LocalBin)
+	return mine, ours.Server(def, env.Programs()...) && samePath(def.String("command"), env.LocalBin)
 }
 
 // skillState says whose the skill folder dir is. An empty folder or an empty

@@ -542,18 +542,24 @@ func (in *installer) registerMCP() {
 		in.fail("mcp", fmt.Errorf("%v; when that is repaired, run claude-exchange install again", err))
 		return
 	}
+	there, installed := serverState(written, mcpName, in.env)
 	state, current := serverState(read, mcpName, in.env)
-	if current {
+	if current && (installed || there != mine) {
 		in.step("mcp", "server %q already registered at user scope", mcpName)
 		in.removeFormerServer(written, read)
 		return
 	}
-	there, _ := serverState(written, mcpName, in.env)
 	if state == foreign || there == foreign {
 		in.fail("mcp", fmt.Errorf("another MCP server is registered as %q; %s", mcpName, foreignMCPFix(in.env, in.goos)))
 		return
 	}
 	claude := findClaude(in.env.Home)
+	if there == mine { // with another path of the program
+		if in.switchServer(claude, written) {
+			in.removeFormerServer(written, read)
+		}
+		return
+	}
 	if claude == "" {
 		in.step("mcp", "the claude command was not found; register the server by running:\n           %s", manual)
 		in.problems = append(in.problems, "mcp")
@@ -564,17 +570,16 @@ func (in *installer) registerMCP() {
 		in.removeFormerServer(written, read)
 		return
 	}
-	run := in.claudeRunner()
-	if there == mine { // with an earlier path of the program; add-json replaces nothing
-		if _, err := run(claude, mcpRemoveArgs(mcpName)...); err != nil {
-			in.fail("mcp", err)
-			return
-		}
+	add := mcpAddArgs(in.env.LocalBin)
+	kept := readSwitch(in.env).entry(in.env)
+	if kept != nil { // a switch was stopped half way
+		add = mcpAddEntryArgs(kept)
 	}
-	if _, err := run(claude, mcpAddArgs(in.env.LocalBin)...); err != nil {
-		in.fail("mcp", fmt.Errorf("%v; run it by hand: %s", err, manual))
+	if _, err := in.claudeRunner()(claude, add...); err != nil {
+		in.fail("mcp", fmt.Errorf("%v; run it by hand: %s", withoutEntry(err, add), manual))
 		return
 	}
+	dropSwitch(in.env)
 	msg := fmt.Sprintf("registered server %q at user scope", mcpName)
 	if note := claudeJSONMismatch(in.env); note != "" {
 		msg += "; note: " + note

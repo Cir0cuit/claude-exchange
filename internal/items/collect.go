@@ -1006,7 +1006,7 @@ func mcpEntries(s side) ([]entry, error) {
 		}
 	}
 	for i := range out {
-		if def, _ := out[i].val.(*ojson.Object); slices.Contains(ours.Names, out[i].key) && ours.Server(def, s.env.Programs()...) {
+		if def, _ := out[i].val.(*ojson.Object); slices.Contains(ours.Names, out[i].key) && ours.Entry(out[i].key, def, s.env.Programs()...) {
 			out[i].class = ClassToolInjected
 			out[i].note = joinNotes("registered by claude-exchange install", out[i].note)
 		}

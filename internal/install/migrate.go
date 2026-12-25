@@ -535,20 +535,10 @@ func (m *mover) replaceServer(path string, servers *ojson.Object) bool {
 		m.keep("the MCP server: %s", claudeJSONMismatch(m.env))
 		return false
 	}
-	add := mcpAddArgs(m.env.LocalBin)
-	def := servers.Object(formerMCPName)
-	def.Set("command", m.env.LocalBin)
-	if vars := def.Object("env"); vars != nil {
-		def.Set("env", renameKeys(vars, func(key string) string {
-			if present, ok := core.PresentVar(key); ok {
-				return present
-			}
-			return key
-		}))
-	}
-	if text, err := ojson.MarshalCompact(def); err == nil {
-		add[len(add)-1] = string(text)
-	}
+	old := servers.Object(mcpName)
+	def := presentEntry(servers.Object(formerMCPName), m.env.LocalBin)
+	addVars(def, old)
+	add := mcpAddEntryArgs(def)
 	state, current := serverState(servers, mcpName, m.env)
 	claude := findClaude(m.env.Home)
 	switch {
@@ -563,27 +553,13 @@ func (m *mover) replaceServer(path string, servers *ojson.Object) bool {
 		m.keep("the MCP server: the claude command was not found; run: %s", remove)
 		return false
 	}
-	run := m.claudeRunner()
 	if !current {
-		if state == mine { // with an earlier path; add-json replaces nothing
-			if _, err := run(claude, mcpRemoveArgs(mcpName)...); err != nil {
-				m.keep("the MCP server: %v", err)
-				return false
-			}
-		}
-		_, err := run(claude, add...)
-		if err == nil {
-			servers, err = readServers(path)
-			if _, current = serverState(servers, mcpName, m.env); err == nil && !current {
-				err = fmt.Errorf("the claude command did not register it in %s", path)
-			}
-		}
-		if err != nil {
+		if err := m.putServer(claude, path, old, def); err != nil {
 			m.keep("the MCP server: %v; run it by hand: %s", err, m.manualAdd(add))
 			return false
 		}
 	}
-	if _, err := run(claude, mcpRemoveArgs(formerMCPName)...); err != nil {
+	if _, err := m.claudeRunner()(claude, mcpRemoveArgs(formerMCPName)...); err != nil {
 		m.keep("the MCP server: %v; remove the former entry by hand: %s", err, manualMCPRemove(m.env, m.goos, formerMCPName))
 		return false
 	}

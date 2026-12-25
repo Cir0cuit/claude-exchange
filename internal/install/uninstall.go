@@ -87,6 +87,9 @@ func (in *installer) unregisterMCP() {
 	for _, name := range ours.Names {
 		found = in.removeServer(servers, name) || found
 	}
+	if !in.opts.DryRun {
+		dropSwitch(in.env)
+	}
 	if !found {
 		in.step("mcp", "server %q is not registered", mcpName)
 	}

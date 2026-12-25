@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,8 +25,9 @@ type syncMode struct {
 	// it: what this host just mirrored may have come too late for that one.
 	again    time.Duration
 	progress func(string)
-	// migrate moves a host from the names before 1.4.0 (install.Migrate) and
-	// brings its systemd units up to date (install.RefreshUnits).
+	// migrate moves a host from the names before 1.4.0 (install.Migrate), lets
+	// the MCP entry run the installed program (install.RepairServer) and brings
+	// its systemd units up to date (install.RefreshUnits).
 	migrate bool
 	// background is true for the timer and the session hooks.
 	background bool
@@ -132,7 +134,7 @@ func syncNow(env *core.Env, a args, mode syncMode) (string, error) {
 		fmt.Fprintf(&b, "Self-update from the exchange failed: %v\n", err)
 	}
 	if mode.migrate {
-		for _, l := range append(install.Migrate(env), install.RefreshUnits(env)...) {
+		for _, l := range slices.Concat(install.Migrate(env), install.RepairServer(env), install.RefreshUnits(env)) {
 			b.WriteString(l + "\n")
 		}
 	}

@@ -267,7 +267,8 @@ The settings of one host, in `~/.config/claude-exchange/`, on Windows `%APPDATA%
 - `remote`: only with a server. `skip_on_pull` names folders in the mirrors of other hosts that are not fetched, for
   example `["scratch"]`.
 - `self_update`: `false` keeps the program and the skill of this host as they are when the exchange has another
-  version. No sync of this host then puts an upgraded package on the exchange either; `claude-exchange deploy` does.
+  version. No sync of this host then puts an upgraded package on the exchange either; `claude-exchange deploy` does. An
+  MCP server that you registered with another copy of the program stays too, until you run `claude-exchange install`.
 
 The state folder is `~/.local/state/claude-exchange`, on Windows `%LOCALAPPDATA%\claude-exchange\state`. It holds your
 decisions, what was copied, and with a server the local copy of the exchange.

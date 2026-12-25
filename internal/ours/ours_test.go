@@ -70,6 +70,59 @@ func TestServer(t *testing.T) {
 	}
 }
 
+// A copy of the program in any folder counts for an entry with our name only.
+func TestEntry(t *testing.T) {
+	run := func(command, args string) string {
+		return `{"type":"stdio","command":"` + command + `","args":` + args + `}`
+	}
+	const mcp = `["mcp"]`
+	for text, want := range map[string]bool{
+		run("/home/alex/dl/claude-exchange/claude-exchange-linux-amd64", mcp):                       true,
+		run("/home/alex/dl/claude-exchange-linux-arm64", mcp):                                       true,
+		run(`C:\\Users\\alex\\Downloads\\Claude-Exchange-Windows-AMD64.EXE`, mcp):                   true,
+		run("D:/dl/claude-exchangew-windows-amd64.exe", mcp):                                        true,
+		run("/home/alex/dl/cx-linux-amd64", mcp):                                                    true,
+		run("/home/alex/.local/bin/claude-exchange", mcp):                                           true,
+		run("claude-exchange", mcp):                                                                 true,
+		`{"command":"/opt/x/claude-exchange","args":["mcp"],"env":{"A":"b"}}`:                       true,
+		run("uvx", `["claude-exchange","mcp"]`):                                                     true,
+		run("/home/alex/.local/bin/uvx", `["claude-exchange@latest","mcp"]`):                        true,
+		run("uvx.exe", `["claude-exchange==1.4.5","mcp"]`):                                          true,
+		run("uvx", `["--from","claude-exchange","claude-exchange","mcp"]`):                          true,
+		run("uvx", `["--python=3.13","-q","--from=claude-exchange@1.4.5","claude-exchange","mcp"]`): true,
+		run("uv", `["tool","run","claude-exchange","mcp"]`):                                         true,
+		run("cmd", `["/c","uvx","claude-exchange","mcp"]`):                                          true,
+		run("/usr/bin/cx", mcp):                                                                     false,
+		run("/home/alex/dl/claude-exchange-tools", mcp):                                             false,
+		run("/home/alex/dl/claude-exchange-linux-amd64", `["mcp","--more"]`):                        false,
+		run("/home/alex/dl/claude-exchange-linux-amd64", `["status"]`):                              false,
+		run("/home/alex/dl/claude-exchange-linux-amd64", `[["mcp"]]`):                               false,
+		run("bash", `["-c","claude-exchange mcp"]`):                                                 false,
+		run("uvx", `["claude-exchange-tools","mcp"]`):                                               false,
+		run("uvx", `["--from","coins","claude-exchange","mcp"]`):                                    false,
+		run("uvx", `["--with","coins","claude-exchange","mcp"]`):                                    false,
+		run("uvx", `["--from"]`):                                                                    false,
+		run("uvx", mcp):                                                                             false,
+		run("cmd", `["/c"]`):                                                                        false,
+		`{"type":"http","command":"claude-exchange","args":["mcp"]}`:                                false,
+		`{}`: false,
+	} {
+		def, err := ojson.ParseObject([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := Entry(Name, def); got != want {
+			t.Errorf("Entry(%s) = %v", text, got)
+		}
+		if Entry(FormerName, def) || Entry("other", def) {
+			t.Errorf("%s counts under another name", text)
+		}
+	}
+	if Entry(Name, nil) {
+		t.Error("no entry counts as ours")
+	}
+}
+
 func TestSkill(t *testing.T) {
 	const body = "---\nRun `~/.local/share/claude-exchange/cx status`.\n"
 	for text, want := range map[string]bool{

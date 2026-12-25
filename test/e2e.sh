@@ -506,7 +506,7 @@ out=$(as alpha "$SHARE/bin/$NATIVE" install --host alpha 2>&1); rc=$?
 check "second install is idempotent" "$out" \
 	eval 'test $rc -eq 0 && test "$(grep -c "hook session-" "$A/settings.json")" -eq 2'
 # A mail server, a skill and a hook that only have our names.
-MAIL='{"mcpServers":{"exchange":{"type":"http","url":"https://mail.example.invalid/mcp"},"claude-exchange":{"command":"/usr/bin/claude-exchange","args":["mcp"]}}}'
+MAIL='{"mcpServers":{"exchange":{"type":"http","url":"https://mail.example.invalid/mcp"},"claude-exchange":{"command":"/usr/bin/coins","args":["mcp"]}}}'
 cp "$A/.claude.json" "$ROOT/claude.json.ours"
 printf '%s\n' "$MAIL" >"$A/.claude.json"
 mkdir -p "$A/skills/exchange"
@@ -516,6 +516,23 @@ out=$(as alpha "$SHARE/bin/$NATIVE" install --host alpha 2>&1); rc=$?
 check "install leaves what is not ours alone and says so" "$out" \
 	eval 'test $rc -ne 0 && has "$out" "another MCP server is registered as \"claude-exchange\"" && test "$(cat "$A/.claude.json")" = "$MAIL" &&
 	test -f "$A/skills/exchange/SKILL.md" && ! grep -q "^claude mcp" "$STUBLOG"'
+# The server registered by hand, with the program in a download folder that is gone.
+BYHAND='{"mcpServers":{"claude-exchange":{"type":"stdio","command":"/gone/claude-exchange/claude-exchange-linux-amd64","args":["mcp"],"env":{"MINE":"1"}}}}'
+byhand() { as alpha env CLAUDE_CONFIG_DIR="$A" CLAUDE_EXCHANGE_CLAUDE_JSON="$A/.claude.json" "$@" 2>&1; }
+switched() { grep -qF "\"command\":\"$LOCALPROG\"" "$A/.claude.json" && grep -qF '"env":{"MINE":"1"}' "$A/.claude.json"; }
+printf '%s\n' "$BYHAND" >"$A/.claude.json"
+out=$(byhand "$LOCALPROG" doctor)
+check "doctor names an MCP entry that runs another copy" "$out" has "$out" "runs /gone/claude-exchange/claude-exchange-linux-amd64, not the installed program"
+out=$(byhand "$LOCALPROG" sync); rc=$?
+check "a sync switches it to the installed program" "$out" \
+	eval 'test $rc -eq 0 && has "$out" "from /gone/claude-exchange/claude-exchange-linux-amd64 to" && switched'
+printf '%s\n' "$BYHAND" >"$A/.claude.json"
+rm -r "$A/skills/exchange"
+out=$(byhand "$SHARE/bin/$NATIVE" install --host alpha); rc=$?
+check "install switches it too" "$out" \
+	eval 'test $rc -eq 0 && has "$out" "from /gone/claude-exchange/claude-exchange-linux-amd64 to" && switched'
+mkdir -p "$A/skills/exchange"
+printf -- '---\nname: exchange\ndescription: Exchange mail\n---\nRead mail.\n' >"$A/skills/exchange/SKILL.md"
 cp "$ROOT/claude.json.ours" "$A/.claude.json"
 wait_syncs
 # Self-update: a new VERSION and binary on the share replace the local copy

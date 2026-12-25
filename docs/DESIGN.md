@@ -1480,8 +1480,8 @@ with its result:
 4. Register the MCP server at user scope through the Claude CLI (never by
    editing `.claude.json`, which a running Claude Code rewrites): `claude mcp
    add-json --scope user claude-exchange '{"type":"stdio","command":"<local
-   claude-exchange>","args":["mcp"]}'`. `add-json` replaces nothing, so an
-   entry of ours with another path of the program is removed first. When the
+   claude-exchange>","args":["mcp"]}'`. An entry of ours that runs another copy
+   of the program is switched to the installed one (see Another copy). When the
    Claude dir is not `~/.claude`, the CLI runs with `CLAUDE_CONFIG_DIR=<claude
    dir>` so it registers in the `.claude.json` claude-exchange reads. The CLI
    is looked up in PATH, then `~/.local/bin/claude[.exe]`. Not found → print
@@ -1575,7 +1575,8 @@ is
   the present name or the one before 1.4.0 (`cx`, `cxw`);
 - a hook whose command is that program with `hook session-start` or
   `hook session-end`;
-- an MCP entry that starts that program with the one argument `mcp`;
+- an MCP entry that starts that program with the one argument `mcp`, and one
+  with the name `claude-exchange` that starts a copy of it (see Another copy);
 - a skill whose frontmatter has one of our names and whose text names the path
   of that program;
 - a service that runs that program with `sync --quiet`, a timer with our
@@ -1589,6 +1590,41 @@ uninstall says that it left it, doctor names it. An entry `exchange` of another
 program is in nobody's way. After the new MCP entry and skill are in place,
 install takes ours under the former name (`exchange`) away. The rules of §4 use the same
 proof, so a skill or MCP server of another program is listed like any other.
+
+**Another copy** (`install/register.go`). A user can have registered the server
+by hand, with the program in a downloaded or self-built folder. The installed
+program takes the place of every other copy. An entry `claude-exchange` counts as
+such a copy (`ours.Copy`) when it is a stdio server and starts
+
+- a program with a file name of a release (`claude-exchange-<os>-<arch>`,
+  `claude-exchangew-…`, before 1.4.0 `cx-…`) or `claude-exchange[w]`, the installed
+  program and the command of the package, in any folder, with `/` or `\`, in any
+  case, with or without `.exe`, there or not, and the arguments are exactly
+  `["mcp"]`; or
+- `uvx` or `uv tool run`, also behind `cmd /c`, with `claude-exchange mcp`, a
+  version of it, `--from claude-exchange`, `--python` or options that bring in no
+  other program.
+
+Everything else stays foreign: a shell, further arguments, `cx` alone. `init`,
+`install` and `claude-exchange sync` (`install.RepairServer`, called like
+`Migrate`: not the last sync, not the MCP tool, never a hook) switch the entry and
+say from which program. Its other fields and its `env` stay. A sync does that
+only as the installed program and not with `"self_update": false`, so a host can
+keep a build of its own there; `install` switches it all the same.
+
+`.claude.json` is changed by the claude CLI alone. `add-json` replaces nothing,
+so the entry is removed and added again, and the file is read afterwards. The new
+entry is in `<state dir>/mcp-entry.json` (mode 0600, it can hold keys) meanwhile:
+when the run is stopped in between, the next sync or install registers it. When
+the CLI refuses it, the earlier entry is put back and a sync tries again after 24
+hours. Doctor names an entry that runs another copy as a problem with its fix,
+`claude-exchange install`.
+
+Doctor also warns about every further entry that starts our program, the installed
+one or a copy: under another name at user scope, and under any name in the
+`mcpServers` of a project in `.claude.json` (local scope) whose folder exists. It
+gives the `claude mcp remove` command and removes nothing, because such an entry
+can have settings of its own. It does not read the `.mcp.json` of projects.
 
 **Self-update** (`install.SelfUpdate(env) (Updated{Binary, Skill}, error)`,
 called from the session-start hook and from `sync`): when `<share>/bin/VERSION`

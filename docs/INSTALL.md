@@ -105,7 +105,8 @@ Both can run again at any time; every step checks first. A step that begins with
 - the skill: `~/.claude/skills/claude-exchange`
 - two hooks in `~/.claude/settings.json`, SessionStart and SessionEnd, after a backup as
   `settings.json.bak-exchange-YYYYMMDD`
-- the MCP server `claude-exchange` at user scope, through `claude mcp add-json`
+- the MCP server `claude-exchange` at user scope, through `claude mcp add-json`; one that you registered with another
+  copy of the program, or with uvx, is switched to the installed program and keeps its variables (`env`)
 - a systemd user timer and a user service for a last sync at shutdown, on Windows the scheduled task
   `ClaudeExchangeSync`
 

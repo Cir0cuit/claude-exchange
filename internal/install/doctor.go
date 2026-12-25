@@ -179,21 +179,7 @@ func doctor(env *core.Env, w io.Writer, run Runner, goos string) error {
 	}
 
 	// MCP registration.
-	servers, err := readServers(env.ClaudeJSON)
-	if state, current := serverState(servers, mcpName, env); current {
-		c.ok("MCP server %q registered at user scope", mcpName)
-	} else if state == foreign {
-		c.bad(fmt.Sprintf("another MCP server is registered as %q", mcpName), foreignMCPFix(env, goos))
-	} else {
-		what := fmt.Sprintf("MCP server %q is not registered at user scope with %s", mcpName, env.LocalBin)
-		if err != nil {
-			what += fmt.Sprintf(" (cannot read %s: %v)", env.ClaudeJSON, err)
-		}
-		c.bad(what, "run claude-exchange install again, or: "+manualMCPCommand(env, goos))
-	}
-	if state, _ := serverState(servers, formerMCPName, env); state == mine {
-		c.warn("the MCP server is also registered under its former name %q; run claude-exchange install again, or: %s", formerMCPName, manualMCPRemove(env, goos, formerMCPName))
-	}
+	doctorRegistration(env, c, goos)
 	if note := claudeJSONMismatch(env); note != "" {
 		c.warn("%s", note)
 	}

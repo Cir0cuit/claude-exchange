@@ -23,7 +23,7 @@ func TestForeignThingsAreLeftAlone(t *testing.T) {
 	env := te.load(t)
 	unitDir := systemdUnitDir(env)
 	foreignFiles := map[string]string{
-		te.claudeJSON: servers(`"exchange":` + mailServer + `,"claude-exchange":{"command":"/usr/bin/claude-exchange","args":["mcp"]}`),
+		te.claudeJSON: servers(`"exchange":` + mailServer + `,"claude-exchange":{"command":"/usr/bin/coins","args":["mcp"]}`),
 		filepath.Join(te.claudeDir, "skills", "exchange", "SKILL.md"):        mailSkill,
 		filepath.Join(te.claudeDir, "skills", "claude-exchange", "SKILL.md"): "---\nname: claude-exchange\n---\nTrades coins.\n",
 		filepath.Join(te.claudeDir, "skills", "claude-exchange", "coins.md"): "coins\n",

@@ -64,6 +64,16 @@ line.
 task ClaudeExchangeSync does not run claude-exchange**\
 Something else has this name. It is left alone. Rename or remove it, then run `claude-exchange install` again.
 
+**MCP server "claude-exchange" runs …, not the installed program …**\
+It was registered with another copy of the program, for example one in a download folder. Run `claude-exchange install`:
+it switches the server to the installed program and keeps the variables (`env`) of the entry. A sync does the same,
+except with `"self_update": false` in `config.json`.
+
+**claude-exchange is registered as an MCP server a second time, as …**\
+Claude Code starts the program twice and shows its tools twice, or the entry of a project takes the place of the usual
+one there. If you do not need the entry, run the `claude mcp remove` command that the message gives. Nothing removes it
+for you, because it can have settings of its own.
+
 **systemd user services are not available here**\
 There is no sync every 15 minutes on this host. The hooks still sync when a session starts and ends.
 
