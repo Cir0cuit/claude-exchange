@@ -566,6 +566,22 @@ func TestServerFullDuringTheSteps(t *testing.T) {
 	}
 }
 
+// The shell of the server does not always say why it could not write a file.
+func TestServerFullWithoutAWord(t *testing.T) {
+	s := newFakeServer(t, true)
+	one := newComputer(t, s)
+	a := one.host("fedora")
+	df := func(free string) string {
+		return `df() { echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; echo "/dev/sda1 100 100 ` + free + ` /big disk"; }
+mkdir() { case $1 in .cx-lock*) return 1 ;; esac; command mkdir "$@"; }`
+	}
+	res, err := Sync(t.Context(), a, Options{Runner: scriptRunner{s, df("0 100%")}, Mirror: mirrorOf(a)})
+	noSuccess(t, a, res, err, KindFull, "no space left")
+	res, err = Sync(t.Context(), a, Options{Runner: scriptRunner{s, df("20 80%")}, Mirror: mirrorOf(a)})
+	noSuccess(t, a, res, err, KindServer, "cannot write .cx-lock")
+	one.sync(a)
+}
+
 // One file that cannot be read, on either side, is no refused login and no file
 // that changed; with rsync the others arrive.
 func TestUnreadableFile(t *testing.T) {

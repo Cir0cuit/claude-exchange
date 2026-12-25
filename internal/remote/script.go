@@ -18,7 +18,14 @@ LC_ALL=C; export LC_ALL
 unset CDPATH
 umask 077
 say() { printf '%s\n' "$M $*"; }
-fail() { say "fail $*"; exit 3; }
+fail() {
+	# Not every shell says why a file could not be written.
+	if [ "$1" = write ] && [ -f .cx-root ]; then
+		case $(df -Pk . 2>/dev/null) in *" 0 100% "*) echo "No space left on device" >&2 ;; esac
+	fi
+	say "fail $*"
+	exit 3
+}
 say begin
 if stat -c %s / >/dev/null 2>&1; then
 	SC=-c; SF='%s %Y %a %n'; SM='%s %Y'; ST=%Y
