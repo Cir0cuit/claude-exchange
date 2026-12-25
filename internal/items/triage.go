@@ -233,6 +233,9 @@ type node struct {
 	insts []*cand // the instances it stands for now
 	parts []*cand // the parts that come with those
 	all   []*cand // every instance of the item, ones decided earlier included
+	// main are the instances with the content that is shown; the others are
+	// other versions. Memory notes have none.
+	main map[*cand]bool
 }
 
 // decIndex is the decisions file with the lookups the sorting needs.
@@ -1062,7 +1065,7 @@ func (ctx *triageCtx) judge(c *cand) {
 func (ctx *triageCtx) afterDecline(c *cand) {
 	it := &c.it
 	d := it.Decision
-	if it.Status != StatusChangedSinceDecision || d == nil || d.Decision != DecisionDeclined || seenOnly(*d) {
+	if it.Status != StatusChangedSinceDecision || d == nil || d.Decision != DecisionDeclined || d.Took != "" || seenOnly(*d) {
 		return
 	}
 	if it.Kind == KindClaudeMD || it.Kind == KindRule || it.Reason == ReasonAddsEntries {
@@ -1329,11 +1332,11 @@ func (ctx *triageCtx) better(a, b *cand) bool {
 
 // collapse folds the instances of one item into one listed item. Instances
 // with the content of the one that speaks for the item are its sources;
-// instances with other content are its other versions, which the item names
-// but does not show: a decision on the item does not cover them. Lists that
-// only gain entries are the exception: the entries of every host are shown
-// together, each once. An item is decided when every instance is; instances
-// decided earlier are left out of an item that has undecided ones.
+// instances with other content are its other versions, which are shown with
+// it as one question (versions.go). Lists that only gain entries are the
+// exception: the entries of every host are shown together, each once. An item
+// is decided when every instance is; instances decided earlier are left out
+// of an item that has undecided ones.
 func collapse(ctx *triageCtx, cands []*cand) []*node {
 	// The same text under two headings (a CLAUDE.md section) or two file
 	// names (a rule file) on two hosts is one question: the instances to
@@ -1349,6 +1352,23 @@ func collapse(ctx *triageCtx, cands []*cand) []*node {
 			sameText[key] = c
 		}
 	}
+	// A heading of which one host's text is grouped under another heading
+	// takes the other hosts' versions of it along.
+	moved := map[string]string{}
+	home := func(id string) string {
+		for moved[id] != "" {
+			id = moved[id]
+		}
+		return id
+	}
+	for _, c := range cands {
+		if textAsk(c) {
+			from, to := home(c.it.ID), home(sameText[c.it.Kind+"\x00"+c.it.Hash].it.ID)
+			if from != to {
+				moved[from] = to
+			}
+		}
+	}
 	groups := map[string][]*cand{}
 	var order []string
 	for _, c := range cands {
@@ -1357,7 +1377,7 @@ func collapse(ctx *triageCtx, cands []*cand) []*node {
 		}
 		id := c.it.ID
 		if textAsk(c) {
-			id = sameText[c.it.Kind+"\x00"+c.it.Hash].it.ID
+			id = home(id)
 		}
 		if _, ok := groups[id]; !ok {
 			order = append(order, id)
@@ -1391,7 +1411,7 @@ func (ctx *triageCtx) fold(all []*cand) *node {
 	}
 	sort.SliceStable(live, func(i, j int) bool { return ctx.better(live[i], live[j]) })
 	prim := live[0]
-	n := &node{it: prim.it, prim: prim, insts: live, all: all}
+	n := &node{it: prim.it, prim: prim, insts: live, all: all, main: map[*cand]bool{}}
 	it := &n.it
 	it.Decided = decided
 	it.Sources, it.Variants, it.Parts, it.Records = nil, nil, nil, nil
@@ -1470,6 +1490,10 @@ func (ctx *triageCtx) fold(all []*cand) *node {
 	}
 	for _, c := range live {
 		isShown := shown(c)
+		n.main[c] = isShown
+		// What would be hidden on its own is no part of a question, except
+		// next to a removal: when the item is removed here, it would be new.
+		aside := !isShown && it.Disposition == DispAsk && !prim.removed && c.it.Disposition == DispHidden
 		if isShown {
 			if !contains(it.Sources, c.host.Host) {
 				it.Sources = append(it.Sources, c.host.Host)
@@ -1482,9 +1506,19 @@ func (ctx *triageCtx) fold(all []*cand) *node {
 		} else if !(union && c.it.Reason == ReasonNothingNew) {
 			// A list of another host that has nothing to add is no
 			// "other version" worth a note.
-			it.Variants = append(it.Variants, Variant{Host: c.host.Host, Hash: c.it.Hash, Disposition: c.it.Disposition, Reason: c.it.Reason})
+			it.addVersion(c, aside)
 		}
-		it.Records = append(it.Records, Record{ID: c.recID(), Host: c.host.Host, Hash: c.it.Hash, Elems: c.elems, Variant: !isShown, Hook: c.hookKey, Removed: c.removed})
+		for _, r := range c.records() {
+			r.Variant, r.Aside = !isShown, aside
+			it.Records = append(it.Records, r)
+		}
+		for _, p := range c.parts {
+			n.parts = append(n.parts, p)
+			if isShown {
+				// The parts of another version are listed with that version.
+				it.Parts = append(it.Parts, p.asPart())
+			}
+		}
 	}
 	if union && len(joinedElems) > len(primElems) {
 		if primIsList {
@@ -1503,18 +1537,6 @@ func (ctx *triageCtx) fold(all []*cand) *node {
 		it.Why = fmt.Sprintf("adds %s to %s; nothing here is removed", entries(len(joinedElems)), prim.src.key)
 		it.Summary = Printable(it.Why)
 		it.Note = joinNotes(it.Note, strings.Join(from, ", "))
-	}
-	// Only the parts of the content that is shown are listed with the item.
-	// The parts of another version follow that version.
-	for _, c := range live {
-		isShown := shown(c)
-		for _, p := range c.parts {
-			n.parts = append(n.parts, p)
-			if isShown {
-				it.Parts = append(it.Parts, Part{ID: p.it.ID, Source: p.host.Host, Hash: p.it.Hash, Title: describe(p.it.Kind, p.src), ExistsHere: p.loc != nil})
-			}
-			it.Records = append(it.Records, Record{ID: p.recID(), Host: p.host.Host, Hash: p.it.Hash, Part: true, Variant: !isShown, Hook: p.hookKey, Removed: p.removed})
-		}
 	}
 	it.Source = it.Sources[0]
 	if prim.removed {

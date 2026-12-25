@@ -18,7 +18,8 @@ type Choice struct {
 	// whole item without the user having been asked about it. Only an id
 	// that names the same change in another kind or under another event
 	// (the setting that switches a plugin on, the same hook under a second
-	// event) decides the item it belongs to.
+	// event) decides the item it belongs to. With "@<host>" at the end, a
+	// merged item names the host whose version was brought here.
 	ID string
 	// Host, when not empty, limits the decision to that host's copy.
 	Host     string
@@ -46,7 +47,9 @@ type Recorded struct {
 	ID       string   // the listed item; for the id of a part, the item it belongs to
 	Kind     string   // its kind
 	Decision string   // merged | declined | later
-	Sources  []string // the hosts whose copies were recorded
+	Sources  []string // the hosts whose copies were recorded; merged: the ones with the version that was taken
+	Settled  []string // merged: the hosts whose other versions were settled with it
+	Unseen   []string // the hosts whose version was not shown and is still to review
 	Records  int      // lines written for it: every host, other version and part
 }
 
@@ -54,6 +57,7 @@ type Recorded struct {
 // plain words.
 type NotFound struct {
 	ID, Why string
+	Version bool // the id names one version, where a decision covers them all
 }
 
 // PartNamed is an id a DecideMany call did not record, because it names a
@@ -111,10 +115,9 @@ func (n *node) records(host string) []Record {
 			if c.host.Host != host || c.it.Kind == KindMemory && c.it.Disposition == DispHidden {
 				continue
 			}
-			own = append(own, Record{ID: c.recID(), Host: c.host.Host, Hash: c.it.Hash, Elems: c.elems, Hook: c.hookKey, Removed: c.removed})
-			for _, p := range c.parts {
-				parts = append(parts, Record{ID: p.recID(), Host: p.host.Host, Hash: p.it.Hash, Part: true, Hook: p.hookKey, Removed: p.removed})
-			}
+			recs := c.records()
+			own = append(own, recs[0])
+			parts = append(parts, recs[1:]...)
 		}
 		return append(own, parts...)
 	}
@@ -124,24 +127,33 @@ func (n *node) records(host string) []Record {
 	return pick(n.all)
 }
 
-// recordHosts lists the hosts of the item's own records, in order.
-func recordHosts(records []Record) []string {
-	var hosts []string
+// recordHosts lists the hosts of the item's own records, in order: the ones
+// the decision is about, and the ones whose version was settled because the
+// version of took was brought here.
+func recordHosts(records []Record) (hosts, settled []string, took string) {
 	for _, r := range records {
-		if !r.Part && !contains(hosts, r.Host) {
+		switch {
+		case r.Part:
+		case r.Took != "":
+			took = r.Took
+			if !contains(settled, r.Host) {
+				settled = append(settled, r.Host)
+			}
+		case !contains(hosts, r.Host):
 			hosts = append(hosts, r.Host)
 		}
 	}
-	return hosts
+	return hosts, settled, took
 }
 
 // DecideMany records a whole review in one call: one comparison with the
 // other hosts, then one locked write of the decisions file.
 //
-// Each choice records the current content of what the item showed: every
-// host that has it with that content, and the parts that come with it.
-// Another version of the item on another host is not covered (only "later"
-// records it too). An id that is no difference any more because this host
+// Each choice covers every version of the item that was shown (MarkShown),
+// on every host that has it, and the parts that come with them: declined
+// declines them all, and merged settles the ones that were not taken. A
+// version that was not shown stays a question (only "later" records it too).
+// An id that is no difference any more because this host
 // now has the same content goes to AlreadySame; an id that names nothing
 // goes to NotFound; an id that names a part of an item goes to Parts and is
 // not recorded. None of these fails the call. It fails only when a decision
@@ -217,7 +229,7 @@ func DecideMany(env *core.Env, choices []Choice, opt DecideOptions) (DecideResul
 	final := map[*node]bool{}    // memory notes that got a final decision in this call
 	touched := map[string]bool{} // hosts whose memory notes were recorded in this call
 	record := func(p *pass, n *node, recs []Record, decision, note string, only bool) {
-		if decision == DecisionMerged && slices.ContainsFunc(recs, func(r Record) bool { return r.Removed && !r.Variant }) {
+		if decision == DecisionMerged && slices.ContainsFunc(recs, func(r Record) bool { return r.Removed && r.Took == "" }) {
 			res.StillHere = append(res.StillHere, n.it.ID)
 			tried[n] = true
 			return
@@ -234,7 +246,15 @@ func DecideMany(env *core.Env, choices []Choice, opt DecideOptions) (DecideResul
 		for key, d := range ups {
 			updates[key] = d
 		}
-		res.Items = append(res.Items, Recorded{ID: n.it.ID, Kind: n.it.Kind, Decision: decision, Sources: recordHosts(written), Records: len(written)})
+		item := Recorded{ID: n.it.ID, Kind: n.it.Kind, Decision: decision, Records: len(written)}
+		var took string
+		if item.Sources, item.Settled, took = recordHosts(written); len(item.Sources) == 0 {
+			item.Sources = []string{took} // its version is the one that is here now
+		}
+		if n.it.Kind != KindMemory && decision != DecisionLater && !only {
+			item.Unseen = n.unseen(recs)
+		}
+		res.Items = append(res.Items, item)
 		if n.it.Kind == KindMemory {
 			final[n] = decision != DecisionLater
 			for _, r := range written {
@@ -242,6 +262,7 @@ func DecideMany(env *core.Env, choices []Choice, opt DecideOptions) (DecideResul
 			}
 		}
 	}
+	shown := loadShown(env)
 	valid := opt.DismissInfo || opt.MemoryRest != ""
 	for i, c := range choices {
 		if kinds[i] == "" {
@@ -252,24 +273,38 @@ func DecideMany(env *core.Env, choices []Choice, opt DecideOptions) (DecideResul
 			p = mem
 		}
 		from := "any other host"
-		sameKey := c.ID
+		sameKey, id, version := c.ID, c.ID, ""
 		if c.Host != "" {
 			from, sameKey = c.Host, c.ID+"@"+c.Host
 		}
-		n := p.find(c.ID)
+		n := p.find(id)
+		if n == nil && c.Host == "" && kinds[i] != KindMemory {
+			if base, h, ok := p.versionID(c.ID); ok {
+				n, id, version, from = p.find(base), base, h, h
+			}
+		}
+		if version != "" && c.Decision != DecisionMerged && !(n != nil && named[n]) {
+			res.NotFound = append(res.NotFound, NotFound{ID: c.ID, Version: true,
+				Why: fmt.Sprintf("%s names one version, and %s covers every version: name %s", c.ID, c.Decision, id)})
+			continue
+		}
 		if c.Decision == DecisionMerged && p.gone[sameKey] && (n == nil || n.it.Decided || n.it.Disposition != DispAsk) {
 			// Removed here too, as the user approved.
 			res.AlreadySame = append(res.AlreadySame, c.ID)
 			valid = true
 			continue
 		}
-		if n != nil && n.isPart(c.ID) && !sameChange(c.ID, n.it.ID) {
+		if n != nil && n.isPart(id) && !sameChange(id, n.it.ID) {
 			res.Parts = append(res.Parts, PartNamed{ID: c.ID, Head: n.it.ID})
 			continue
 		}
 		var recs []Record
-		if n != nil {
+		switch {
+		case n == nil:
+		case c.Host != "" || n.main == nil:
 			recs = n.records(c.Host)
+		default:
+			recs = n.answer(p, id, version, c.Decision, shown)
 		}
 		switch {
 		case n != nil && named[n]:
@@ -279,7 +314,7 @@ func DecideMany(env *core.Env, choices []Choice, opt DecideOptions) (DecideResul
 		case len(recs) > 0:
 			record(p, n, recs, c.Decision, c.Note, c.Host != "")
 			valid = true
-		case p.same[sameKey] || p.gone[sameKey]:
+		case p.same[sameKey] != "" || p.gone[sameKey]:
 			res.AlreadySame = append(res.AlreadySame, c.ID)
 			valid = true
 		default:

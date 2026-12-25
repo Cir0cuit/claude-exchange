@@ -125,10 +125,24 @@ type Item struct {
 	Records []Record
 }
 
-// Variant is the same item with other content on another host.
+// Variant is another version of an item: the same item with other content on
+// another host.
 type Variant struct {
-	Host, Hash          string
-	Disposition, Reason string
+	Host, Hash               string
+	Hosts                    []string // every host with this content; Host is the first
+	Disposition, Reason, Why string   // what the rules say about this version alone
+	// Aside marks a version that is no part of the question, because it
+	// would be hidden on its own (what this host had before it changed the
+	// item, for example). It is not shown, and only "later" records it.
+	Aside bool
+	Parts []Part // what comes with this version
+	// Diff is how it differs from the version that is shown ("-"); Files names
+	// the files of a skill that differ. Only items to review have them, and
+	// an item from Find.
+	Diff, Files string
+	Truncated   bool // Diff was shortened
+
+	c *cand
 }
 
 // Part is a difference that comes with another one and is decided with it:
@@ -144,11 +158,12 @@ type Record struct {
 	ID, Host, Hash string
 	Part           bool     // it is a part of the item, not the item itself
 	Elems          []string // adds_entries: hashes of the entries offered
-	// Variant marks another version of the item (or a part of one): content
-	// that the list, the detail and the review page did not show. A
-	// decision to bring the item here or to decline it never covers it;
-	// only "later", which decides nothing, does.
-	Variant bool
+	// Variant marks another version of the item (or a part of one). Aside
+	// marks one that is no part of the question (Variant.Aside).
+	Variant, Aside bool
+	// Took is set when another version was brought here: the host it is from.
+	// This version is settled with that choice.
+	Took string
 	// Hook is set for a hook entry: see Decision.Hook.
 	Hook string
 	// Removed marks a record about the removal of the item on Host.
@@ -181,7 +196,12 @@ type Decision struct {
 	// Only marks a decision that was made for this host's copy alone (the
 	// caller named the host). It says nothing about the item on other
 	// hosts.
-	Only     bool   `json:"only,omitempty"`
+	Only bool `json:"only,omitempty"`
+	// Took marks a version that was settled because the user chose the one
+	// of another host, which it names. Such a record says "declined" and
+	// "only": never "merged", because the host it is from would conclude
+	// that its version is the one that is here now.
+	Took     string `json:"took,omitempty"`
 	Seen     string `json:"seen,omitempty"`
 	SeenHash string `json:"seen_hash,omitempty"`
 	SeenAt   string `json:"seen_at,omitempty"`
@@ -275,6 +295,9 @@ func Diff(env *core.Env, f Filter) ([]Item, error) {
 			}
 			it := n.it
 			fillContent(&it, n.prim)
+			if it.Disposition == DispAsk {
+				fillVersions(&it, n.prim)
+			}
 			out = append(out, it)
 		}
 	}
@@ -302,6 +325,7 @@ func Find(env *core.Env, id, host string) (Item, error) {
 	if part == nil {
 		it := n.it
 		fillContent(&it, n.prim)
+		fillVersions(&it, n.prim)
 		return it, nil
 	}
 	it := part.it
@@ -403,7 +427,7 @@ func Pending(env *core.Env) (Summary, error) {
 			sum.Ask[it.Kind]++
 			sum.Total++
 			sum.Keys = append(sum.Keys, it.ID+" "+it.Hash)
-			for _, h := range it.Sources {
+			for _, h := range it.VersionHosts() {
 				hosts[h] = true
 			}
 		}
@@ -462,22 +486,25 @@ func Decide(env *core.Env, id, source, decision, note string) error {
 // decisionRecords builds what one decision on a listed item writes: one
 // line per record, the parts with a note naming the item they belong to.
 //
-// A decision covers only what was shown. Another version of the item is
-// left undecided by "merged" and "declined": it is judged again on its own.
-// "merged" is not written for a host whose list still has entries that are
-// missing here; incomplete reports that this happened.
+// A record with Took is a version that was settled because the one of
+// another host was brought here. "merged" is not written for a host whose
+// list still has entries that are missing here, and such a list is not
+// settled either; incomplete reports that this happened.
 func decisionRecords(dx *decIndex, head string, records []Record, decision, note, at string, only bool) (updates map[string]Decision, written []Record, incomplete bool) {
 	updates = map[string]Decision{}
+	merged := false
 	for _, r := range records {
-		if r.Variant && decision != DecisionLater {
-			continue
-		}
 		if decision == DecisionMerged && len(r.Elems) > 0 {
 			incomplete = true
 			continue
 		}
 		written = append(written, r)
 		d := Decision{Decision: decision, Hash: r.Hash, At: at, Note: note, Only: only, Hook: r.Hook}
+		if r.Took != "" {
+			d.Decision, d.Only, d.Took = DecisionDeclined, true, r.Took
+		} else {
+			merged = true
+		}
 		if r.Part {
 			d.Note = joinNotes(note, "part of "+head)
 		}
@@ -488,6 +515,9 @@ func decisionRecords(dx *decIndex, head string, records []Record, decision, note
 			d.Elems = mergeElems(d.Elems, r.Elems)
 		}
 		updates[r.ID+"@"+r.Host] = d
+	}
+	if incomplete && !merged {
+		return nil, nil, true // nothing was brought here yet
 	}
 	return updates, written, incomplete
 }
@@ -603,9 +633,11 @@ type pass struct {
 	nodes []*node
 	raw   int // differences before parts were attached and instances folded
 	dx    *decIndex
+	hosts []string // the hosts it compared with, sorted
 	// same holds what another host has and this host has too, with the same
-	// content: "<id>" and "<id>@<host>". Such an entry is no difference.
-	same map[string]bool
+	// content: "<id>" and "<id>@<host>" → its hash. Such an entry is no
+	// difference.
+	same map[string]string
 	// gone holds, in the same form, what both hosts had and neither has now.
 	gone map[string]bool
 	byID map[string]*node // built by find
@@ -660,10 +692,14 @@ func run(env *core.Env, wantHosts []string, memory bool) (*pass, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &pass{dx: newDecIndex(nil), same: map[string]bool{}, gone: map[string]bool{}}
+	p := &pass{dx: newDecIndex(nil), same: map[string]string{}, gone: map[string]bool{}}
 	if len(hosts) == 0 {
 		return p, nil
 	}
+	for _, h := range hosts {
+		p.hosts = append(p.hosts, h.Host)
+	}
+	sort.Strings(p.hosts)
 	decisions, err := loadDecisions(env)
 	if err != nil {
 		return nil, err
@@ -830,9 +866,9 @@ func newInventory(entries []entry) *inventory {
 func compare(kind string, h core.HostInfo, self string, entries []entry, inv *inventory, p *pass, theirs map[string]Decision, st *settling) []*cand {
 	host := h.Host
 	dx := p.dx
-	same := func(key string) {
-		id := kind + ":" + key
-		p.same[id], p.same[id+"@"+host] = true, true
+	same := func(src *entry) {
+		id := kind + ":" + src.key
+		p.same[id], p.same[id+"@"+host] = src.hash, src.hash
 	}
 	if kind == KindMemory {
 		st = nil
@@ -852,13 +888,13 @@ func compare(kind string, h core.HostInfo, self string, entries []entry, inv *in
 		}
 		if loc != nil && loc.hash == src.hash {
 			st.settle(pairKey, src.hash, loc.hash)
-			same(src.key)
+			same(src)
 			continue
 		}
 		// A CLAUDE.md section moved under another heading is the same rule.
 		if kind == KindClaudeMD && inv.hashes[src.hash] {
 			st.settle(pairKey, src.hash, src.hash)
-			same(src.key)
+			same(src)
 			continue
 		}
 		c := &cand{host: h, src: src, loc: loc}
@@ -888,7 +924,7 @@ func compare(kind string, h core.HostInfo, self string, entries []entry, inv *in
 			it.Status = StatusDiffers
 			it.LocalPath = loc.path
 			if kind == KindSkill {
-				it.Note = joinNotes(it.Note, skillFileNote(loc.files, src.files))
+				it.Note = joinNotes(it.Note, skillFileNote(loc.files, src.files, "here"))
 			}
 			// host merged this host's current version and adapted it: its
 			// copy is that adaptation, not news for this host.
@@ -962,8 +998,9 @@ func joinNotes(a, b string) string {
 	return a + "; " + b
 }
 
-// skillFileNote names the files that differ between two skill directories.
-func skillFileNote(mine, theirs map[string]string) string {
+// skillFileNote names the files that differ between two skill directories;
+// where says in which one a file is that the other lacks: "here".
+func skillFileNote(mine, theirs map[string]string, where string) string {
 	var diffs []string
 	for rel, h := range theirs {
 		if mine[rel] != h {
@@ -972,7 +1009,7 @@ func skillFileNote(mine, theirs map[string]string) string {
 	}
 	for rel := range mine {
 		if _, ok := theirs[rel]; !ok {
-			diffs = append(diffs, rel+" (only here)")
+			diffs = append(diffs, rel+" (only "+where+")")
 		}
 	}
 	if len(diffs) == 0 {
