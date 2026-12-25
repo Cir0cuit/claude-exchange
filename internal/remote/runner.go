@@ -79,7 +79,7 @@ func (ExecRunner) Run(ctx context.Context, c Command) (Output, error) {
 	cmd.Stderr = errFile
 	cmd.WaitDelay = killWait
 	prepare(cmd)
-	err = cmd.Run()
+	err = run(cmd)
 	out.Stdout = stdout.Bytes()
 	if _, serr := errFile.Seek(0, io.SeekStart); serr == nil {
 		text, _ := io.ReadAll(io.LimitReader(errFile, maxStderr))

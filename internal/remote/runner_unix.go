@@ -10,6 +10,8 @@ import (
 
 func lookProgram(name string) (string, error) { return exec.LookPath(name) }
 
+func run(cmd *exec.Cmd) error { return cmd.Run() }
+
 // prepare puts the program into a process group of its own and stops the
 // whole group, because rsync and scp start an ssh of their own.
 func prepare(cmd *exec.Cmd) {

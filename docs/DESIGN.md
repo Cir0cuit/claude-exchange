@@ -181,7 +181,6 @@ that only `CLAUDE_CONFIG_DIR` names replace one that is still there;
 gives it a new id before anything else is written. A former owner that still
 runs is refused from then on and does not take the name back.
 
-
 **Copied computers.** After a copied home folder or a cloned disk two computers
 have one state dir, so the ids prove nothing. The manifest therefore also keeps
 the `last_sync` times this install wrote into `host.json` (`written`, the last
@@ -231,22 +230,24 @@ same (§12).
 
 **Locks for every host: `.locks/`.** Two computers can write to one exchange at
 the same moment. Every writer of a shared area (`memory/ tools/ handoffs/
-inbox/`) holds `core.ShareLock(env, "bank")` meanwhile; `claude-exchange deploy`
-holds `deploy`. The lock is a file `.locks/<name>`, created with `O_EXCL`, with
-the host, the pid and the time on three lines and, since 1.4.4, a name for the
-running system on a fourth (`core.runningSystem`; Linux: boot id and pid
-namespace, Windows: machine id, computer name and boot time; hashed). Earlier
-versions read only the first three. A writer waits up to 5 s for it, then fails
-with a sentence that names the holder. The holder writes the file again every 30
-s, which gives it a new time. A lock older than 2 minutes was left behind and is
-taken over; its age is measured with a file created now on the same share, never
-with the local clock. When the fourth line names the system that runs here and
-the process is not there any more, the holder was killed, and the lock is taken
-over at once. Programs that the holder started must not go on then: on Linux
-ssh, scp and rsync end with the sync that started them. Whoever takes it over
-first creates `.locks/.<name>.break` with `O_EXCL`, so two hosts never do that
-at once. Versions before 1.4.0 do not know these locks. A host mirror has one
-writer and needs none. `.locks` and `exchange.json` are never listed as content.
+inbox/`) holds `core.ShareLock(env, "bank")` meanwhile; `claude-exchange
+deploy` holds `deploy`. The lock is a file `.locks/<name>`, created with
+`O_EXCL`, with the host, the pid and the time on three lines and, since 1.4.4,
+a name for the running system on a fourth (`core.runningSystem`; Linux: boot id
+and pid namespace, Windows: machine id, computer name and boot time; hashed).
+Earlier versions read only the first three. A writer waits up to 5 s for it,
+then fails with a sentence that names the holder. The holder writes the file
+again every 30 s, which gives it a new time. A lock older than 2 minutes was
+left behind and is taken over; its age is measured with a file created now on
+the same share, never with the local clock. When the fourth line names the
+system that runs here and the process is not there any more, the holder was
+killed, and the lock is taken over at once. Programs that the holder started
+must not go on then: ssh, scp and rsync end with the sync that started them, on
+Linux by a signal from the kernel (`Pdeathsig`), on Windows through a job
+object. Whoever takes it over first creates `.locks/.<name>.break` with
+`O_EXCL`, so two hosts never do that at once. Versions before 1.4.0 do not know
+these locks. A host mirror has one writer and needs none. `.locks` and
+`exchange.json` are never listed as content.
 
 **Settings for every host: `exchange.json`.**
 
