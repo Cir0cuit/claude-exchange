@@ -1,5 +1,10 @@
 # claude-exchange
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Cir0cuit/claude-exchange/main/docs/hero-dark.webp">
+  <img src="https://raw.githubusercontent.com/Cir0cuit/claude-exchange/main/docs/hero-light.webp" alt="claude-exchange: a laptop, a workstation and a NAS exchange their Claude Code sessions, setups and tools" width="100%">
+</picture>
+
 **Connects the Claude Code installs on all your computers and operating systems.** A session on one of them can
 search the conversations of the others, take over their setup, continue their work, and use the same memory and
 tools.
