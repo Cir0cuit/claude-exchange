@@ -274,6 +274,9 @@ func doctorServer(env *core.Env, c *checker) {
 	if n := len(last.Conflicts); n > 0 {
 		c.warn("%s on two hosts at once; the other version is in %s; the skill /claude-exchange settles that", plural(n, "file was changed", "files were changed"), env.SharePath(".conflicts"))
 	}
+	if last.Late > 0 && last.LastError == "" {
+		c.warn("%s changed during the last sync with the server; run claude-exchange sync", plural(last.Late, "file", "files"))
+	}
 	for _, n := range last.Notes {
 		c.warn("%s", n)
 	}

@@ -704,6 +704,37 @@ func programSteps(from, to Listing) (put, del []string) {
 	return append(put, binVersion), del
 }
 
+// sameBuild reports whether the server has the files of this side for its
+// version of the program. Of two builds of one version nobody can tell which is
+// newer, so none of them is sent.
+func (r *session) sameBuild(ctx context.Context, v *seen) (bool, error) {
+	here, files, err := r.localProgram()
+	if err != nil || !here.ready() || here.Bin != v.Versions.Bin {
+		return false, err
+	}
+	put, _ := programSteps(files, nil)
+	for _, p := range put {
+		if f, ok := v.Program[p]; !ok || f.Size != files[p].Size {
+			return false, nil
+		}
+	}
+	there, err := r.srv.sums(ctx, put)
+	if err != nil {
+		return false, err
+	}
+	for _, p := range put {
+		sum, err := sumFile(r.path(p))
+		if err != nil {
+			return false, fmt.Errorf("cannot read %s: %w", r.path(p), err)
+		}
+		// A server that has no program for checksums cannot tell.
+		if there[p] != "" && there[p] != sum {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 func isProgram(p string) bool { return path.Dir(p) == "bin" && p != binVersion }
 
 // syncProgram brings the newer program and skill to the other side.
@@ -767,6 +798,7 @@ func (r *session) syncProgram(ctx context.Context, v *seen) error {
 			return r.fault("server %s could not store claude-exchange %s", r.srv.target.Host, here.Bin)
 		}
 		r.res.Program, r.res.Version = "sent claude-exchange "+here.Bin, here.Bin
+		r.res.SameBuild = true
 	case ProgramFetch:
 		put, del := programSteps(v.Program, files)
 		size, want := sum(v.Program, put)

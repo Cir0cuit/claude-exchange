@@ -137,6 +137,18 @@ func TestServerSetup(t *testing.T) {
 		t.Errorf("after the deploy the server has %q:\n%s", got, doc.String())
 	}
 	doc.Reset()
+	same := filepath.Dir(serverRelease(t, "3.1.0"))
+	must(t, Deploy(one.load(t), same, &doc))
+	if strings.Contains(doc.String(), "another build") || !strings.Contains(doc.String(), "Every host updates itself") {
+		t.Errorf("the same deploy again:\n%s", doc.String())
+	}
+	doc.Reset()
+	writeFile(t, filepath.Join(same, "claude-exchange-linux-arm64"), "another build of it")
+	must(t, Deploy(one.load(t), same, &doc))
+	if !strings.Contains(doc.String(), "another build of claude-exchange 3.1.0") || strings.Contains(doc.String(), "Every host updates itself") {
+		t.Errorf("another build of the same version:\n%s", doc.String())
+	}
+	doc.Reset()
 	if err := Deploy(one.load(t), filepath.Dir(exe), &doc); err == nil || !strings.Contains(err.Error(), "server nas has claude-exchange 3.1.0") || readFile(t, filepath.Join(one.load(t).ShareRoot, "bin", "VERSION")) != "3.1.0\n" {
 		t.Errorf("deploy of an older release: %v\n%s", err, doc.String())
 	}
@@ -154,6 +166,16 @@ func TestServerSetup(t *testing.T) {
 	t.Setenv("USER", "sam")
 	two.fakeClaude(t)
 	two.serverStub(t)
+	if os.Getuid() != 0 { // root reads every folder
+		// A first sync that did not get everything ends the install, and the next
+		// install does it again: the names in use are on the server.
+		must(t, os.Chmod(filepath.Join(root, "hosts"), 0))
+		out, err = setup(t, doInstall, Options{Remote: target, exe: exe})
+		must(t, os.Chmod(filepath.Join(root, "hosts"), 0o700))
+		if err == nil || !strings.Contains(err.Error(), "cannot be read") || fileExists(filepath.Join(two.configDir, "config.json")) {
+			t.Errorf("install without the hosts: %v\n%s", err, out)
+		}
+	}
 	out, err = setup(t, doInstall, Options{Remote: target, exe: exe})
 	if err != nil {
 		t.Fatalf("install: %v\n%s", err, out)

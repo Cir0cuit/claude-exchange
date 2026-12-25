@@ -25,6 +25,9 @@ type state struct {
 	Target  string `json:"target"`
 	// Client tells this folder from other folders that sync with the server.
 	Client string `json:"client"`
+	// Unfinished is true until a sync of this folder with the server did
+	// everything for the first time.
+	Unfinished bool `json:"unfinished,omitempty"`
 	// Token is the last entry of the server's change list that this side has
 	// seen. When the server does not know it any more, the server went back
 	// in time and Files says nothing about it.
@@ -73,6 +76,9 @@ func loadState(env *core.Env) (*state, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("cannot read %s: %w", path, err)
 	}
+	if s.saved == nil {
+		s.Unfinished = true
+	}
 	if s.Files == nil {
 		s.Files = map[string][3]int64{}
 	}
@@ -104,6 +110,14 @@ func loadState(env *core.Env) (*state, error) {
 		}
 	}
 	return s, nil
+}
+
+// Unfinished reports whether the exchange at root still lacks its first whole
+// sync with the server: there was none, or it broke.
+func Unfinished(root string, t core.Target) bool {
+	var s state
+	data, err := core.ReadFile(core.RemoteStatePath(root, t))
+	return err != nil || json.Unmarshal(data, &s) != nil || s.Target != t.String() || s.Unfinished
 }
 
 // save writes the state when it changed.
@@ -181,6 +195,9 @@ type Status struct {
 	Fix       string `json:"fix,omitempty"`
 	// Waiting is how many changes of this side are not on the server yet.
 	Waiting int `json:"waiting"`
+	// Late is how many files changed during the sync, on either side, and were
+	// left to the next one.
+	Late int `json:"late,omitempty"`
 	// Conflicts are the copies in .conflicts/, relative to the share root.
 	Conflicts []string `json:"conflicts,omitempty"`
 	// Refused says why the mirror of this host is not sent, "" when it is.
@@ -277,6 +294,9 @@ func Summary(env *core.Env) string {
 		text += " Problem at the last try: " + p + "."
 	} else if s.Waiting > 0 {
 		text += " " + plural(s.Waiting, "change waits", "changes wait") + " for the next sync."
+	}
+	if s.Late > 0 && s.LastError == "" {
+		text += " " + plural(s.Late, "file", "files") + " changed during that sync; the next one looks again."
 	}
 	if s.Refused != "" {
 		text += " PROBLEM, tell the user: nothing new of this host reaches the server: " + s.Refused + "."

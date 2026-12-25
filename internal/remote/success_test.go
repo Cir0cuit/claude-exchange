@@ -1,0 +1,457 @@
+//go:build !windows
+
+package remote
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Cir0cuit/claude-exchange/internal/core"
+	"github.com/Cir0cuit/claude-exchange/internal/mirror"
+)
+
+// These tests hold the rule of DESIGN §12: a sync that reports success brought
+// everything that was planned; anything else is an error or says what waits.
+
+// cutContext ends when a test says so, with the error of a deadline or of a
+// cancel. The contexts made from it end in the same moment.
+type cutContext struct {
+	context.Context
+	done  chan struct{}
+	mu    sync.Mutex
+	err   error
+	after []func()
+}
+
+func newCut(t *testing.T) *cutContext {
+	return &cutContext{Context: t.Context(), done: make(chan struct{})}
+}
+
+func (c *cutContext) Done() <-chan struct{} { return c.done }
+
+func (c *cutContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+// AfterFunc is what package context calls to pass the end on at once.
+func (c *cutContext) AfterFunc(f func()) (stop func() bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	i := len(c.after)
+	c.after = append(c.after, f)
+	return func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		was := c.after[i] != nil
+		c.after[i] = nil
+		return was
+	}
+}
+
+func (c *cutContext) end(err error) {
+	c.mu.Lock()
+	if c.err != nil {
+		c.mu.Unlock()
+		return
+	}
+	c.err = err
+	after := c.after
+	c.after = make([]func(), len(after))
+	close(c.done)
+	c.mu.Unlock()
+	for _, f := range after {
+		if f != nil {
+			f()
+		}
+	}
+}
+
+// cutRunner ends the context at command n: "before" it, "during" it, so that it
+// ran but nobody has its answer, or "after" it, when the answer is here.
+type cutRunner struct {
+	*fakeServer
+	ctx  *cutContext
+	err  error
+	n    int
+	when string
+	made int
+}
+
+func (c *cutRunner) Run(ctx context.Context, cmd Command) (Output, error) {
+	c.made++
+	if c.made != c.n {
+		return c.fakeServer.Run(ctx, cmd)
+	}
+	if c.when != "before" {
+		out, err := c.fakeServer.Run(ctx, cmd)
+		c.ctx.end(c.err)
+		if c.when == "after" {
+			return out, err
+		}
+	}
+	c.ctx.end(c.err)
+	return Output{}, context.Cause(ctx)
+}
+
+// fullServer holds shared files, a program and two hosts, more than one batch
+// of each.
+func fullServer(t *testing.T, rsync bool) *fakeServer {
+	s := newFakeServer(t, rsync)
+	one := newComputer(t, s)
+	a, b := one.host("debian"), one.host("windows")
+	for i := range 3 {
+		write(t, one.file(fmt.Sprintf("memory/m%d.md", i)), "note", 1)
+		write(t, filepath.Join(a.ClaudeDir, "projects", "q", fmt.Sprint(i, ".jsonl")), "one\n", 1)
+	}
+	write(t, one.file("exchange.json"), "{}", 1)
+	write(t, one.file("bin/claude-exchange-linux-amd64"), "program", 1)
+	write(t, one.file("bin/VERSION"), "1.5.0", 1)
+	write(t, one.file("skill/VERSION"), "1.5.0", 1)
+	write(t, one.file("skill/claude-exchange/SKILL.md"), "skill", 1)
+	one.sync(a)
+	one.sync(b)
+	return s
+}
+
+// missing lists what one side has and the other does not.
+func missing(t *testing.T, c *computer) (out []string) {
+	here, there := tree(t, c.share), tree(t, c.srv.root)
+	for p := range there {
+		if v, ok := here[p]; !strings.HasPrefix(p, ".cx-") && (!ok || v != there[p]) {
+			out = append(out, "not here: "+p)
+		}
+	}
+	for p := range here {
+		if v, ok := there[p]; !strings.HasPrefix(p, ".cx-") && (!ok || v != here[p]) {
+			out = append(out, "not there: "+p)
+		}
+	}
+	return compact(out)
+}
+
+// A sync that is stopped at any moment never says that it is complete when it
+// is not, and the next one brings the rest.
+func TestStoppedIsNoSuccess(t *testing.T) {
+	old := batchFiles
+	batchFiles = 3
+	t.Cleanup(func() { batchFiles = old })
+	for _, rsync := range []bool{false, true} {
+		for _, join := range []bool{true, false} {
+			name := map[bool]string{true: "fetch", false: "sync"}[join] + map[bool]string{true: "-rsync", false: "-scp"}[rsync]
+			t.Run(name, func(t *testing.T) {
+				full := fullServer(t, rsync)
+				steps := stopAt(t, full, join, 0, "", nil)
+				if steps < 8 {
+					t.Fatalf("only %d steps", steps)
+				}
+				for n := 1; n <= steps; n++ {
+					for k, when := range []string{"after", "during", "before"} {
+						if n > 1 && (n+k)%3 != 0 && (rsync || testing.Short()) {
+							continue // the steps are the same with both methods
+						}
+						end := context.DeadlineExceeded
+						if n > 1 && n%4 == 0 {
+							end = context.Canceled
+						}
+						t.Run(fmt.Sprintf("%s-%d", when, n), func(t *testing.T) {
+							t.Parallel()
+							stopAt(t, full, join, n, when, end)
+						})
+					}
+				}
+			})
+		}
+	}
+}
+
+// stopAt lets another computer join a copy of the server, or sync with it for
+// the first time, and stops it at command n; 0 does not stop it. It returns how
+// many commands that took.
+func stopAt(t *testing.T, full *fakeServer, join bool, n int, when string, end error) int {
+	s := &fakeServer{t: t, root: filepath.Join(t.TempDir(), "claude-exchange"), rsync: full.rsync}
+	copyTree(t, full.root, s.root)
+	two := newComputer(t, s)
+	b := two.host("workstation")
+	write(t, two.file("memory/mine.md"), "from two", 1)
+	write(t, two.file("memory/m0.md"), "another one", 5)
+	run := func(ctx context.Context, r Runner) (Result, error) {
+		if join {
+			return Fetch(ctx, b, Options{Runner: r})
+		}
+		res, err := Sync(ctx, b, Options{Runner: r, Mirror: mirrorOf(b)})
+		if err == nil {
+			err = res.Err
+		}
+		return res, err
+	}
+	ctx := newCut(t)
+	cut := &cutRunner{fakeServer: s, ctx: ctx, err: end, n: n, when: when}
+	res, err := run(ctx, cut)
+	st, _ := ReadStatus(b)
+	left := missing(t, two)
+	switch {
+	case len(left) > 0 && (err == nil || !st.LastSuccess.IsZero() || !Unfinished(two.share, b.Remote.Target)):
+		t.Errorf("%v, result %+v, status %+v; but there is left: %q", err, res, st, left)
+	case n == 0 && (err != nil || Unfinished(two.share, b.Remote.Target)):
+		t.Errorf("not stopped: %+v, %v", res, err)
+	case err != nil && st.LastError == "":
+		t.Errorf("the status does not tell of %v", err)
+	}
+	if res, err := run(t.Context(), s); err != nil || res.Waiting != 0 || Unfinished(two.share, b.Remote.Target) {
+		t.Errorf("the next one: %+v, %v", res, err)
+	}
+	if left := missing(t, two); len(left) > 0 {
+		t.Errorf("after the next one there is left: %q", left)
+	}
+	wantFile(t, two.file("bin/VERSION"), "1.5.0")
+	wantFile(t, two.file("hosts/debian/claude/projects/q/2.jsonl"), "one\n")
+	return cut.made
+}
+
+// The time ends while the mirror run works: between two commands.
+func TestStoppedBetweenCommands(t *testing.T) {
+	for _, end := range []error{context.DeadlineExceeded, context.Canceled} {
+		s := newFakeServer(t, false)
+		one := newComputer(t, s)
+		a := one.host("fedora")
+		ctx := newCut(t)
+		res, err := Sync(ctx, a, Options{Runner: s, Mirror: func() error {
+			err := mirrorOf(a)()
+			ctx.end(end)
+			return err
+		}})
+		if err == nil && res.Err == nil {
+			t.Errorf("%v: %+v", end, res)
+		}
+		if st, _ := ReadStatus(a); st.LastError == "" || !st.LastSuccess.IsZero() || strings.Contains(strings.Join(res.Lines(), "\n"), "nothing to do") {
+			t.Errorf("%v: status %+v, report %q", end, st, res.Lines())
+		}
+		one.sync(a)
+	}
+}
+
+// A lock that is not free, there or here, is no success for a host that joins.
+func TestFetchWithALock(t *testing.T) {
+	defer func(d time.Duration) { lockWait = d }(lockWait)
+	lockWait = time.Second
+	s := fullServer(t, false)
+	two := newComputer(t, s)
+	b := two.host("workstation")
+	owner := filepath.Join(s.root, serverLock, "owner")
+	write(t, owner, "other-0123456789abcdef x\n", 0)
+	if res, err := Fetch(t.Context(), b, Options{Runner: s}); AsError(err) == nil || AsError(err).Kind != KindBusy || !Unfinished(two.share, b.Remote.Target) {
+		t.Errorf("with a lock on the server: %+v, %v", res, err)
+	}
+	wantFile(t, two.file("hosts/debian/claude/CLAUDE.md"), "rules of debian") // that lock is another one
+	if err := os.RemoveAll(filepath.Dir(owner)); err != nil {
+		t.Fatal(err)
+	}
+
+	unlock, err := core.Lock(b.StateDir, remoteLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := Fetch(t.Context(), b, Options{Runner: s}); err == nil {
+		t.Errorf("with a lock here: %+v", res)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if res, err := Sync(ctx, b, Options{Runner: s, Wait: time.Hour}); !errors.Is(err, mirror.ErrInterrupted) {
+		t.Errorf("stopped while it waits for the lock: %+v, %v", res, err)
+	}
+	unlock()
+	if res, err := Fetch(t.Context(), b, Options{Runner: s}); err != nil || Unfinished(two.share, b.Remote.Target) {
+		t.Errorf("without a lock: %+v, %v", res, err)
+	}
+	if left := missing(t, two); len(left) > 0 {
+		t.Errorf("there is left: %q", left)
+	}
+}
+
+// What cannot be read on the server is an error, not an empty server and not a
+// host that was removed.
+func TestUnreadableHostOnTheServer(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads every folder")
+	}
+	for _, shut := range []string{"hosts", "hosts/debian", "hosts/debian/.mirror-id", "hosts/debian/host.json"} {
+		t.Run(shut, func(t *testing.T) {
+			s := fullServer(t, false)
+			path := filepath.Join(s.root, shut)
+			old, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			known, fresh := newComputer(t, s), newComputer(t, s)
+			a, b := known.host("fedora"), fresh.host("workstation")
+			known.sync(a)
+			if err := os.Chmod(path, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(path, old.Mode().Perm()) })
+			if res, err := Fetch(t.Context(), b, Options{Runner: s}); err == nil || !strings.Contains(err.Error(), "cannot be read") {
+				t.Errorf("fetch: %+v, %v", res, err)
+			}
+			wantFile(t, fresh.file("memory/m0.md"), "note") // the rest goes on
+			if res, err := known.try(a); err != nil || res.Err == nil || strings.Contains(strings.Join(res.Notes, "\n"), "removed") {
+				t.Errorf("sync: %+v, %v", res, err)
+			}
+			if err := os.Chmod(path, old.Mode().Perm()); err != nil {
+				t.Fatal(err)
+			}
+			known.sync(a)
+			if _, err := Fetch(t.Context(), b, Options{Runner: s}); err != nil || len(missing(t, fresh)) > 0 {
+				t.Errorf("readable again: %v, left %q", err, missing(t, fresh))
+			}
+		})
+	}
+}
+
+// A list without its end is an error, not a short list.
+func TestListCutShort(t *testing.T) {
+	s := fullServer(t, false)
+	for _, list := range []string{"area memory", "program bin", "files"} {
+		two := newComputer(t, s)
+		b := two.host("workstation")
+		r := editRunner{s, func(line string) bool { return strings.HasSuffix(line, " "+list) }}
+		if res, err := Fetch(t.Context(), b, Options{Runner: r}); err == nil || !strings.Contains(err.Error(), "cut short") {
+			t.Errorf("%s: %+v, %v", list, res, err)
+		}
+		if _, err := Fetch(t.Context(), b, Options{Runner: s}); err != nil || len(missing(t, two)) > 0 {
+			t.Errorf("%s: the next one: %v, left %q", list, err, missing(t, two))
+		}
+	}
+}
+
+// editRunner loses the lines of an answer from the one after a line that at
+// names to the end of that list.
+type editRunner struct {
+	*fakeServer
+	at func(line string) bool
+}
+
+func (e editRunner) Run(ctx context.Context, c Command) (Output, error) {
+	out, err := e.fakeServer.Run(ctx, c)
+	var keep []string
+	lost := false
+	for _, l := range strings.SplitAfter(string(out.Stdout), "\n") {
+		if !lost {
+			keep = append(keep, l)
+		}
+		plain := strings.TrimSuffix(l, "\n")
+		lost = (lost || e.at(plain)) && !strings.Contains(plain, " end ")
+	}
+	out.Stdout = []byte(strings.Join(keep, ""))
+	return out, err
+}
+
+// Another computer changes a host between the two looks at it.
+func TestHostChangesDuringTheSync(t *testing.T) {
+	s := newFakeServer(t, false)
+	one, two := newComputer(t, s), newComputer(t, s)
+	a, b := one.host("fedora"), two.host("debian")
+	one.sync(a)
+	two.sync(b)
+	// two gets a newer state of fedora by hand, and the server a still newer
+	// one while two is about to send that.
+	id := two.file("hosts/fedora/.mirror-id")
+	line, err := os.ReadFile(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	word, gen := core.ParseMirrorID(strings.TrimSpace(string(line)))
+	write(t, id, fmt.Sprintf("%s %d\n", word, gen+1), 0)
+	first := true
+	s.hook = func(_ int, _ Command, after bool) error {
+		if after && first {
+			first = false
+			write(t, filepath.Join(s.root, "hosts/fedora/.mirror-id"), fmt.Sprintf("%s %d\n", word, gen+2), 0)
+		}
+		return nil
+	}
+	res, err := two.try(b)
+	s.hook = nil
+	if err != nil || res.Err != nil || !strings.Contains(res.Held, "changed the host fedora") {
+		t.Errorf("sync = %+v, %v", res, err)
+	}
+	if st, _ := ReadStatus(b); st.LastError == "" {
+		t.Errorf("status = %+v", st)
+	}
+	two.sync(b)
+	wantFile(t, id, fmt.Sprintf("%s %d\n", word, gen+2))
+}
+
+// A mirror without its host.json cannot be sent, and the sync says so.
+func TestMirrorWithoutHostJSON(t *testing.T) {
+	s := newFakeServer(t, false)
+	one := newComputer(t, s)
+	a := one.host("fedora")
+	write(t, one.file("hosts/other/.mirror-id"), "0123456789abcdef 3\n", 0)
+	write(t, one.file("hosts/other/claude/CLAUDE.md"), "x", 1)
+	res, err := one.try(a)
+	if err != nil || res.Err == nil || !strings.Contains(res.Err.Error(), "the host other is not sent") {
+		t.Errorf("sync = %+v, %v", res, err)
+	}
+	wantFile(t, filepath.Join(s.root, "hosts/fedora/claude/CLAUDE.md"), "rules of fedora")
+}
+
+// Files that changed during the sync are in the report and in the status.
+func TestLateFilesAreTold(t *testing.T) {
+	s := newFakeServer(t, false)
+	one, two := newComputer(t, s), newComputer(t, s)
+	a, b := one.host("fedora"), two.host("debian")
+	write(t, one.file("memory/a.md"), "a", 1)
+	one.sync(a)
+	s.hook = func(_ int, c Command, after bool) error {
+		if after && c.Name == "scp" {
+			s.hook = nil
+			write(t, two.file("memory/a.md"), "written meanwhile", 9)
+		}
+		return nil
+	}
+	res, err := Fetch(t.Context(), b, Options{Runner: s})
+	text := strings.Join(res.Lines(), "\n")
+	if err != nil || len(res.Late) != 1 || !strings.Contains(text, "1 file changed during the sync") || !Unfinished(two.share, b.Remote.Target) {
+		t.Errorf("fetch = %+v, %v\n%s", res, err, text)
+	}
+	if got := Summary(b); !strings.Contains(got, "1 file changed during that sync; the next one looks again.") {
+		t.Errorf("summary = %q", got)
+	}
+	two.sync(b)
+	if got := Summary(b); strings.Contains(got, "changed during") || Unfinished(two.share, b.Remote.Target) {
+		t.Errorf("summary = %q", got)
+	}
+}
+
+// Two builds of one version: neither is sent, and a deploy must know.
+func TestSameBuild(t *testing.T) {
+	s := fullServer(t, false)
+	one := newComputer(t, s)
+	a := one.host("fedora")
+	one.sync(a)
+	check := func(what string, want bool) {
+		t.Helper()
+		res, err := Sync(t.Context(), a, Options{Runner: s, CompareProgram: true})
+		if err != nil || res.Err != nil || res.SameBuild != want {
+			t.Errorf("%s: %+v, %v", what, res, err)
+		}
+	}
+	program := one.file("bin/claude-exchange-linux-amd64")
+	check("the same", true)
+	write(t, program, "PROGRAM", 1)
+	check("another build", false)
+	write(t, program, "a longer one", 1)
+	check("another size", false)
+	write(t, one.file("bin/VERSION"), "1.6.0", 1)
+	write(t, one.file("skill/VERSION"), "1.6.0", 1)
+	check("sent", true)
+}

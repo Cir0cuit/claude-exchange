@@ -1753,6 +1753,18 @@ dir>/remote-status.json`. Only a sync whose transfer ran to its end counts as a
 success there. One that found a lock on the server, or whose mirror run ended
 early, leaves its reason and the old time.
 
+**Success** means that everything that was planned is there, and nothing planned
+was left out. Anything else is an error, or the result says what waits: `Busy`
+(another sync of this folder has the server part), `Held` (another computer has a
+lock on the server, or changed a host there between two looks at it), `Late`
+(files that changed during the sync; the status counts them too). `Fetch` has an
+error for the first two. A sync that is stopped, or whose time is over, is an
+error also when that happens between two commands. What cannot be read on the
+server, and a list that lacks its end, is an error and never an empty plan. The
+state is `unfinished` until one sync did everything; `claude-exchange install`
+fetches again until then. A deploy counts as sent only when the server has the
+same files: of two builds of one version none is sent.
+
 **Order of a sync.** Probe; own mirror back when it is lost or older here; mirror
 run; plan; shared areas and program under the server lock; host mirrors, the own
 one first; self-update check. When the own mirror cannot be brought back, the
@@ -1880,7 +1892,8 @@ one shared folder, and two computers that take one host name from each other.
 After that nothing may be lost or come back, and only the last owner writes the
 name; `CLAUDE_EXCHANGE_MODEL_SECS` plays more of them. `sync_test.go`: whole
 syncs with real scripts, the server being a second folder, broken at every
-command. `server_unix_test.go` in `internal/install` and `sync_unix_test.go` in
+command. `success_test.go`: a sync that is stopped at every command and between
+two of them. `server_unix_test.go` in `internal/install` and `sync_unix_test.go` in
 `internal/app`: setup and sync with an ssh and scp that run on the same
 computer. `test/remote/run.sh`: real SSH servers in rootless podman containers,
 two at a time, for the tests of this package and for `test/remote/story.sh`.

@@ -112,16 +112,24 @@ func (r *session) planHosts(there map[string]Mirror) ([]HostPlan, error) {
 // syncHost carries out the plan for one host.
 func (r *session) syncHost(ctx context.Context, p HostPlan, there Mirror) error {
 	switch p.Act {
+	case HostPush:
+		return r.pushHost(ctx, p.Host)
+	case HostFetch:
+		return r.fetchHost(ctx, p.Host, false)
+	}
+	r.settle(p, there)
+	return nil
+}
+
+// settle records a plan that moves nothing.
+func (r *session) settle(p HostPlan, there Mirror) {
+	switch p.Act {
 	case HostNone:
 		here, _, _ := r.localMirror(p.Host)
 		if there.complete() && here.Gen >= there.Gen {
 			k := r.st.host(p.Host)
 			k.ID, k.Gen = there.ID, there.Gen
 		}
-	case HostPush:
-		return r.pushHost(ctx, p.Host)
-	case HostFetch:
-		return r.fetchHost(ctx, p.Host, false)
 	case HostRefuse, HostGone:
 		r.settled[p.Host] = true
 		if p.Act == HostRefuse && p.Host == r.env.Host {
@@ -131,6 +139,17 @@ func (r *session) syncHost(ctx context.Context, p HostPlan, there Mirror) error 
 			r.lasting("%s", p.Why)
 		}
 	}
+}
+
+// replanned takes over the plan of the second look at a host, which is another
+// one than that of the first. When the host now goes the other way, that is
+// left to the next sync.
+func (r *session) replanned(p HostPlan, there Mirror) error {
+	if p.Act == HostPush || p.Act == HostFetch {
+		r.held("another computer changed the host %s on the server during the sync; the next sync goes on", p.Host)
+		return nil
+	}
+	r.settle(p, there)
 	return nil
 }
 
@@ -173,8 +192,11 @@ func (r *session) pushHost(ctx context.Context, host string) (err error) {
 		}
 	}()
 	plan := r.planHost(host, v.Mirror, false)
-	if plan.Act != HostPush || info == nil {
-		return nil // another computer was faster
+	if plan.Act != HostPush {
+		return r.replanned(plan, v.Mirror) // another computer was faster
+	}
+	if info == nil {
+		return fmt.Errorf("the host %s is not sent, because %s cannot be read", host, r.path("hosts/"+host+"/host.json"))
 	}
 	r.leftOut(v.Left)
 	here, err := r.listHost(host)
@@ -303,7 +325,10 @@ func (r *session) fetchHost(ctx context.Context, host string, before bool) error
 	}
 	plan := r.planHost(host, v.Mirror, before)
 	if plan.Act != HostFetch {
-		return nil
+		if before {
+			return nil // the mirror run and the transfer after it look again
+		}
+		return r.replanned(plan, v.Mirror)
 	}
 	r.leftOut(v.Left)
 	here, err := r.listHost(host)
@@ -392,18 +417,19 @@ func (r *session) bring(ctx context.Context, host string, files []string, there 
 			full[i], want[i] = prefix+p, there[p]
 			want[i].Exec = false
 		}
-		missing := 0
+		missing, why := 0, ""
 		if r.method == core.MethodRsync {
 			for _, d := range []string{tmpDir, "hosts/" + host} {
 				if err := core.MkdirShare(r.path(d)); err != nil {
 					return err
 				}
 			}
-			_, err := r.rsync(ctx, []string{"--chmod=D755,F644", "--temp-dir=" + tmpDir}, full, total(want),
+			partial, err := r.rsync(ctx, []string{"--chmod=D755,F644", "--temp-dir=" + tmpDir}, full, total(want),
 				r.srv.place("", false), r.env.ShareRoot+"/")
 			if err != nil {
 				return err
 			}
+			why = partial
 			dirs := map[string]bool{}
 			for i, p := range full {
 				if f, ok := statFile(r.path(p)); !ok || !same(f, want[i]) {
@@ -445,6 +471,9 @@ func (r *session) bring(ctx context.Context, host string, files []string, there 
 		got += len(part) - missing
 		r.res.Fetched += len(part) - missing
 		r.progress("fetched %d of %s of the host %s", got, countFiles(len(files)), host)
+		if missing > 0 && why != "" {
+			return r.fault("%s of the host %s did not arrive (%s); the next sync goes on", countFiles(missing), host, why)
+		}
 		if missing > 0 {
 			return r.fault("%s of the host %s changed on the server while they were fetched; the next sync goes on", countFiles(missing), host)
 		}

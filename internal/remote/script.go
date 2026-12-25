@@ -42,6 +42,15 @@ lst() {
 	find . \( -name '.cx-*' -o -name '.*.tmp' -o -name "*$NL*" \) -prune -o -type f -exec stat $SC "$SF" {} $EP )
 }
 
+# shut FOLDER: it is there, but it, or what says whose mirror it is, cannot be
+# read.
+shut() {
+	[ -d "$1" ] || return 1
+	[ -r "$1" ] && [ -x "$1" ] || return 0
+	for f in "$1/.mirror-id" "$1/host.json"; do [ ! -f "$f" ] || [ -r "$f" ] || return 0; done
+	return 1
+}
+
 # odd FOLDER: what is neither a file nor a folder below it, such as links.
 odd() {
 	( cd "./$1" || exit 1

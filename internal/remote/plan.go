@@ -317,6 +317,7 @@ type Mirror struct {
 	Gen     int64
 	Info    core.HostInfo
 	HasInfo bool // host.json is there and readable
+	Shut    bool // on the server, and the folder or one of these files cannot be read
 }
 
 // complete reports whether the mirror ever arrived as a whole: host.json and

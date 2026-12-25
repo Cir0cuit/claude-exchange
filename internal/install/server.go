@@ -91,7 +91,7 @@ func (in *installer) dropServer() error {
 }
 
 // syncedWithServer reports whether the exchange at root was ever synced with
-// the server of this host.
+// the server of this host, also when that sync broke.
 func (in *installer) syncedWithServer(root string) bool {
 	return core.Exists(core.RemoteStatePath(root, in.env.Remote.Target))
 }
@@ -155,7 +155,7 @@ func (in *installer) stepExchange() {
 // fetchServer is the first sync with the server. It comes before the host name
 // is chosen, because the names in use are on the server.
 func (in *installer) fetchServer() error {
-	if !in.env.HasRemote() || in.syncedWithServer(in.env.ShareRoot) {
+	if !in.env.HasRemote() || !remote.Unfinished(in.env.ShareRoot, in.env.Remote.Target) {
 		return nil
 	}
 	if in.opts.DryRun {
@@ -306,7 +306,7 @@ func (in *installer) firstSync() {
 		}
 	}
 	in.serverLines(res)
-	if res.Err != nil && err == nil {
+	if res.Err != nil && (err == nil || errors.Is(err, mirror.ErrBusy)) {
 		in.problems = append(in.problems, "server")
 	}
 }
@@ -329,7 +329,7 @@ func sendDeploy(env *core.Env, version string, w io.Writer) bool {
 		fmt.Fprintf(w, "%-10s %s\n", "server:", fmt.Sprintf(format, args...))
 	}
 	res, err := remote.Sync(context.Background(), env, remote.Options{
-		Wait:     30 * time.Second,
+		Wait: 30 * time.Second, CompareProgram: true,
 		Progress: func(line string) { fmt.Fprintf(w, "           %s\n", line) },
 	})
 	if err != nil {
@@ -340,10 +340,12 @@ func sendDeploy(env *core.Env, version string, w io.Writer) bool {
 		step("%s", shortLine(env, l))
 	}
 	switch {
-	case res.Version == version:
+	case res.SameBuild:
 		return true
 	case res.Err != nil || res.Busy || res.Held != "":
 		step("claude-exchange %s goes there with the next sync that works", version)
+	case res.Version == version:
+		step("%s has another build of claude-exchange %s and keeps it; to send this one, give it a higher version number", env.Remote.Target.Host, version)
 	default:
 		step("%s keeps claude-exchange %s", env.Remote.Target.Host, res.Version)
 	}

@@ -189,7 +189,9 @@ type seen struct {
 	Program  Listing
 	Versions Program
 	Hosts    map[string]Mirror
-	LeftOut  []string
+	// HostsShut is true when the folder of the hosts cannot be read.
+	HostsShut bool
+	LeftOut   []string
 	// Busy names who holds the lock, when it was asked for and not free.
 	Busy string
 	// Folds is true when the file system there takes two names that differ only
@@ -261,11 +263,13 @@ for a in bin skill; do
 	say "version $a $v"
 	say "program $a"; lst "$a"; say "end $?"
 done
+shut hosts && say hostsshut
 for d in hosts/*; do
 	[ -d "$d" ] || continue
 	h=${d#hosts/}
 	case $h in *[!a-z0-9-]*) continue ;; esac
 	say "host $h"
+	shut "$d" && say shut
 	v=; [ -f "$d/.mirror-id" ] && IFS= read -r v <"$d/.mirror-id"
 	say "id $v"
 	if [ -f "$d/host.json" ]; then say json; cat "$d/host.json"; echo; say "end $?"; fi
@@ -328,9 +332,13 @@ func (s *server) look(ctx context.Context, st *state, lock bool, wait time.Durat
 	if lines, _, ok := a.block("free"); ok {
 		v.Free = freeSpace(lines)
 	}
+	_, v.HostsShut = a.find("hostsshut")
 	list := func(word, prefix string, into Listing) error {
 		lines, code, ok := a.block(word)
 		if !ok {
+			if _, begun := a.find(word); begun {
+				return s.cutShort()
+			}
 			return nil
 		}
 		bad, err := parseListing(lines, prefix, windows, into)
@@ -393,14 +401,23 @@ func (s *server) look(ctx context.Context, st *state, lock bool, wait time.Durat
 			}
 		}
 		m := Mirror{Exists: true}
+		_, m.Shut = rest.find("shut")
 		id, _ := rest.find("id")
 		m.ID, m.Gen = core.ParseMirrorID(id)
 		if lines, code, ok := rest.block("json"); ok && code == 0 {
 			m.HasInfo = json.Unmarshal([]byte(strings.Join(lines, "\n")), &m.Info) == nil
+		} else if _, begun := rest.find("json"); begun {
+			m.Shut = true
 		}
 		v.Hosts[name] = m
 	}
 	return v, nil
+}
+
+// cutShort is the error for an answer that lacks the end of a list. Taken as an
+// empty list it would look like deleted files, or like nothing to do.
+func (s *server) cutShort() error {
+	return &Error{Kind: KindServer, Target: s.target, Detail: "server " + s.target.Host + " sent a list that was cut short; the next sync looks again"}
 }
 
 // freeSpace reads the available bytes from the output of df -Pk: the number
@@ -442,6 +459,7 @@ d=hosts/$H
 [ ! -e .CX-ROOT ] || say folds
 if [ -d "$d" ]; then
 	say exists
+	shut "$d" && say shut
 	v=; [ -f "$d/.mirror-id" ] && IFS= read -r v <"$d/.mirror-id"
 	say "id $v"
 	if [ -f "$d/host.json" ]; then say json; cat "$d/host.json"; echo; say "end $?"; fi
@@ -478,15 +496,22 @@ func (s *server) lookHost(ctx context.Context, host string, lock, clear bool) (*
 	_, v.Folds = a.find("folds")
 	v.IDLine, _ = a.find("id")
 	v.Mirror.ID, v.Mirror.Gen = core.ParseMirrorID(v.IDLine)
+	_, v.Mirror.Shut = a.find("shut")
 	if lines, code, ok := a.block("json"); ok && code == 0 {
 		v.JSON = []byte(strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n")
 		v.Mirror.HasInfo = json.Unmarshal(v.JSON, &v.Mirror.Info) == nil
+	} else if _, begun := a.find("json"); begun {
+		v.Mirror.Shut = true
 	}
-	if lines, code, ok := a.block("files"); ok {
+	if lines, code, ok := a.block("files"); !ok {
+		if v.Mirror.Exists {
+			return nil, s.cutShort()
+		}
+	} else {
 		if v.Left, err = parseListing(lines, "", runtime.GOOS == "windows", v.Files); err != nil {
 			return nil, &Error{Kind: KindServer, Target: s.target, Detail: err.Error()}
 		}
-		if code != 0 {
+		if code != 0 || v.Mirror.Shut {
 			return nil, &Error{Kind: KindServer, Target: s.target,
 				Detail: fmt.Sprintf("the folder hosts/%s on server %s changed while it was read, or cannot be read", host, s.target.Host)}
 		}
