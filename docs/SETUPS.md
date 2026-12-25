@@ -12,8 +12,9 @@ How to connect your hosts, step by step. A *host* is one Claude Code install: an
 - [Later changes](#later-changes): add a host, change its name, move the exchange, leave
 
 With [uv](https://docs.astral.sh/uv/), run `uv tool install claude-exchange` on every host first. On a host that is set
-up already, also run `claude-exchange sync` once: the package replaces the earlier program, and the settings stay. Without uv,
-`claude-exchange` in the commands below stands for the program in an unpacked
+up already, also run `claude-exchange sync` once: the package replaces the earlier program, and the settings stay.
+
+Without uv, `claude-exchange` in the commands below stands for the program in an unpacked
 [release](https://github.com/Cir0cuit/claude-exchange/releases): `./claude-exchange-linux-amd64`,
 `./claude-exchange-linux-arm64` or `.\claude-exchange-windows-amd64.exe`.
 
