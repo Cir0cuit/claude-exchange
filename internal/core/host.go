@@ -3,7 +3,9 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -104,10 +106,11 @@ func WriteHostInfo(path string, h HostInfo) error {
 }
 
 // SameInstall reports whether theirs (a host.json on the share) can describe
-// the same OS install as mine. Fields empty on either side are not compared;
-// os_pretty is compared by its first word (the distribution or "Windows"),
-// so an upgrade from Fedora 44 to 45 still matches. When they differ,
-// reason names the first difference in plain words.
+// the same install as mine: one Claude folder of one user on one system. A
+// second home folder on the same computer is another install. Fields empty on
+// either side are not compared; os_pretty is compared by its first word (the
+// distribution or "Windows"), so an upgrade from Fedora 44 to 45 still matches.
+// When they differ, reason names the first difference in plain words.
 func SameInstall(theirs, mine HostInfo) (same bool, reason string) {
 	differs := func(a, b string) bool { return a != "" && b != "" && !strings.EqualFold(a, b) }
 	firstWord := func(s string) string {
@@ -126,7 +129,36 @@ func SameInstall(theirs, mine HostInfo) (same bool, reason string) {
 	case differs(theirs.Hostname, mine.Hostname):
 		return false, fmt.Sprintf("it belongs to computer %s, this is %s", theirs.Hostname, mine.Hostname)
 	}
+	system := firstNonEmpty(mine.OS, theirs.OS)
+	switch {
+	case !sameFolder(system, theirs.Home, mine.Home):
+		return false, fmt.Sprintf("its home folder is %s, the one here is %s", theirs.Home, mine.Home)
+	case !sameFolder(system, theirs.ClaudeDir, mine.ClaudeDir):
+		return false, fmt.Sprintf("its Claude folder is %s, the one here is %s", theirs.ClaudeDir, mine.ClaudeDir)
+	}
 	return true, ""
+}
+
+// sameFolder reports whether a and b, paths on system, can name one folder. On
+// Windows letter case and the kind of slash do not count. Paths that are
+// written differently can still lead to one folder, through a link for example;
+// that is looked up when they are of the system that runs here.
+func sameFolder(system, a, b string) bool {
+	if a == "" || b == "" {
+		return true
+	}
+	clean := func(p string) string {
+		p = NoControls(p) // as host.json is read
+		if system == "windows" {
+			p = strings.ReplaceAll(p, `\`, "/")
+		}
+		return path.Clean(p)
+	}
+	ca, cb := clean(a), clean(b)
+	if ca == cb || (system == "windows" && strings.EqualFold(ca, cb)) {
+		return true
+	}
+	return system == runtime.GOOS && filepath.IsAbs(a) && filepath.IsAbs(b) && sameFile(a, b)
 }
 
 // Describe names a host.json's install for messages: "Debian GNU/Linux (user

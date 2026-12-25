@@ -627,6 +627,7 @@ func TestAnswerLostThenDeleted(t *testing.T) {
 func TestTwoComputersOneName(t *testing.T) {
 	s := newFakeServer(t, false)
 	one, two := newComputer(t, s), newComputer(t, s)
+	alike(t, one, two)
 	a, b := one.host("fedora"), two.host("fedora")
 	one.sync(a)
 	write(t, filepath.Join(b.ClaudeDir, "CLAUDE.md"), "rules of the second computer", 0)
@@ -640,6 +641,25 @@ func TestTwoComputersOneName(t *testing.T) {
 	two.sync(b)
 	one.try(a)
 	wantFile(t, server, "rules of the second computer")
+}
+
+// A second home folder with the name of the first one. It is refused, and the
+// first one goes on.
+func TestSecondHomeWithOneName(t *testing.T) {
+	s := newFakeServer(t, false)
+	one, two := newComputer(t, s), newComputer(t, s)
+	a, b := one.host("fedora"), two.host("fedora")
+	one.sync(a)
+	write(t, filepath.Join(b.ClaudeDir, "CLAUDE.md"), "rules of the second home", 0)
+	res, err := two.try(b)
+	notes := strings.Join(res.Notes, "\n")
+	for _, want := range []string{a.Home, b.Home, "claude-exchange install --host NAME", "claude-exchange install --host fedora"} {
+		if err != nil || !strings.Contains(notes, want) {
+			t.Errorf("the second home gets %v, %q, want %q in it", err, notes, want)
+		}
+	}
+	one.sync(a)
+	wantFile(t, filepath.Join(s.root, "hosts/fedora/claude/CLAUDE.md"), "rules of fedora")
 }
 
 // A host got another name, and the user deletes the old folder on one side
@@ -754,6 +774,7 @@ func TestNameTakenBack(t *testing.T) {
 func TestRefusedMirrorIsNotSentByAnotherHost(t *testing.T) {
 	s := newFakeServer(t, false)
 	one, two := newComputer(t, s), newComputer(t, s)
+	alike(t, one, two)
 	a, other, b := one.host("fedora"), one.host("debian"), two.host("fedora")
 	write(t, filepath.Join(b.ClaudeDir, "CLAUDE.md"), "rules of the second computer", 0)
 	s.noNet = true
@@ -779,6 +800,7 @@ func TestRefusedMirrorIsNotSentByAnotherHost(t *testing.T) {
 func TestTakeOverInterrupted(t *testing.T) {
 	s := newFakeServer(t, false)
 	one, two := newComputer(t, s), newComputer(t, s)
+	alike(t, one, two)
 	a, b := one.host("fedora"), two.host("fedora")
 	one.sync(a)
 	two.sync(b) // it cannot tell the two apart yet

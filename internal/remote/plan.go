@@ -526,9 +526,12 @@ func PlanHost(in HostInput) HostPlan {
 		return push(false)
 	}
 	if h.HasInfo && t.HasInfo {
-		if ok, _ := core.SameInstall(t.Info, h.Info); !ok || h.ID == in.Known.ID {
-			return refuse(fmt.Sprintf("two installs use the host name %s: here %s, on the server %s; neither copy is changed; "+
-				"give one of them another name with claude-exchange install --host NAME", in.Host, h.Info.Describe(), t.Info.Describe()))
+		if ok, reason := core.SameInstall(t.Info, h.Info); !ok || h.ID == in.Known.ID {
+			if reason != "" {
+				reason = " (" + reason + ")"
+			}
+			return refuse(fmt.Sprintf("two installs use the host name %s: here %s, on the server %s%s; neither copy is changed; "+
+				"give one of them another name with claude-exchange install --host NAME", in.Host, h.Info.Describe(), t.Info.Describe(), reason))
 		}
 	}
 	// They look the same. Only the host itself knows whether both are its own.

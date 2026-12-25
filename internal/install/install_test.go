@@ -62,6 +62,12 @@ func TestHostSelection(t *testing.T) {
 				return h
 			}},
 			wantErr: "--host myhost"},
+		{name: "collision with another home folder refused", config: "myhost",
+			existing: map[string]func(core.HostInfo) core.HostInfo{"myhost": func(h core.HostInfo) core.HostInfo {
+				h.Home, h.ClaudeDir = "/home/first", "/home/first/.claude"
+				return h
+			}},
+			wantErr: "(its home folder is /home/first, the one here is "},
 		{name: "explicit flag takes over", flag: "myhost",
 			existing: map[string]func(core.HostInfo) core.HostInfo{"myhost": func(h core.HostInfo) core.HostInfo {
 				h.OS = "windows"

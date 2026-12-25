@@ -323,31 +323,36 @@ func pickHost(env *core.Env) (host, why string) {
 			return name, why
 		}
 		theirs, err := core.ReadHostInfo(filepath.Join(dir, "host.json"))
+		same, reason := core.SameInstall(theirs, mine)
 		if why == "" {
 			why = fmt.Sprintf("the name %s is taken on the exchange", name)
 			if err == nil {
 				why += fmt.Sprintf(" by %s, last sync %s", theirs.Describe(), core.FormatTime(theirs.LastSync))
 			}
+			if err == nil && !same {
+				why += "; " + reason
+			}
 		}
-		if same, _ := core.SameInstall(theirs, mine); err == nil && same && alike == "" {
+		if err == nil && same && alike == "" {
 			alike = fmt.Sprintf("; if hosts/%s is this computer from before a new installation, take it back with: claude-exchange install --host %s", name, name)
 		}
 	}
 }
 
 // checkHostCollision refuses a host name whose host.json on the share
-// describes a different install (OS, user, distribution or computer name).
+// describes a different install (core.SameInstall).
 func checkHostCollision(env *core.Env, host string) error {
 	path := filepath.Join(env.SharePath("hosts", host), "host.json")
 	theirs, err := core.ReadHostInfo(path)
 	if err != nil {
 		return nil // no such host yet, or unreadable: nothing to collide with
 	}
-	if same, _ := core.SameInstall(theirs, env.LocalHostInfo()); same || core.OwnsMirror(env.StateDir, env.HostDir(host)) {
+	same, reason := core.SameInstall(theirs, env.LocalHostInfo())
+	if same || core.OwnsMirror(env.StateDir, env.HostDir(host)) {
 		return nil
 	}
-	return fmt.Errorf("the host name %q is already used on the exchange by %s; choose another name with --host NAME, or pass --host %s to take it over",
-		host, theirs.Describe(), host)
+	return fmt.Errorf("the host name %q is already used on the exchange by %s (%s); choose another name with --host NAME, or pass --host %s to take it over",
+		host, theirs.Describe(), reason, host)
 }
 
 func (in *installer) writeConfig() error {

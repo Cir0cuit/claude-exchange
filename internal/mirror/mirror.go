@@ -124,8 +124,9 @@ type run struct {
 	// generation than the manifest.
 	behind bool
 	gen    int64 // generation on the share at the start of the run
-	// ownDir is true when hosts/<host>/host.json positively describes this
-	// install, so files there that claude-exchange does not mirror may be cleaned up.
+	// ownDir is true when hosts/<host>/host.json describes this install or the
+	// manifest proves the folder to be its own, so files there that
+	// claude-exchange does not mirror may be cleaned up.
 	ownDir  bool
 	changed bool             // something on the share was written or deleted
 	old     map[string]entry // previous manifest, empty when not trusted as ours
@@ -267,8 +268,8 @@ func (r *run) checkOwner() error {
 	}
 	theirs := *r.theirs
 	same, reason := core.SameInstall(theirs, r.env.LocalHostInfo())
-	r.ownDir = same
 	proven := r.foreign == "" && !r.fresh
+	r.ownDir = same || proven
 	if proven || r.opts.TakeOver || (same && (r.fresh || r.loaded.MirrorID == "")) {
 		return nil
 	}

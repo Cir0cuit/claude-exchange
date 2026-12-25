@@ -130,6 +130,48 @@ func TestRefusesAnotherInstallsFolder(t *testing.T) {
 	f.run(t, Options{})
 }
 
+// A second home folder on the same computer, or a first sync there without any
+// setup, does not write over the mirror of the first one. The first one goes on
+// also when its Claude folder moves, and gets its folder back without its state.
+func TestSecondHomeOnOneComputer(t *testing.T) {
+	f := newFixture(t)
+	rules := filepath.Join(f.claude, "CLAUDE.md")
+	write(t, rules, "rules")
+	f.run(t, Options{})
+	first := filepath.Join(f.root, "home")
+
+	second := filepath.Join(f.root, "second")
+	t.Setenv("CLAUDE_EXCHANGE_HOME", second)
+	t.Setenv("CLAUDE_EXCHANGE_STATE_DIR", filepath.Join(f.root, "state-two"))
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_DIR", filepath.Join(second, ".claude"))
+	write(t, filepath.Join(second, ".claude", "CLAUDE.md"), "test rules")
+	refused := func(texts ...string) {
+		t.Helper()
+		_, err := Run(f.env(t), Options{})
+		for _, want := range append(texts, "claude-exchange install --host NAME", "claude-exchange install --host "+testHost) {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("Run = %v, want %q in it", err, want)
+			}
+		}
+		if got := read(t, f.mirrored("claude/CLAUDE.md")); got != "rules" {
+			t.Errorf("the mirror holds %q", got)
+		}
+	}
+	refused(first, second)
+	os.Remove(f.mirrored(mirrorIDFile)) // of a mirror without an id
+	refused(first, second)
+	t.Setenv("CLAUDE_EXCHANGE_HOME", first)
+	refused(f.claude, filepath.Join(second, ".claude"))
+
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_DIR", f.claude)
+	f.run(t, Options{})
+	t.Setenv("CLAUDE_EXCHANGE_CLAUDE_DIR", filepath.Join(second, ".claude"))
+	f.run(t, Options{})
+	if got := read(t, f.mirrored("claude/CLAUDE.md")); got != "test rules" {
+		t.Errorf("after the Claude folder moved the mirror holds %q", got)
+	}
+}
+
 // A share restored from an older image keeps the same mirror id but an older
 // generation: the next run compares against the share and repairs it.
 func TestRestoredShareIsRepaired(t *testing.T) {

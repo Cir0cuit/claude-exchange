@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -316,6 +317,40 @@ func TestSameInstall(t *testing.T) {
 	}
 	if d := (HostInfo{OS: "linux"}).Describe(); d != "linux" {
 		t.Errorf("Describe without user and computer = %q", d)
+	}
+}
+
+// Two home folders of one user on one computer are two installs.
+func TestSameInstallComparesFolders(t *testing.T) {
+	top := t.TempDir()
+	home, link := filepath.Join(top, "home"), filepath.Join(top, "link")
+	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if os.Symlink(home, link) != nil {
+		link = home // no right to make links on Windows
+	}
+	for _, tc := range []struct {
+		name, system                 string
+		home, claude, home2, claude2 string
+		reason                       string // "" for the same install
+	}{
+		{"same", "linux", "/home/u", "/home/u/.claude", "/home/u", "/home/u/.claude", ""},
+		{"not cleaned", "linux", "/home/u/", "/home/u/../u/.claude", "/home/u", "/home//u/.claude", ""},
+		{"another home", "linux", "/home/u", "/home/u/.claude", "/dev/shm/u", "/dev/shm/u/.claude", "its home folder is /home/u, the one here is /dev/shm/u"},
+		{"another Claude folder", "linux", "/home/u", "/home/u/.claude", "/home/u", "/home/u/work", "its Claude folder is /home/u/.claude, the one here is /home/u/work"},
+		{"letter case counts", "linux", "/home/u", "", "/home/U", "", "its home folder is /home/u, the one here is /home/U"},
+		{"unknown there", "linux", "", "", "/home/u", "/home/u/.claude", ""},
+		{"unknown here", "linux", "/home/u", "/home/u/.claude", "", "", ""},
+		{"Windows, case and slashes", "windows", `C:\Users\U`, `C:\Users\U\.claude`, `c:/users/u/`, `c:\users\u\.Claude\`, ""},
+		{"Windows, another home", "windows", `C:\Users\U`, "", `D:\Users\U`, "", `its home folder is C:\Users\U, the one here is D:\Users\U`},
+		{"through a link", runtime.GOOS, link, filepath.Join(link, ".claude"), home, filepath.Join(home, ".claude"), ""},
+	} {
+		theirs := HostInfo{OS: tc.system, User: "u", Hostname: "pc", Home: tc.home, ClaudeDir: tc.claude}
+		mine := HostInfo{OS: tc.system, User: "u", Hostname: "pc", Home: tc.home2, ClaudeDir: tc.claude2}
+		if same, reason := SameInstall(theirs, mine); same != (tc.reason == "") || reason != tc.reason {
+			t.Errorf("%s: SameInstall = %v, %q", tc.name, same, reason)
+		}
 	}
 }
 

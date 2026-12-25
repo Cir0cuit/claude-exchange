@@ -590,14 +590,21 @@ check "init creates the exchange and installs the host" "$out" \
 	eval 'test $rc -eq 0 && test -f "$NEW/.cx-root" && test "$(cat "$NEW/bin/VERSION")" = e2e-3 && test -f "$NEW/INSTALL.md" &&
 	cmp -s "$NEW/bin/$NATIVE" "$PROG" && test -x "$ROOT/gamma/home/.local/share/claude-exchange/claude-exchange" && test -f "$ROOT/gamma/claude/skills/claude-exchange/SKILL.md"'
 FIRST=$(ls "$NEW/hosts")
-# A second computer that looks exactly the same (user, system, computer name)
-# does not get the entry of the first one.
+# A second home folder with the same user, system and computer name does not get
+# the entry of the first one.
 out=$(on delta "$NEW/bin/$NATIVE" install); rc=$?
 # shellcheck disable=SC2034 # used by check
 SECOND=$(find "$NEW/hosts" -mindepth 1 -maxdepth 1 ! -name "$FIRST" -printf '%f\n')
-check "a second computer joins under a free name and is told why" "$out" \
-	eval 'test $rc -eq 0 && test -n "$SECOND" && has "$out" "$SECOND (the name $FIRST is taken on the exchange by" && has "$out" "take it back with: claude-exchange install --host $FIRST)" &&
+check "a second home folder joins under a free name and is told why" "$out" \
+	eval 'test $rc -eq 0 && test -n "$SECOND" && has "$out" "$SECOND (the name $FIRST is taken on the exchange by" && has "$out" "its home folder is $ROOT/gamma/home, the one here is $ROOT/delta/home)" &&
 	grep -q "Rules of delta" "$NEW/hosts/$SECOND/claude/CLAUDE.md" && grep -q "Rules of gamma" "$NEW/hosts/$FIRST/claude/CLAUDE.md"'
+# A computer that was installed again looks the same and lost its config and state.
+mv "$ROOT/gamma/config" "$ROOT/gamma/config.away" && mv "$ROOT/gamma/state" "$ROOT/gamma/state.away"
+out=$(on gamma "$NEW/bin/$NATIVE" install --dry-run); rc=$?
+check "a computer that was installed again is told how to take its entry back" "$out" \
+	eval 'test $rc -eq 0 && has "$out" "take it back with: claude-exchange install --host $FIRST)"'
+rm -rf "$ROOT/gamma/config" "$ROOT/gamma/state"
+mv "$ROOT/gamma/config.away" "$ROOT/gamma/config" && mv "$ROOT/gamma/state.away" "$ROOT/gamma/state"
 printf '\n#next release\n' >>"$RELEASE/$NATIVE"
 echo e2e-4 >"$RELEASE/VERSION"
 DELTAPROG=$ROOT/delta/home/.local/share/claude-exchange/claude-exchange

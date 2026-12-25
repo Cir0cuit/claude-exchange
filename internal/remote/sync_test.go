@@ -101,6 +101,15 @@ type computer struct {
 	t     *testing.T
 	share string
 	srv   *fakeServer
+	home  string // the path of every home folder here while it syncs, see alike
+}
+
+// alike gives the computers the same path for the home folder.
+func alike(t *testing.T, computers ...*computer) {
+	home := filepath.Join(t.TempDir(), "alex")
+	for _, c := range computers {
+		c.home = home
+	}
 }
 
 func newFakeServer(t *testing.T, rsync bool) *fakeServer {
@@ -167,6 +176,15 @@ func (c *computer) try(env *core.Env) (Result, error) { return c.run(env, false)
 func (c *computer) take(env *core.Env) (Result, error) { return c.run(env, true) }
 
 func (c *computer) run(env *core.Env, takeOver bool) (Result, error) {
+	if c.home != "" {
+		os.Remove(c.home)
+		if err := os.Symlink(env.Home, c.home); err != nil {
+			c.t.Fatal(err)
+		}
+		here := *env
+		here.Home, here.ClaudeDir = c.home, filepath.Join(c.home, ".claude")
+		env = &here
+	}
 	return Sync(context.Background(), env, Options{Runner: c.srv, TakeOver: takeOver, Mirror: func() error {
 		_, err := mirror.Run(env, mirror.Options{TakeOver: takeOver})
 		return err

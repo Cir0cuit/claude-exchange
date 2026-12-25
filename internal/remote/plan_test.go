@@ -207,7 +207,8 @@ func TestMergeLogs(t *testing.T) {
 }
 
 func TestPlanHost(t *testing.T) {
-	me := core.HostInfo{OS: "linux", OSPretty: "Fedora", User: "alex", Hostname: "laptop"}
+	me := core.HostInfo{OS: "linux", OSPretty: "Fedora", User: "alex", Hostname: "laptop", Home: "/home/alex"}
+	second := core.HostInfo{OS: "linux", OSPretty: "Fedora", User: "alex", Hostname: "laptop", Home: "/home/second"}
 	other := core.HostInfo{OS: "linux", OSPretty: "Fedora", User: "alex", Hostname: "workstation"}
 	at := func(i core.HostInfo, h int) core.HostInfo {
 		i.LastSync = time.Date(2026, 1, 1, h, 0, 0, 0, time.UTC)
@@ -244,6 +245,8 @@ func TestPlanHost(t *testing.T) {
 		{name: "own, this folder restored and changed since", own: true, here: m("a", 10, me), there: m("a", 9, me), known: HostState{ID: "a", Gen: 3}, want: "push delete union"},
 		{name: "own, server restored from an old backup", own: true, here: m("a", 90, me), there: m("a", 3, me), want: "push delete union"},
 		{name: "own, server newer after the mirror run", own: true, here: m("a", 2, me), there: m("a", 3, me), want: ""},
+		{name: "own, another home folder has the name", own: true, here: m("b", 1, me), there: m("a", 3, second), want: "refuse"},
+		{name: "own, another home folder has the name, before the mirror run", own: true, before: true, there: m("a", 3, second), want: ""},
 		{name: "own, other id, same install", own: true, here: m("b", 1, me), there: m("a", 3, me), want: "push union"},
 		{name: "own, other id, taken over by a computer that looks the same", own: true, here: m("b", 1, me), there: m("a", 3, me), ids: []string{"b"}, want: "refuse"},
 		{name: "own, an earlier id, now described as another computer", own: true, here: m("b", 1, me), there: m("a", 3, other), ids: []string{"b", "a"}, want: "push union"},
