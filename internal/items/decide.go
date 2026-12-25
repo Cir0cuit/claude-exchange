@@ -49,7 +49,7 @@ type Recorded struct {
 	Decision string   // merged | declined | later
 	Sources  []string // the hosts whose copies were recorded; merged: the ones with the version that was taken
 	Settled  []string // merged: the hosts whose other versions were settled with it
-	Unseen   []string // the hosts whose version was not shown and is still to review
+	Unseen   []string // the hosts whose version was not shown and is not decided
 	Records  int      // lines written for it: every host, other version and part
 }
 
@@ -94,8 +94,11 @@ type DecideResult struct {
 	// StillHere are the removals that could not be recorded as merged,
 	// because this host still has the item.
 	StillHere []string
+	// Unshown are the items of which the user was not shown any version as it
+	// is now. Nothing is recorded for them.
+	Unshown []string
 	// Open are the items still to review that the call did not name. An id
-	// in Incomplete or StillHere was named and is not repeated here.
+	// in Incomplete, StillHere or Unshown was named and is not repeated here.
 	Open []string
 }
 
@@ -127,6 +130,20 @@ func (n *node) records(host string) []Record {
 	return pick(n.all)
 }
 
+// hostUnshown reports whether the copy of host, as it is now, has yet to be
+// shown to the user. Memory notes never are.
+func (n *node) hostUnshown(host string, shown map[string]string) bool {
+	if n.main == nil || !n.mustShow(shown) {
+		return false
+	}
+	for _, c := range n.all {
+		if c.host.Host == host && !c.wasShown(shown) {
+			return true
+		}
+	}
+	return false
+}
+
 // recordHosts lists the hosts of the item's own records, in order: the ones
 // the decision is about, and the ones whose version was settled because the
 // version of took was brought here.
@@ -152,9 +169,9 @@ func recordHosts(records []Record) (hosts, settled []string, took string) {
 // Each choice covers every version of the item that was shown (MarkShown),
 // on every host that has it, and the parts that come with them: declined
 // declines them all, and merged settles the ones that were not taken. A
-// version that was not shown stays a question (only "later" records it too).
-// An id that is no difference any more because this host
-// now has the same content goes to AlreadySame; an id that names nothing
+// version that was not shown is not recorded (Unseen, Unshown), except by
+// "later". An id that is no difference any more because this host now has the
+// same content goes to AlreadySame; an id that names nothing
 // goes to NotFound; an id that names a part of an item goes to Parts and is
 // not recorded. None of these fails the call. It fails only when a decision
 // or host name is not valid, or when nothing in it could be recorded.
@@ -225,7 +242,7 @@ func DecideMany(env *core.Env, choices []Choice, opt DecideOptions) (DecideResul
 	at := env.Now().UTC().Format(time.RFC3339)
 	updates := map[string]Decision{}
 	named := map[*node]bool{}
-	tried := map[*node]bool{}    // named, but not recorded as merged for every host (Incomplete, StillHere)
+	tried := map[*node]bool{}    // named, but not recorded, or not for every host (Incomplete, StillHere, Unshown)
 	final := map[*node]bool{}    // memory notes that got a final decision in this call
 	touched := map[string]bool{} // hosts whose memory notes were recorded in this call
 	record := func(p *pass, n *node, recs []Record, decision, note string, only bool) {
@@ -299,12 +316,15 @@ func DecideMany(env *core.Env, choices []Choice, opt DecideOptions) (DecideResul
 			continue
 		}
 		var recs []Record
+		unshown := false
 		switch {
 		case n == nil:
 		case c.Host != "" || n.main == nil:
-			recs = n.records(c.Host)
+			if unshown = c.Decision != DecisionLater && n.hostUnshown(c.Host, shown); !unshown {
+				recs = n.records(c.Host)
+			}
 		default:
-			recs = n.answer(p, id, version, c.Decision, shown)
+			recs, unshown = n.answer(p, id, version, c.Decision, shown)
 		}
 		switch {
 		case n != nil && named[n]:
@@ -314,6 +334,9 @@ func DecideMany(env *core.Env, choices []Choice, opt DecideOptions) (DecideResul
 		case len(recs) > 0:
 			record(p, n, recs, c.Decision, c.Note, c.Host != "")
 			valid = true
+		case unshown:
+			res.Unshown = append(res.Unshown, n.it.ID)
+			tried[n], valid = true, true
 		case p.same[sameKey] != "" || p.gone[sameKey]:
 			res.AlreadySame = append(res.AlreadySame, c.ID)
 			valid = true

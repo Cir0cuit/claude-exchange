@@ -821,10 +821,15 @@ not as something that was declined (rule Q1 does not apply).
 What was shown is kept in `<state dir>/shown.json` (`"<record id> <hash>"` →
 the last time, for 30 days), written by the list, the detail and the review
 page (`MarkShown`, best effort). A version that is not in it, because it arrived
-or changed between the question and the answer or was filtered out with
-`host`, stays a question; `DecideMany` names its hosts in `Recorded.Unseen`.
-When none of the item's versions is in it (a decision without a list before
-it), the answer covers the version that speaks for the item.
+or changed between the question and the answer, was filtered out with `host` or
+was cut off a long list, is not recorded; `DecideMany` names its hosts in
+`Recorded.Unseen`. It is judged like any other that comes after a decision: a
+text is asked, the rest is information after a no (rule Q1). When no version of
+an item to review was shown as it is now, nothing is recorded and the item is in
+`Unshown`. Only while the file is empty (the list came from an earlier version
+of claude-exchange, or there was none) does the answer cover the version that
+speaks for the item. The same holds for an item that is no question, as long as
+none of its versions was shown.
 
 ### List settings entry by entry
 
@@ -1265,7 +1270,8 @@ One item in full: diff item=<id>. Ask the user once, in groups (skill /claude-ex
 ```
 Recorded 5 items: 4 merged, 1 declined (9 records: every host and version that was shown, with their parts).
 Other versions, settled because one was brought here (1): claude_md:style of fedora.
-Another version that was not shown, still to review (1): setting:b of windows.
+Another version that was not shown is not decided (1): claude_md:paths of windows. See it with diff item=<id> host=<host>.
+Not recorded (1): claude_md:tests. The user was not shown what it is now, so it stays undecided. diff item=<id> shows it.
 Noted 2 information items as seen.
 Already the same here, nothing to record (1): claude_md:code-comments.
 Not recorded (1): setting:statusLine comes with skill:gauge and is decided with it: name skill:gauge.

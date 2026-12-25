@@ -769,7 +769,7 @@ func finish(env *core.Env, cards []*card, answers map[string]string, stdout io.W
 		if recordErr == nil {
 			// What changed between the check and the write was not recorded.
 			drop := map[string]bool{}
-			for _, id := range res.AlreadySame {
+			for _, id := range append(res.AlreadySame, res.Unshown...) {
 				drop[id] = true
 			}
 			for _, m := range res.NotFound {

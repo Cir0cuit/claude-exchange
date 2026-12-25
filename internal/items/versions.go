@@ -208,25 +208,25 @@ func (p *pass) versionID(name string) (id, host string, ok bool) {
 //
 // "later" decides nothing and covers everything. "declined" covers every
 // version that was shown. "merged" covers the version that was taken, and
-// settles the others that were shown. When nothing was noted as shown (the
-// caller never listed the items), only the version that speaks for the item
-// counts as shown.
-func (n *node) answer(p *pass, id, version, decision string, shown map[string]string) []Record {
+// settles the others that were shown. When none of them was, as they are now,
+// nothing is written and unshown is true; where mustShow does not ask for
+// that, the version that speaks for the item counts as shown.
+func (n *node) answer(p *pass, id, version, decision string, shown map[string]string) (out []Record, unshown bool) {
 	if decision == DecisionLater {
-		return n.it.Records
+		return n.it.Records, false
 	}
-	seen := func(c *cand) bool { return shown[shownKey(c.recID(), c.it.Hash)] != "" }
 	var first *cand // the first instance that was shown
 	mainSeen := false
 	for _, c := range n.insts {
-		if seen(c) {
+		if c.wasShown(shown) {
 			mainSeen = mainSeen || n.main[c]
 			if first == nil {
 				first = c
 			}
 		}
 	}
-	var out []Record
+	unshown = first == nil && n.mustShow(shown)
+	covers := func(c *cand) bool { return first == nil || c.wasShown(shown) }
 	add := func(c *cand, took string) {
 		for _, r := range c.records() {
 			r.Took = took
@@ -235,11 +235,11 @@ func (n *node) answer(p *pass, id, version, decision string, shown map[string]st
 	}
 	if decision == DecisionDeclined {
 		for _, c := range n.insts {
-			if seen(c) || first == nil && n.main[c] {
+			if !unshown && covers(c) && (first != nil || n.main[c]) {
 				add(c, "")
 			}
 		}
-		return out
+		return out, unshown
 	}
 
 	host, applied := version, false
@@ -248,6 +248,9 @@ func (n *node) answer(p *pass, id, version, decision string, shown map[string]st
 		applied = host != ""
 	} else {
 		applied = p.same[id+"@"+version] != "" || p.gone[id+"@"+version]
+	}
+	if unshown && !applied {
+		return nil, true
 	}
 	taken := map[*cand]bool{}
 	if !applied {
@@ -269,7 +272,7 @@ func (n *node) answer(p *pass, id, version, decision string, shown map[string]st
 				}
 			}
 			if len(taken) == 0 {
-				return nil
+				return nil, false
 			}
 			host = version
 		case mainSeen || first == nil:
@@ -279,21 +282,48 @@ func (n *node) answer(p *pass, id, version, decision string, shown map[string]st
 		}
 	}
 	for _, c := range n.insts {
-		if taken[c] {
+		if taken[c] && covers(c) {
 			add(c, "")
 		}
 	}
 	if len(out) == 0 {
-		for c := range taken { // decided before
-			add(c, "")
+		for c := range taken {
+			if c.decided {
+				add(c, "")
+			}
 		}
 	}
 	for _, c := range n.insts {
-		if !taken[c] && seen(c) {
+		if !taken[c] && c.wasShown(shown) {
 			add(c, host)
 		}
 	}
-	return out
+	return out, false
+}
+
+// wasShown reports whether the user was shown c with the content it has now.
+// What was decided was shown then.
+func (c *cand) wasShown(shown map[string]string) bool {
+	return c.decided || shown[shownKey(c.recID(), c.it.Hash)] != ""
+}
+
+// mustShow reports whether an answer needs a version that was shown: for an
+// item to review, unless nothing was ever noted as shown (the list came from
+// an earlier version of claude-exchange, or there was none), and for any item
+// of which some version was shown.
+func (n *node) mustShow(shown map[string]string) bool {
+	if n.it.Disposition == DispAsk && len(shown) > 0 {
+		return true
+	}
+	for key := range shown {
+		id := key[:strings.LastIndexByte(key, ' ')+1]
+		for _, c := range n.all {
+			if id == c.recID()+" " {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // takenHost names the host whose version was brought here when that shows by

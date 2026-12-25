@@ -87,6 +87,43 @@ func TestOneAnswerCoversEveryVersionShown(t *testing.T) {
 			t.Errorf("item = %+v", it)
 		}
 	})
+	t.Run("the only version changed", func(t *testing.T) {
+		const third = "# Rule X\nA third wording.\n"
+		for _, c := range []Choice{
+			{ID: ruleX, Decision: DecisionDeclined}, {ID: ruleX, Decision: DecisionMerged},
+			{ID: ruleX, Decision: DecisionDeclined, Host: "fedora"}, {ID: ruleX + "@fedora", Decision: DecisionMerged},
+		} {
+			w := newWorld(t)
+			w.mirror("fedora", "CLAUDE.md", wordingA)
+			w.show()
+			w.mirror("fedora", "CLAUDE.md", third)
+			res := w.decideMany([]Choice{c}, DecideOptions{})
+			if !reflect.DeepEqual(res.Unshown, []string{ruleX}) || res.Records != 0 || len(res.Items) != 0 || len(res.Open) != 0 {
+				t.Errorf("%+v: result = %+v", c, res)
+			}
+			w.want(ruleX, "ask text_new")
+		}
+	})
+	t.Run("the chosen version changed", func(t *testing.T) {
+		w := setup(t)
+		w.local("CLAUDE.md", wordingB)
+		w.mirror("windows", "CLAUDE.md", "# Rule X\nA third wording.\n")
+		res := merge(w, ruleX+"@windows")
+		if len(res.Items) != 1 || !reflect.DeepEqual(res.Items[0].Settled, []string{"fedora"}) || !reflect.DeepEqual(res.Items[0].Unseen, []string{"windows"}) {
+			t.Errorf("result = %+v", res)
+		}
+		if it := w.want(ruleX, "ask text_differs"); it.Source != "windows" || len(it.Versions()) != 0 {
+			t.Errorf("item = %+v", it)
+		}
+	})
+	t.Run("an item that was not on the list", func(t *testing.T) {
+		w := setup(t)
+		w.mirror("fedora", "CLAUDE.md", wordingA+"\n# Rule Y\nCame later.\n")
+		if res := w.decideMany([]Choice{{ID: "claude_md:rule-y", Decision: DecisionDeclined}}, DecideOptions{}); len(res.Unshown) != 1 || res.Records != 0 {
+			t.Errorf("result = %+v", res)
+		}
+		w.want("claude_md:rule-y", "ask text_new")
+	})
 	t.Run("merged, adapted", func(t *testing.T) {
 		w := setup(t)
 		w.local("CLAUDE.md", "# Rule X\nThe first wording, for this host.\n")

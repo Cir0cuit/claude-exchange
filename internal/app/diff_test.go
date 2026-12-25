@@ -716,7 +716,10 @@ func TestSeveralVersionsAreOneQuestion(t *testing.T) {
 	w = setup(t)
 	w.out("diff", map[string]any{"host": "laptop"})
 	wantText(t, w.out("decide", map[string]any{"item": id, "decision": "declined"}),
-		"Recorded: "+id+" from laptop → declined.\nAnother version that was not shown, still to review (1): "+id+" of windows.\n")
+		"Recorded: "+id+" from laptop → declined.\nAnother version that was not shown is not decided (1): "+id+" of windows. See it with diff item=<id> host=<host>.\n")
+	// What was not on that list at all is not recorded.
+	wantText(t, w.out("decide", map[string]any{"item": id, "decision": "declined", "host": "windows"}),
+		"Not recorded (1): "+id+". The user was not shown what it is now, so it stays undecided. diff item=<id> shows it.\n")
 	wantContains(t, w.out("diff", nil), "- "+id+" — new section \"Quiet tests\" [windows]\n")
 	out = w.out("decide", map[string]any{"declined": []any{id + "@windows"}, "dismiss_info": true})
 	wantContains(t, out, "Not recorded: "+id+"@windows names one version, and declined covers every version: name "+id+".\n")

@@ -1136,7 +1136,12 @@ func runDecide(env *core.Env, a request) (string, error) {
 		fmt.Fprintf(&b, "Other versions, settled because one was brought here (%d): %s.\n", n, items.Printable(strings.Join(settled, ", ")))
 	}
 	if n := len(unseen); n > 0 {
-		fmt.Fprintf(&b, "Another version that was not shown, still to review (%d): %s.\n", n, items.Printable(strings.Join(unseen, ", ")))
+		fmt.Fprintf(&b, "Another version that was not shown is not decided (%d): %s. See it with %s.\n",
+			n, items.Printable(strings.Join(unseen, ", ")), a.from.call("diff", "item", "<id>", "host", "<host>"))
+	}
+	if n := len(res.Unshown); n > 0 {
+		fmt.Fprintf(&b, "Not recorded (%d): %s. The user was not shown what it is now, so it stays undecided. %s shows it.\n",
+			n, items.Printable(strings.Join(res.Unshown, ", ")), a.from.call("diff", "item", "<id>"))
 	}
 	switch n := len(res.InfoNoted); {
 	case n > 0:
