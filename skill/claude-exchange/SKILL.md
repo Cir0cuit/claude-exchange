@@ -113,8 +113,10 @@ user answers once, you apply and record. Never ask one question per item.
      needs the setting gone). Recommend removing it when the reason holds
      here, else keeping it. If you find no reason, say so and recommend
      later. When the item names hosts that still have it, tell the user.
-   - "has another version": your recommendation and the user's answer are about
-     the version shown. claude-exchange lists the other one again by itself.
+   - "has another version": hosts have different versions of the item, and the
+     lines under it show how they differ. It is one question: say in your
+     sentence what the difference is, and which version you recommend for this
+     host. The answer covers every version that was shown.
    - "left for later" or "changed since": say what was decided before.
 4. Ask the user ONCE. Only a clear no is a decline. An item the user leaves
    unticked or does not answer is undecided: record it as later, never as
@@ -140,21 +142,29 @@ user answers once, you apply and record. Never ask one question per item.
        <name> here", and the last option of its question then says "Decline
        (for a removal: keep) the ones I left unticked". Alone in its
        question it has the options Remove here, Keep, Later.
+     - An item with several versions stays one option: put the host of the
+       version you recommend in its label ("<name>, from <host>"), and how the
+       others differ in its description; the user can ask for another one in
+       the free-text answer. Alone in its question it has one option Bring
+       here for each version (at most two; name the rest in the question),
+       then Decline and Later.
      - A handoff that changes configuration counts as one more kind: a
        question with one option for each thing it would do here.
    - More than that: write a notes file in the session's scratch folder,
-     `{"<id>": {"note": "<your sentence>", "suggest": "merge" | "adapt" |
-     "decline" | "later", "adapted": "<the exact adapted text, only when you
-     adapted it>"}}` (`adapt` needs the adapted text), and run `claude-exchange
-     review --notes <file>` in a shell as a background command (Linux
+     `{"<id>": {"note": "<your sentence>", "suggest": "merge" |
+     "merge@<host>" | "adapt" | "decline" | "later", "adapted": "<the exact
+     adapted text, only when you adapted it>"}}` (`adapt` needs the adapted
+     text; `merge@<host>` recommends the version of that host), and run
+     `claude-exchange review --notes <file>` in a shell as a background command (Linux
      `~/.local/share/claude-exchange/claude-exchange`, Windows
      `%LOCALAPPDATA%\claude-exchange\claude-exchange.exe`, not
      `claude-exchangew.exe`). Its first output line is the address of the
      review page, which it also opens in the browser. The page shows every item
      with the answers Merge, Decline and Later, and Adapt where you gave an
      adapted text. An item that another host removed has the answers Remove
-     here (`merge`), Keep (`decline`) and Later. What only a handoff asks
-     for is not on the page: ask about that in the one AskUserQuestion call,
+     here (`merge`), Keep (`decline`) and Later. An item with several
+     versions shows how they differ and has one Merge for each host. What only
+     a handoff asks for is not on the page: ask about that in the one AskUserQuestion call,
      after the page. Your suggestion is shown as text; nothing is selected for
      the user. An answer counts only when the user clicks it or presses "As
      recommended". The page stays open for 60 minutes. Tell the user in one
@@ -167,7 +177,8 @@ user answers once, you apply and record. Never ask one question per item.
      recorded: leave them for the next review and say so in the summary.
    - The user pastes a text that starts "Review answers for": the page
      could not send it, and this text is the user's answer. Each line is
-     `merge`, `adapt`, `decline` or `later` and an id. Stop the background
+     `merge`, `adapt`, `decline` or `later` and an id; `merge@<host>` means
+     the version of that host. Stop the background
      command if it still runs, treat merge and adapt as approved, record
      decline in `declined`, and `later` and every item the text does not
      name in `later`. For an item that another host removed, `merge` means
@@ -198,12 +209,15 @@ user answers once, you apply and record. Never ask one question per item.
    the user said no to, `later` everything else. For an item that another
    host removed, `merged` means that you removed it here too, and `declined`
    that this host keeps it. Leave out what the review page
-   already recorded. One id covers every host that has the item with the
-   content shown, and everything that comes with it (the hooks and agents of a
+   already recorded. One id covers every version of the item that was shown, on
+   every host, and everything that comes with it (the hooks and agents of a
    skill, the setting that switches a plugin on). Name the item itself, never
    one of the ids listed under "comes with": claude-exchange does not record
-   those ("Not recorded: … comes with …"). Another version on another host is
-   not covered: claude-exchange lists it again by itself. If the call answers
+   those ("Not recorded: … comes with …"). When there were several versions,
+   write the one you brought here as `<id>@<host>` in `merged` (for an adapted
+   text, the host whose version you adapted): the others are settled with it.
+   In `declined` and `later` write the plain id, which covers them all. A
+   version that was not shown is asked at the next review. If the call answers
    "Not recorded as merged for every host", entries of a list are still missing
    here: add them and record the item again, or leave it as later.
    `dismiss_info` notes the "For information" items as seen. It is a mark, not
