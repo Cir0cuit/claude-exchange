@@ -72,7 +72,8 @@ func (s *server) place(rel string, quoted bool) string {
 }
 
 // rsync runs one transfer of the listed files. partial is what rsync said
-// when it left some of them out.
+// when it left some of them out; isGone tells whether they are only not there
+// any more.
 func (r *session) rsync(ctx context.Context, args []string, files []string, bytes int64, from, to string) (partial string, err error) {
 	shell := []string{"ssh"}
 	for _, o := range r.srv.sshOptions() {
@@ -161,7 +162,8 @@ func total(files []File) (n int64) {
 
 // up brings files of this side, paths in the share root, into our staging
 // folder on the server. It returns the name of each there, "" when it is
-// another version than want by now.
+// another version than want by now or did not arrive; the reason for that is in
+// r.stuck.
 func (r *session) up(ctx context.Context, files []string, want []File) ([]string, error) {
 	names := make([]string, len(files))
 	if len(files) == 0 {
@@ -172,13 +174,13 @@ func (r *session) up(ctx context.Context, files []string, want []File) ([]string
 		if err != nil {
 			return nil, err
 		}
-		if partial != "" {
-			r.note("%s", partial)
-		}
 		for i, p := range files {
 			if f, ok := statFile(r.path(p)); ok && f.Size == want[i].Size && f.Nanos == want[i].Nanos {
 				names[i] = p
 			}
+		}
+		if partial != "" && !isGone(partial) {
+			return names, r.arrived(ctx, files, names, partial)
 		}
 		return names, nil
 	}
@@ -208,9 +210,35 @@ func (r *session) up(ctx context.Context, files []string, want []File) ([]string
 	return names, err
 }
 
+// arrived looks which files of a transfer that rsync did not finish are in our
+// staging folder on the server. An earlier sync that broke can have left
+// another version of a file there.
+func (r *session) arrived(ctx context.Context, files, names []string, why string) error {
+	in := r.srv.stage + "/in/"
+	var ask []string
+	for i, p := range files {
+		if names[i] != "" {
+			ask = append(ask, in+p)
+		}
+	}
+	there, err := r.srv.sums(ctx, ask)
+	if err != nil {
+		return err
+	}
+	for i, p := range files {
+		if names[i] == "" {
+			continue
+		}
+		if sum, err := sumFile(r.path(p)); err != nil || there[in+p] != sum {
+			names[i], r.stuck[p] = "", why
+		}
+	}
+	return nil
+}
+
 // down brings files from the server, paths in the exchange, into the staging
-// folder here. It returns where each of them is, "" when it did not come or is
-// another version than want by now.
+// folder here. It returns where each of them is, "" when it is another version
+// than want by now or did not arrive; the reason for that is in r.stuck.
 func (r *session) down(ctx context.Context, files []string, want []File) ([]string, error) {
 	paths := make([]string, len(files))
 	if len(files) == 0 {
@@ -220,14 +248,14 @@ func (r *session) down(ctx context.Context, files []string, want []File) ([]stri
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return nil, fmt.Errorf("cannot create %s: %w", dir, err)
 	}
-	at := func(i int) string { return filepath.Join(dir, strconv.Itoa(i+1)) }
+	at, why := func(i int) string { return filepath.Join(dir, strconv.Itoa(i+1)) }, ""
 	if r.method == core.MethodRsync {
 		partial, err := r.rsync(ctx, []string{"--chmod=D700,F600"}, files, total(want), r.srv.place("", false), dir+"/")
 		if err != nil {
 			return nil, err
 		}
-		if partial != "" {
-			r.note("%s", partial)
+		if !isGone(partial) {
+			why = partial
 		}
 		at = func(i int) string { return filepath.Join(dir, filepath.FromSlash(files[i])) }
 	} else {
@@ -251,6 +279,8 @@ func (r *session) down(ctx context.Context, files []string, want []File) ([]stri
 	for i := range files {
 		if f, ok := statFile(at(i)); ok && same(f, want[i]) {
 			paths[i] = at(i)
+		} else if why != "" {
+			r.stuck[files[i]] = why
 		}
 	}
 	return paths, nil

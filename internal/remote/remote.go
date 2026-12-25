@@ -125,6 +125,9 @@ type session struct {
 	lasts    []string // notes for the status
 	refused  string   // why the mirror of this host is not sent
 	problems []error  // shared files that could not be written here
+	// stuck are shared and program files that could not be brought to the other
+	// side, with the reason. A file that changed meanwhile is in Result.Late.
+	stuck map[string]string
 
 	locked  bool             // the ShareLock "remote" is ours
 	unlock  func()           // gives it back
@@ -310,7 +313,7 @@ func syncAll(ctx context.Context, env *core.Env, opts Options, joining bool) (re
 	}
 	srv.owner = env.Host + "-" + st.Client + " " + strings.TrimPrefix(srv.stage, ".cx-stage-")
 	srv.stage = ".cx-stage-" + env.Host + "-" + st.Client
-	r := &session{env: env, opts: opts, srv: srv, st: st, res: &res, joining: joining, cancel: cancel, free: -1, settled: map[string]bool{}, unsent: map[string]bool{}}
+	r := &session{env: env, opts: opts, srv: srv, st: st, res: &res, joining: joining, cancel: cancel, free: -1, settled: map[string]bool{}, unsent: map[string]bool{}, stuck: map[string]string{}}
 	defer r.unlockShare()
 
 	r.stopped = stopped

@@ -237,7 +237,7 @@ func (r *session) pushHost(ctx context.Context, host string) (err error) {
 			return err
 		}
 		if !allDone(done) {
-			return r.fault("server %s could not delete or rename files of the host %s", r.srv.target.Host, host)
+			return r.fault("server %s could not delete or rename files of the host %s%s", r.srv.target.Host, host, reason(done))
 		}
 	}
 	r.res.Removed += len(files.Delete)
@@ -310,7 +310,7 @@ func (r *session) sendPart(ctx context.Context, host string, part []string, here
 		return err
 	}
 	if !allDone(done) {
-		return r.fault("server %s could not store all files of the host %s", r.srv.target.Host, host)
+		return r.fault("server %s could not store all files of the host %s%s", r.srv.target.Host, host, reason(done))
 	}
 	return nil
 }

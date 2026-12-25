@@ -125,8 +125,9 @@ here
 
 // answer is what a script printed after its begin line.
 type answer struct {
-	lines []string // without the mark for own lines, see mine
-	mark  string
+	lines  []string // without the mark for own lines, see mine
+	mark   string
+	stderr string
 }
 
 // mine returns the text of an own line, ok is false for data.

@@ -3,6 +3,7 @@ package remote
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Cir0cuit/claude-exchange/internal/core"
@@ -95,12 +96,18 @@ func failure(t core.Target, name string, out Output) *Error {
 	text := out.Stderr
 	line := lastLine(text)
 	if name == "rsync" {
-		// rsync says what is wrong at the start, before a summary.
+		// rsync says what is wrong at the start, before a summary. That a file
+		// is gone matters less than anything else.
+		var said []string
 		for _, l := range strings.Split(text, "\n") {
-			if l = strings.TrimSpace(l); strings.HasPrefix(l, "rsync") {
-				line = oneLine(l)
-				break
+			if l = strings.TrimSpace(l); strings.HasPrefix(l, "rsync") && (len(said) == 0 || !strings.HasPrefix(l, "rsync error:")) {
+				said = append(said, l)
 			}
+		}
+		if i := slices.IndexFunc(said, func(l string) bool { return !isGone(l) }); i >= 0 {
+			line = oneLine(said[i])
+		} else if len(said) > 0 {
+			line = oneLine(said[0])
 		}
 	}
 	has := func(words ...string) bool {
@@ -116,7 +123,8 @@ func failure(t core.Target, name string, out Output) *Error {
 		e.Kind, e.Detail = KindHostKey, "CHANGED"
 	case has("Host key verification failed"):
 		e.Kind = KindHostKey
-	case has("Permission denied (", "Too many authentication failures"):
+	case strings.Contains(strings.ReplaceAll(text, "Permission denied (13)", ""), "Permission denied ("), // with (13), rsync means a file
+		has("Too many authentication failures"):
 		e.Kind, e.Detail = KindKeyRefused, line
 	case has("No space left on device", "Disk quota exceeded"):
 		e.Kind, e.Detail = KindFull, "there is no space left for the transfer"
@@ -125,6 +133,8 @@ func failure(t core.Target, name string, out Output) *Error {
 		"Operation timed out", "not responding", "lost connection", "Name or service not known"),
 		name == "ssh" && out.Code == 255:
 		e.Kind, e.Detail = KindUnreachable, line
+	case out.Code < 0:
+		e.Detail = fmt.Sprintf("%s to server %s was ended by another program or the system", name, t.Host)
 	default:
 		if line == "" {
 			line = fmt.Sprintf("exit code %d", out.Code)
@@ -132,6 +142,13 @@ func failure(t core.Target, name string, out Output) *Error {
 		e.Detail = fmt.Sprintf("%s to server %s failed: %s", name, t.Host, line)
 	}
 	return e
+}
+
+// isGone reports whether a message of rsync says that a file is not there any
+// more.
+func isGone(line string) bool {
+	return strings.Contains(line, "rsync warning: some files vanished") ||
+		(strings.Contains(line, " link_stat ") && strings.Contains(line, "No such file or directory (2)"))
 }
 
 // lastLine is the last line of the messages of a command that says something.

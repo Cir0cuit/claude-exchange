@@ -295,10 +295,25 @@ func (r *session) syncShared(ctx context.Context) (err error) {
 	if err := r.syncProgram(ctx, v); err != nil {
 		return err
 	}
+	var errs []error
 	if n := len(r.problems); n > 0 {
-		return r.fault("%s could not be written on this computer: %v", plural(n, "shared file", "shared files"), r.problems[0])
+		errs = append(errs, r.fault("%s could not be written on this computer: %v", plural(n, "shared file", "shared files"), r.problems[0]))
 	}
-	return nil
+	return joinErrors(append(errs, r.stuckErr())...)
+}
+
+// stuckErr is the error for the shared files in r.stuck.
+func (r *session) stuckErr() error {
+	names := sortedKeys(r.stuck)
+	if len(names) == 0 {
+		return nil
+	}
+	for _, p := range names {
+		if e := failure(r.srv.target, "ssh", Output{Code: 1, Stderr: r.stuck[p]}); e.Kind == KindFull {
+			return e
+		}
+	}
+	return r.fault("%s could not be synced (%s)", plural(len(names), "file", "files"), r.stuck[names[0]])
 }
 
 // change applies steps on the server and gives its change list a new entry for
@@ -372,7 +387,11 @@ func sumFile(p string) (string, error) {
 // this side, record. The losing version of a conflict is stored before
 // anything replaces it.
 func (r *session) sharedPart(ctx context.Context, part []Change) error {
-	miss := func(i int) { r.res.Late = append(r.res.Late, part[i].Path) } // it changed since the plan
+	miss := func(i int) { // it changed since the plan, or is stuck
+		if r.stuck[part[i].Path] == "" {
+			r.res.Late = append(r.res.Late, part[i].Path)
+		}
+	}
 	// Fetch.
 	staged := make([]string, len(part))
 	pick := func(use func(Change) *File) (idx []int, files []string, want []File) {
@@ -476,6 +495,9 @@ func (r *session) sharedPart(ctx context.Context, part []Change) error {
 			stored[at] = d.at
 			if i := owner[k]; !d.ok && !dead[i] {
 				dead[i] = true
+				if d.why != "" {
+					r.stuck[part[i].Path] = "server " + r.srv.target.Host + ": " + d.why
+				}
 				miss(i)
 			}
 		}
@@ -727,10 +749,13 @@ func (r *session) sameBuild(ctx context.Context, v *seen) (bool, error) {
 		if err != nil {
 			return false, fmt.Errorf("cannot read %s: %w", r.path(p), err)
 		}
-		// A server that has no program for checksums cannot tell.
-		if there[p] != "" && there[p] != sum {
+		switch {
+		case there[p] == "" && len(there) > 0:
+			return false, r.fault("%s on server %s cannot be read", p, r.srv.target.Host)
+		case there[p] != "" && there[p] != sum:
 			return false, nil
 		}
+		// A server that has no program for checksums cannot tell.
 	}
 	return true, nil
 }
@@ -775,6 +800,9 @@ func (r *session) syncProgram(ctx context.Context, v *seen) error {
 			return err
 		}
 		if slices.Contains(names, "") {
+			if err := r.stuckErr(); err != nil {
+				return err
+			}
 			return r.fault("the program on the exchange changed while it was sent; the next sync goes on")
 		}
 		var ops []op
@@ -795,7 +823,7 @@ func (r *session) syncProgram(ctx context.Context, v *seen) error {
 			return err
 		}
 		if !allDone(done) {
-			return r.fault("server %s could not store claude-exchange %s", r.srv.target.Host, here.Bin)
+			return r.fault("server %s could not store claude-exchange %s%s", r.srv.target.Host, here.Bin, reason(done))
 		}
 		r.res.Program, r.res.Version = "sent claude-exchange "+here.Bin, here.Bin
 		r.res.SameBuild = true
@@ -810,6 +838,9 @@ func (r *session) syncProgram(ctx context.Context, v *seen) error {
 			return err
 		}
 		if slices.Contains(paths, "") {
+			if err := r.stuckErr(); err != nil {
+				return err
+			}
 			return r.fault("the program on the server changed while it was fetched; the next sync goes on")
 		}
 		if err := r.ours(); err != nil {

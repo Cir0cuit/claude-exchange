@@ -451,7 +451,203 @@ func TestSameBuild(t *testing.T) {
 	check("another build", false)
 	write(t, program, "a longer one", 1)
 	check("another size", false)
+	write(t, program, "program", 1)
+	if os.Getuid() != 0 {
+		there := filepath.Join(s.root, "bin/claude-exchange-linux-amd64")
+		if err := os.Chmod(there, 0); err != nil {
+			t.Fatal(err)
+		}
+		if res, _ := Sync(t.Context(), a, Options{Runner: s, CompareProgram: true}); res.SameBuild || res.Err == nil {
+			t.Errorf("a program that cannot be read: %+v", res)
+		}
+		if err := os.Chmod(there, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	write(t, one.file("bin/VERSION"), "1.6.0", 1)
 	write(t, one.file("skill/VERSION"), "1.6.0", 1)
 	check("sent", true)
+}
+
+// chmod changes a file or folder until the test ends.
+func chmod(t *testing.T, path string, mode os.FileMode) (back func()) {
+	t.Helper()
+	old, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
+	back = func() { os.Chmod(path, old.Mode().Perm()) }
+	t.Cleanup(back)
+	return back
+}
+
+// noSuccess checks that a sync has an error with this text and that its status
+// says so too.
+func noSuccess(t *testing.T, env *core.Env, res Result, err error, kind Kind, text string) {
+	t.Helper()
+	if err != nil || AsError(res.Err) == nil || AsError(res.Err).Kind != kind || !strings.Contains(res.Err.Error(), text) || len(res.Late) != 0 {
+		t.Errorf("sync = %+v, %v; want %s with %q", res, err, kind, text)
+	}
+	if st, _ := ReadStatus(env); st.LastError == "" || !st.LastSuccess.Before(st.LastTry) {
+		t.Errorf("status = %+v", st)
+	}
+}
+
+// A folder on the server that cannot be written is no file that changed during
+// the sync. The rest goes on.
+func TestServerFolderNotWritable(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes everywhere")
+	}
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one, two := newComputer(t, s), newComputer(t, s)
+		a, b := one.host("fedora"), two.host("debian")
+		for _, f := range []string{"changed", "deleted", "both"} {
+			write(t, one.file("memory/"+f+".md"), f, 1)
+		}
+		one.sync(a)
+		two.sync(b)
+		write(t, two.file("memory/both.md"), "from two", 5)
+		two.sync(b)
+		write(t, one.file("memory/both.md"), "from one", 6)
+		write(t, one.file("memory/changed.md"), "changed since", 6)
+		write(t, one.file("memory/new.md"), "new", 6)
+		remove(t, one.file("memory/deleted.md"))
+		write(t, one.file("handoffs/h.md"), "goes on", 6)
+		back := chmod(t, filepath.Join(s.root, "memory"), 0o500)
+		res, err := one.try(a)
+		noSuccess(t, a, res, err, KindServer, "4 files could not be synced (server nas: ")
+		wantFile(t, filepath.Join(s.root, "handoffs/h.md"), "goes on")
+		if len(res.Hosts) == 0 {
+			t.Error("the host was not sent")
+		}
+		back()
+		one.sync(a)
+		if left := missing(t, one); len(left) > 0 {
+			t.Errorf("there is left: %q", left)
+		}
+	})
+}
+
+// scriptRunner puts a line before every script for the server.
+type scriptRunner struct {
+	*fakeServer
+	line string
+}
+
+func (r scriptRunner) Run(ctx context.Context, c Command) (Output, error) {
+	if c.Name == "ssh" {
+		c.Stdin = append([]byte(r.line+"\n"), c.Stdin...)
+	}
+	return r.fakeServer.Run(ctx, c)
+}
+
+// A server that gets full while it changes its files is full.
+func TestServerFullDuringTheSteps(t *testing.T) {
+	s := newFakeServer(t, false)
+	one, two := newComputer(t, s), newComputer(t, s)
+	a, b := one.host("fedora"), two.host("debian")
+	write(t, one.file("memory/m.md"), "first", 1)
+	one.sync(a)
+	two.sync(b)
+	write(t, two.file("memory/m.md"), "from two", 5)
+	two.sync(b)
+	write(t, one.file("memory/m.md"), "from one", 6)
+	full := scriptRunner{s, `cp() { echo "cp: write error: No space left on device" >&2; return 1; }`}
+	res, err := Sync(t.Context(), a, Options{Runner: full, Mirror: mirrorOf(a)})
+	noSuccess(t, a, res, err, KindFull, "no space left")
+	wantFile(t, filepath.Join(s.root, "memory/m.md"), "from two")
+	one.sync(a)
+	if left := missing(t, one); len(left) > 0 {
+		t.Errorf("there is left: %q", left)
+	}
+}
+
+// One file that cannot be read, on either side, is no refused login and no file
+// that changed; with rsync the others arrive.
+func TestUnreadableFile(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one := newComputer(t, s)
+		a := one.host("fedora")
+		one.sync(a)
+		write(t, filepath.Join(s.root, "memory/there.md"), "there", 1)
+		write(t, filepath.Join(s.root, "memory/fine.md"), "fine", 1)
+		back := chmod(t, filepath.Join(s.root, "memory/there.md"), 0)
+		res, err := one.try(a)
+		noSuccess(t, a, res, err, KindServer, "")
+		if s.rsync {
+			// scp stops at the first one.
+			wantFile(t, one.file("memory/fine.md"), "fine")
+			if !strings.Contains(res.Err.Error(), "1 file could not be synced") {
+				t.Errorf("there: %v", res.Err)
+			}
+		}
+		back()
+		one.sync(a)
+
+		// A sync that broke left an older version of the file on the server.
+		write(t, one.file("memory/here.md"), "older", 5)
+		s.hook = func(_ int, c Command, after bool) error {
+			if after && c.Name != "ssh" {
+				return errors.New("broken")
+			}
+			return nil
+		}
+		if res, err := one.try(a); err != nil || res.Err == nil {
+			t.Errorf("the broken sync = %+v, %v", res, err)
+		}
+		s.hook = nil
+		write(t, one.file("memory/here.md"), "newer", 6)
+		write(t, one.file("memory/too.md"), "too", 6)
+		back = chmod(t, one.file("memory/here.md"), 0)
+		res, err = one.try(a)
+		if s.rsync {
+			noSuccess(t, a, res, err, KindServer, "1 file could not be synced")
+			wantFile(t, filepath.Join(s.root, "memory/too.md"), "too")
+			wantGone(t, filepath.Join(s.root, "memory/here.md"))
+		}
+		back()
+		one.sync(a)
+		wantFile(t, filepath.Join(s.root, "memory/here.md"), "newer")
+	})
+}
+
+// A file that is deleted right before its transfer is no error.
+func TestFileGoneBeforeTheTransfer(t *testing.T) {
+	eachMethod(t, func(t *testing.T, s *fakeServer) {
+		one := newComputer(t, s)
+		a := one.host("fedora")
+		one.sync(a)
+		for i, root := range []string{one.share, s.root} {
+			name := fmt.Sprintf("memory/gone%d.md", i)
+			write(t, filepath.Join(root, name), "x", 5)
+			write(t, filepath.Join(root, fmt.Sprintf("memory/stays%d.md", i)), "stays", 5)
+			s.hook = func(_ int, c Command, after bool) error {
+				// Before rsync, or the script that puts files together for scp.
+				if list := string(c.Stdin); !after && (c.Name == "scp" || strings.Contains(list, name)) && !strings.Contains(list, "word \"$NEW") {
+					s.hook = nil
+					os.Remove(filepath.Join(root, name))
+				}
+				return nil
+			}
+			res, err := one.try(a)
+			if err != nil || res.Err != nil || s.hook != nil {
+				t.Errorf("%s: %+v, %v", name, res, err)
+			}
+			if late := len(res.Late) == 1 && res.Late[0] == name; !late && (i == 1 || s.rsync) {
+				t.Errorf("%s: late = %q", name, res.Late)
+			}
+			s.hook = nil
+			one.sync(a)
+			if left := missing(t, one); len(left) > 0 {
+				t.Errorf("%s: there is left: %q", name, left)
+			}
+		}
+	})
 }

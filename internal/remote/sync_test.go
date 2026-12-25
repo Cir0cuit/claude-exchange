@@ -855,7 +855,9 @@ func TestUnwritableArea(t *testing.T) {
 				write(t, one.file("memory/a.md"), "a", 1)
 				for range 2 {
 					res, err := one.try(a)
-					if err != nil || res.Err != nil {
+					// A file that waits for this folder is no success.
+					waits := where == "server" && !marked
+					if err != nil || (res.Err != nil) != waits || (waits && !strings.Contains(res.Err.Error(), "1 file could not be synced")) {
 						t.Fatalf("sync = %+v, %v", res, err)
 					}
 				}

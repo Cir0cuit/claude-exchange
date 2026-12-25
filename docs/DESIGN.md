@@ -1758,7 +1758,12 @@ was left out. Anything else is an error, or the result says what waits: `Busy`
 (another sync of this folder has the server part), `Held` (another computer has a
 lock on the server, or changed a host there between two looks at it), `Late`
 (files that changed during the sync; the status counts them too). `Fetch` has an
-error for the first two. A sync that is stopped, or whose time is over, is an
+error for the first two. A file that one side cannot read or write is an error
+and never `Late`: the script on the server tells a step that found another
+version (`no`) from one that failed (`cannot`), and a message of rsync about a
+file that is gone counts apart from its other ones. The other files go on. After
+such a message the files in the staging folder are compared by checksum, because
+a broken sync can have left older ones there. A sync that is stopped, or whose time is over, is an
 error also when that happens between two commands. What cannot be read on the
 server, and a list that lacks its end, is an error and never an empty plan. The
 state is `unfinished` until one sync did everything; `claude-exchange install`

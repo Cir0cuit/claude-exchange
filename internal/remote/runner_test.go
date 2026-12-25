@@ -79,6 +79,13 @@ func TestFailure(t *testing.T) {
 		{"dns", "ssh", "ssh: Could not resolve hostname nas: Name or service not known\n", 255, KindUnreachable, "ssh: Could not resolve hostname nas: Name or service not known"},
 		{"silent", "ssh", "", 255, KindUnreachable, ""},
 		{"full", "scp", "scp: write remote \"x\": No space left on device\n", 1, KindFull, "there is no space left for the transfer"},
+		{"killed", "ssh", "Welcome to nas\n", -1, KindServer, "ssh to server nas was ended by another program or the system"},
+		{"gone and file", "rsync", "rsync: [sender] link_stat \"/a\" failed: No such file or directory (2)\nrsync: [sender] send_files failed to open \"/b\": Permission denied (13)\nrsync error: some files could not be transferred (code 23)\n", 23,
+			KindServer, "rsync to server nas failed: rsync: [sender] send_files failed to open \"/b\": Permission denied (13)"},
+		{"no folder", "rsync", "rsync: [receiver] mkstemp \"/a\" failed: No such file or directory (2)\n", 23,
+			KindServer, "rsync to server nas failed: rsync: [receiver] mkstemp \"/a\" failed: No such file or directory (2)"},
+		{"file", "rsync", "rsync: [sender] send_files failed to open \"/a\": Permission denied (13)\nrsync error: some files could not be transferred (code 23)\n", 23,
+			KindServer, "rsync to server nas failed: rsync: [sender] send_files failed to open \"/a\": Permission denied (13)"},
 		{"rsync", "rsync", "Welcome\nrsync: [sender] link_stat \"/a\" failed: No such file or directory (2)\nrsync error: some files could not be transferred (code 23)\n", 23,
 			KindServer, "rsync to server nas failed: rsync: [sender] link_stat \"/a\" failed: No such file or directory (2)"},
 	} {
@@ -88,6 +95,21 @@ func TestFailure(t *testing.T) {
 		}
 		if e.Error() == "" || (e.Kind == KindKeyRefused && !strings.Contains(e.Fix(), "ssh -o BatchMode=yes alex@nas true")) {
 			t.Errorf("%s: %q, %q", tt.name, e.Error(), e.Fix())
+		}
+	}
+}
+
+// Only a file that the sender does not find is gone.
+func TestIsGone(t *testing.T) {
+	for line, want := range map[string]bool{
+		`rsync: [sender] link_stat "/a" failed: No such file or directory (2)`:               true,
+		`rsync warning: some files vanished before they could be transferred (code 24)`:      true,
+		`rsync: [receiver] mkstemp "/a" failed: No such file or directory (2)`:               false,
+		`rsync: [sender] send_files failed to open "/vanished.md": Permission denied (13)`:   false,
+		`rsync error: some files/attrs were not transferred (see previous errors) (code 23)`: false,
+	} {
+		if isGone(line) != want {
+			t.Errorf("isGone(%q) = %v", line, !want)
 		}
 	}
 }

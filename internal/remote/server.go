@@ -91,12 +91,12 @@ func (s *server) call(ctx context.Context, body string, vals ...value) (answer, 
 	a := answer{mark: mark}
 	_, text, begun := bytes.Cut(out.Stdout, []byte(mark+" begin\n"))
 	if !begun {
-		if out.Code == 0 || (out.Code != 255 && out.Stderr == "") {
+		if out.Code == 0 || (out.Code > 0 && out.Code != 255 && out.Stderr == "") {
 			return a, &Error{Kind: KindServer, Target: s.target, Detail: "server " + s.target.Host + " did not run the command of claude-exchange; its login must allow the program sh"}
 		}
 		return a, failure(s.target, "ssh", out)
 	}
-	a.lines = strings.Split(strings.TrimSuffix(string(text), "\n"), "\n")
+	a.lines, a.stderr = strings.Split(strings.TrimSuffix(string(text), "\n"), "\n"), out.Stderr
 	if why, failed := a.find("fail"); failed {
 		return a, s.refusal(why, out.Stderr)
 	}
@@ -536,6 +536,9 @@ var anyFile = &File{Size: -1}
 type opDone struct {
 	ok bool
 	at File
+	// why is what the server said when it could not do the step, "" when another
+	// version was there.
+	why string
 }
 
 const opsBody = `
@@ -546,30 +549,33 @@ is() { # is PATH SIZE TIME: the file is the one the plan was made from
 	[ -f "$1" ] || return 1
 	[ "$2 $3" = "$(stat $SC "$SM" "$1")" ]
 }
+# step returns 1 when another version is there, 2 when it cannot be done.
 step() {
 	at=
 	case $op in
 	save) # a put of the same file is only done when this worked
 		bad=$p; at=$a
 		is "$p" "$es" "$em" && [ -f "$p" ] || return 1
-		parent "$a" && cp -p "$p" ".cx-tmp/$X" && mv -f ".cx-tmp/$X" "$a" && bad= ;;
+		parent "$a" && cp -p "$p" ".cx-tmp/$X" && mv -f ".cx-tmp/$X" "$a" && bad= || return 2 ;;
 	trash)
 		is "$p" "$es" "$em" || return 1
 		[ -e "$a" ] && a=$a.$X
-		parent "$a" && mv "$p" "$a" && prune "$p" ;;
+		parent "$a" && mv "$p" "$a" && prune "$p" || return 2 ;;
 	del)
-		[ ! -d "$p" ] && rm -f "$p" && prune "$p" ;;
+		[ ! -d "$p" ] || return 1
+		rm -f "$p" && prune "$p" || return 2 ;;
 	aside)
-		[ -e "$a" ] || mv "$p" "$a" ;;
+		[ -e "$a" ] || mv "$p" "$a" || return 2 ;;
 	put|putx)
 		at=$p
 		[ "$p" != "$bad" ] || return 1
 		# Folders without a file in them are not listed; they are in the way
 		# of a file only here.
 		[ ! -d "$p" ] || find "./$p" -depth -type d -exec rmdir {} \; 2>/dev/null
-		is "$p" "$es" "$em" && [ -f "$STG/in/$a" ] || return 1
+		is "$p" "$es" "$em" || return 1
+		[ -f "$STG/in/$a" ] || { echo "$p did not arrive" >&2; return 2; }
 		if [ $op = putx ]; then chmod 700 "$STG/in/$a"; else chmod 600 "$STG/in/$a"; fi
-		parent "$p" && mv -f "$STG/in/$a" "$p" ;;
+		parent "$p" && mv -f "$STG/in/$a" "$p" || return 2 ;;
 	*) return 1 ;;
 	esac
 }
@@ -577,12 +583,16 @@ mkdir -p .cx-tmp || fail write .cx-tmp
 bad=
 left=
 n=0
+exec 3>&2
 while IFS=$T read -r op es em a p; do
 	n=$((n + 1))
-	if step; then
+	step
+	c=$?
+	if [ $c = 0 ]; then
 		if [ -n "$at" ]; then say "ok $n $(stat $SC "$SM" "$at")"; else say "ok $n"; fi
 	else
-		say "no $n"
+		# The first reason is enough and stays the last message.
+		if [ $c = 1 ]; then say "no $n"; else say "cannot $n"; exec 2>/dev/null; fi
 		left=-part
 		[ -z "$MUST" ] || break
 	fi
@@ -593,6 +603,7 @@ done <<'CX-END-OF-LIST'
 // every host later whether the server still is where they left it. It says
 // when a step was left out.
 const afterOps = `CX-END-OF-LIST
+exec 2>&3 3>&-
 if [ -n "$NEW" ]; then
 	word "$NEW$left"
 	for a in $TOUCHED; do add "$a" .cx-area "$NEW" 2>/dev/null && say "mark $a"; done
@@ -650,11 +661,17 @@ func (s *server) apply(ctx context.Context, lock string, ops []op, change string
 	for _, l := range a.lines {
 		t, _ := a.mine(l)
 		f := strings.Fields(t)
-		if len(f) < 2 || f[0] != "ok" {
+		if len(f) < 2 || (f[0] != "ok" && f[0] != "cannot") {
 			continue
 		}
 		i, err := strconv.Atoi(f[1])
 		if err != nil || i < 1 || i > len(done) {
+			continue
+		}
+		if f[0] == "cannot" {
+			if done[i-1].why = lastLine(a.stderr); done[i-1].why == "" {
+				done[i-1].why = "it gave no reason"
+			}
 			continue
 		}
 		d := opDone{ok: true}
@@ -673,6 +690,17 @@ const partWord = "-part"
 
 func allDone(done []opDone) bool {
 	return !slices.ContainsFunc(done, func(d opDone) bool { return !d.ok })
+}
+
+// reason is why the server could not do the first step that it could not do, as
+// the end of a sentence.
+func reason(done []opDone) string {
+	for _, d := range done {
+		if d.why != "" {
+			return ": " + d.why
+		}
+	}
+	return ""
 }
 
 const gatherBody = `
