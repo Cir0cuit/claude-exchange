@@ -183,13 +183,34 @@ can still run in a session that was open during the update, and when nothing
 changed it writes only a new `last_sync`. So a `last_sync` alone, with the
 generation of the manifest and a `cx_version` before 1.4.0, is accepted too.
 
-**A mirror that stands still.** Most runs are in the background, where nobody
-sees an error. `<state dir>/sync-error.json` holds the host, the time of the
-first run that failed and the last error, until a run works. `mirror.Problem`
-makes one sentence of it for `claude-exchange doctor` (a problem), `status` and
-the start of every session. A run that was interrupted, that found another one
-at work or that found no exchange neither writes nor removes it. When only the
-mirror on the server is refused, `refused` in `remote-status.json` does the
+**A sync that keeps failing.** Most runs are in the background, where nobody
+sees an error. `<state dir>/sync-error.json` keeps what went wrong, until a run
+works (`mirror/failure.go`):
+
+- `since` and `error`, when a sync failed as a whole, for example because the
+  mirror belongs to another install. `mirror.Problem` makes one sentence of it
+  for `claude-exchange doctor` (a problem), `status` and the start of every
+  session, from the first time on.
+- `files`, when single files or folders could not be mirrored: `path`, `error`,
+  whether it is a folder and whether the rights are missing, `since`, and
+  `syncs`, the number of syncs in a row. At most 100; `more` counts the others.
+  `doctor` names five of them from the first sync on, each with the likely
+  repair (`install/repair.go`), and repairs nothing. A command that changes a
+  whole folder is given only below the Claude dir. `status` and the session
+  start have one line (`mirror.FileProblem`), only about what failed in more
+  than one sync in a row, so a file that is locked for a moment is never named.
+- `background`: the timer or a hook ran the last sync (`--quiet`), not the user
+  or Claude.
+
+A sync with administrator rights (root, or an elevated process on Windows) can
+read what the scheduled one cannot. It therefore has a record of its own,
+`sync-error-elevated.json`, and never touches the other one, so its success
+does not hide that the scheduled syncs fail. The records are plain files of the
+user, so `doctor` needs no such rights to see that. Without them, a sync by hand
+reads the same files as the scheduled one and counts as the same kind; when it
+works, both records go. A run that was interrupted, that found another one at
+work or that found no exchange neither writes nor removes a record. When only
+the mirror on the server is refused, `refused` in `remote-status.json` does the
 same (§12).
 
 **Locks for every host: `.locks/`.** Two computers can write to one exchange at
@@ -364,6 +385,14 @@ files there outside the archive zones that no source produced. Each removal is
 listed in the report. Where a file has become a folder, or the other way round,
 the old copy goes before the new one is written; in the archive zones it is
 renamed as above.
+
+**Sources that cannot be read.** A file or folder that cannot be read counts as
+an error and does not stop the run. Nothing is known about what is in it, so
+the copies of it stay: a source counts as gone only when the system says that it
+does not exist. The same holds for a folder that can be listed but not entered,
+for what a linked skill, agent or command folder leads to, and for the files of
+a project. The folder of a project on a drive that is locked or not ready is no
+error.
 
 **Paths that are skipped later.** A path in `skip` of `exchange.json` may have
 been mirrored before. Before anything is copied, so that a full exchange gets
@@ -879,7 +908,7 @@ returns their keys.
 | `hash-cache-2.json` | file hashes with home folder references and a skill's OS marker counts | keeps its own `hash-cache.json` |
 | `seen.json` | `announced_keys` hold `ask <id> <hash>` (§7) | a host put back on an earlier version announces once |
 | `names.json`, `former-skill/` | the move to the present names (§10, Former names) | — |
-| `sync-error.json` | why the mirror of this host stands still (§3) | — |
+| `sync-error.json`, `sync-error-elevated.json` | what keeps failing in the syncs of this host (§2) | an earlier version reads only `error`, and removes the first file after a sync that ended |
 | `review/last.json` | result of the last review page, mode 0600 | — |
 
 Only `seen.json` and `decisions.json` are mirrored. The one cross-host read
@@ -1039,11 +1068,13 @@ New from other hosts since this host last looked: 3 to review (2 CLAUDE.md rules
 
 - The first two blocks (header, memory index) are printed for every source.
 - With a server the header has a second line, from `remote.Summary`: the server,
-  the last sync with it, what went wrong at the last try with what to do about
+  the last sync with it and its method, what went wrong at the last try with what to do about
   it, how many changes wait here, and how many files were changed on two hosts.
   It comes from `remote-status.json`; hooks never use the network.
 - When every sync of this host fails, the header has a line `PROBLEM, tell the
-  user: …` with the reason and the command to run (`mirror.Problem`, §3).
+  user: …` with the reason and the command to run (`mirror.Problem`, §2). It has
+  such a line too when single files failed in more than one sync in a row
+  (`mirror.FileProblem`).
 - The memory index is built from the files in `memory/`: one line per
   memory, those of type `feedback` (the user's rules) first, then the
   others, each part sorted by name.
@@ -1108,7 +1139,7 @@ decision), `remember` (a memory of the same name), `tool_save` (the manifest),
 
 | MCP tool | CLI | arguments |
 |---|---|---|
-| `status` | `claude-exchange status` | — : hosts, last sync, share free space (warn < 1 GB), the server and its last sync, conflict copies, what is to review, open handoffs, inbox, versions, where the lists of what is copied are |
+| `status` | `claude-exchange status` | — : hosts, last sync, share free space (warn < 1 GB), the server, its last sync and the method (rsync or scp), what keeps failing in the syncs, conflict copies, what is to review, open handoffs, inbox, versions, where the lists of what is copied are |
 | `sync` | `claude-exchange sync` | `verify` bool, `local` bool (leave the server out); CLI only: `quiet` (no output; a missing share then exits 0 with one line on stderr), `wait` (for the last sync: wait up to 40 s for a running sync, then sync; see §12 for the server part) |
 | `diff` | `claude-exchange diff` | `kind` (one kind, or `all` = everything but memory; `memory` = the memory notes), `host`, `show` (`ask`, `all`), `include_decided` bool (implies `show=all`), `page` (1 to 1000, with `kind=memory`), `item` (one id in full) — see "Output of diff" |
 | `decide` | `claude-exchange decide` | `merged`, `declined`, `later` (lists of ids), `note`, `dismiss_info` bool, `kind` (`memory`), `rest` (`declined`, `later`; with `kind=memory`); or the older form `item`, `host`, `decision` (merged/declined/later) — see "Output of decide" |
@@ -1451,7 +1482,8 @@ the server too, and the host's folder that the other hosts go on listing.
 `claude-exchange doctor` treats a missing scheduler (no unit files at all, or
 no systemd user session) as a warning; partial or outdated units, units not
 enabled, or a Windows task that runs only on mains power or another program are
-problems, and so is a partition that is not ordered for the last sync. It warns
+problems, and so are a partition that is not ordered for the last sync and files
+that the last sync could not mirror (§2). It warns
 when `CLAUDE_CONFIG_DIR` and the configured Claude dir disagree. With a server it runs one `remote.Probe`, at most 30 s. A server that
 cannot be reached is a warning, a refused key, an unknown host key or a missing
 exchange a problem with its fix. It also warns about little space there, a

@@ -188,6 +188,18 @@ Somebody deleted this host on the server. Your copy is kept until you delete it 
 reaches the server: …**\
 The end of the message says why. It goes away when `claude-exchange sync` works.
 
+**cannot read the folder …**, **cannot read …: permission denied**, **… syncs in a row, since …, could not mirror …**\
+Your user may not read this file or folder; everything else is copied, and the earlier copy of it stays. `doctor`
+prints the command that repairs it. On Windows it is usually this one, in a terminal as administrator:
+
+```powershell
+icacls "C:\path\to\the\folder" /reset /T
+```
+
+It gives the folder the permissions of the folder above it. On Linux the owner or the mode is wrong. Then run
+`claude-exchange sync` as your normal user: a sync as administrator or root can read the folder anyway and does not
+settle the message. A file that another program had open for a moment is copied by the next sync.
+
 **another sync is already running**\
 Nothing to do.
 

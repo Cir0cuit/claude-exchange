@@ -53,7 +53,8 @@ applied by Claude with its usual tools.
 
 ### status
 
-Hosts and their last sync, the server, conflicts, free space, what is to review, open handoffs, inbox, versions.
+Hosts and their last sync, the server and how files go there (rsync or scp), conflicts, free space, what is to review,
+open handoffs, inbox, versions. A `PROBLEM` line names files that could not be copied in more than one sync in a row.
 
 ### sync
 
@@ -65,6 +66,9 @@ hosts sent.
   wrong. This happens by itself once a day.
 - `--quiet`: print nothing unless something is wrong; an exchange that is not available is no error then
 - `--wait`: used for the last sync at shutdown and logout. Waits for a sync that is running, then syncs; gives up after one minute in total.
+
+A file or folder that cannot be read stops nothing else, and its earlier copy stays. The exit code is 1 then, and
+`doctor` names it with a fix.
 
 A server that cannot be reached is no error. The output says how many changes wait.
 
@@ -215,7 +219,8 @@ removed.
 ### doctor
 
 Checks the settings, the exchange, the server, the program, the skill, the hooks, the MCP server and the scheduled
-sync. Each `PROBLEM` comes with its fix. The exit code is 1 when there is one.
+sync, and names files that the last sync could not copy. It repairs nothing itself. Each `PROBLEM` comes with its fix.
+The exit code is 1 when there is one.
 
 ### mcp, hook, version
 
