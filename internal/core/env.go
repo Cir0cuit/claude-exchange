@@ -237,6 +237,11 @@ func (e *Env) findShare(wait time.Duration) {
 	}
 	override := os.Getenv("CLAUDE_EXCHANGE_SHARE")
 	e.ShareRoot, e.ShareErr = FindShare(override, configured, accept, wait)
+	var found *ShareError
+	if errors.As(e.ShareErr, &found) && found.Found != "" && e.neverSetUp() {
+		e.ShareErr = notJoined(found.Found)
+		return
+	}
 	if e.LocalCopyMissing() {
 		var se *ShareError
 		if !errors.As(e.ShareErr, &se) || !se.NoAnswer {
@@ -261,12 +266,32 @@ func (e *Env) findShare(wait time.Duration) {
 // can be on any drive that was plugged in, and this host would write all its
 // data there and run the program that is on it. So a host that has an exchange
 // takes only one that holds its own mirror: the same partition in another
-// place.
+// place. A host that nobody set up takes none: it would write into the exchange
+// of whoever has one here, a second home folder too. Only install joins it.
 func (e *Env) acceptFound(root string) bool {
+	if e.neverSetUp() {
+		return false
+	}
 	if e.Config.ShareRoot == "" && len(OwnMirrorIDs(e.StateDir)) == 0 {
-		return true // not set up yet
+		return true // its config leaves the place to the scan
 	}
 	return OwnsMirror(e.StateDir, filepath.Join(root, "hosts", e.Host))
+}
+
+// neverSetUp reports whether this host has neither a config nor a mirror that
+// it remembers.
+func (e *Env) neverSetUp() bool {
+	return !Exists(e.ConfigPath()) && len(OwnMirrorIDs(e.StateDir)) == 0
+}
+
+// FoundShare is the exchange that install may join on a host that is not set up
+// yet, "" when there is none.
+func (e *Env) FoundShare() string {
+	var se *ShareError
+	if errors.As(e.ShareErr, &se) && se.NotSetUp {
+		return se.Found
+	}
+	return ""
 }
 
 func firstNonEmpty(vals ...string) string {

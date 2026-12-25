@@ -117,6 +117,9 @@ func (in *installer) localSide() error {
 		return in.useFolder(up)
 	}
 	found := in.env.ShareRoot
+	if found == "" {
+		found = in.env.FoundShare()
+	}
 	in.env.FindShareAgain()
 	if in.env.LocalCopyMissing() {
 		if in.opts.DryRun {

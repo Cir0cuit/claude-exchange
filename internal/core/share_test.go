@@ -57,13 +57,24 @@ func TestScanTakesOnlyTheOwnExchange(t *testing.T) {
 	old := shareCandidates
 	t.Cleanup(func() { shareCandidates = old })
 	shareCandidates = func() []string { return []string{root} }
-	e := &Env{Host: "fedora", StateDir: t.TempDir()}
+	e := &Env{Host: "fedora", StateDir: t.TempDir(), ConfigDir: t.TempDir()}
 	find := func() (string, error) {
 		e.findShare(ShareWait)
 		return e.ShareRoot, e.ShareErr
 	}
-	if got, err := find(); got != root {
+	// Nobody set this host up: it says what it found and does not use it.
+	got, err := find()
+	var se *ShareError
+	if got != "" || !errors.As(err, &se) || !se.NotSetUp || e.FoundShare() != root ||
+		!strings.Contains(err.Error(), "not set up on this host yet") || !strings.HasSuffix(err.Error(), "claude-exchange install --share "+ShellWord(root)) {
 		t.Errorf("a host that is not set up: %q, %v", got, err)
+	}
+	// Its config leaves the place to the scan.
+	if err := AtomicWrite(e.ConfigPath(), []byte(`{"host":"fedora"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := find(); got != root || e.FoundShare() != "" {
+		t.Errorf("a config without a place: %q, %v", got, err)
 	}
 	e.Config.ShareRoot = filepath.Join(t.TempDir(), "unplugged")
 	if got, err := find(); got != "" || !strings.Contains(err.Error(), "never synced with it") {
@@ -81,6 +92,14 @@ func TestScanTakesOnlyTheOwnExchange(t *testing.T) {
 	}
 	if got, err := find(); got != root {
 		t.Errorf("the own exchange in another place: %q, %v", got, err)
+	}
+	// The config was lost, and the state still proves whose exchange it is.
+	e.Config.ShareRoot = ""
+	if err := os.Remove(e.ConfigPath()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := find(); got != root {
+		t.Errorf("without the config: %q, %v", got, err)
 	}
 	if err := AtomicWrite(id, []byte("bbbb 3\n"), 0o666); err != nil {
 		t.Fatal(err)

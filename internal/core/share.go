@@ -34,6 +34,8 @@ type ShareError struct {
 	NoAnswer bool
 	// NotSetUp is true when this host has no exchange at all.
 	NotSetUp bool
+	// Found is an exchange that the scan found and that is not used.
+	Found string
 }
 
 func (e *ShareError) Error() string { return ErrShareUnavailable.Error() + ": " + e.Reason }
@@ -164,12 +166,14 @@ func FindShare(override, configured string, accept func(root string) bool, wait 
 			if accept(c) {
 				return absClean(c), nil
 			}
-			other = absClean(c)
+			if other == "" {
+				other = absClean(c)
+			}
 		}
 	}
 	if other != "" {
 		return "", &ShareError{Reason: fmt.Sprintf("%s is not mounted; the exchange in %s is not used, because this host never synced with it; if it is the right one, run claude-exchange install --share %s",
-			firstNonEmpty(configured, "the exchange of this host"), other, ShellWord(other))}
+			firstNonEmpty(configured, "the exchange of this host"), other, ShellWord(other)), Found: other}
 	}
 	if configured != "" {
 		return "", &ShareError{Reason: fmt.Sprintf("%s is not mounted or has no %s marker", configured, MarkerFile)}
@@ -180,6 +184,13 @@ func FindShare(override, configured string, accept func(root string) bool, wait 
 // notSetUp is the reason on a host that has no exchange at all.
 const notSetUp = "claude-exchange is not set up on this host yet: create an exchange with claude-exchange init --share FOLDER or claude-exchange init --remote SERVER:FOLDER, " +
 	"or join one with claude-exchange install --share FOLDER or claude-exchange install --remote SERVER:FOLDER"
+
+// notJoined is the error on a host that has no exchange while the scan found
+// one in root.
+func notJoined(root string) error {
+	return &ShareError{Reason: fmt.Sprintf("claude-exchange is not set up on this host yet; there is an exchange in %s; to join it, run claude-exchange install --share %s",
+		root, ShellWord(root)), NotSetUp: true, Found: root}
+}
 
 // FindShareUp walks up from start (a file or directory) to the first
 // directory holding .cx-root; install uses it to find the share it runs from.

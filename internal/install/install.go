@@ -238,7 +238,7 @@ func (in *installer) resolveShare() error {
 			share = s
 		} else if in.env.ShareRoot != "" {
 			share = in.env.ShareRoot
-		} else {
+		} else if share = in.env.FoundShare(); share == "" {
 			return fmt.Errorf("cannot find the exchange: run claude-exchange install from <exchange>/bin, pass --share PATH, or --remote SERVER:PATH for one on a server; to create a new one, use claude-exchange init")
 		}
 	}
