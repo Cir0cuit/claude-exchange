@@ -229,20 +229,22 @@ func (in *installer) next() {
 // claude-exchange does that already.
 func (in *installer) sayCommand() {
 	dir := packageOf(in.exe)
+	program := core.ShellWord(in.env.LocalBin)
 	found := commandOnPath(environment(dir))
-	switch {
+	notYet := func(how string) {
+		fmt.Fprintf(in.w, "A terminal does not find the command claude-exchange yet: run %s and open a new terminal. Until then, run %s\n", how, program)
+	}
+	switch tool := toolOf(dir); {
 	case samePath(found, in.env.LocalBin):
 	case dir != "" && inCache(dir):
 		fmt.Fprintln(in.w, "To have the command claude-exchange in a terminal, and new versions with uv tool upgrade --all, run this once:\n  uv tool install claude-exchange\n  claude-exchange sync")
 	case dir != "" && found != "":
-	case dir != "":
-		how := "uv tool update-shell"
-		if strings.Contains(filepath.ToSlash(dir), "/pipx/") {
-			how = "pipx ensurepath"
-		}
-		fmt.Fprintf(in.w, "A terminal does not find the command claude-exchange yet: run %s and open a new terminal. Until then, run %s\n", how, core.ShellWord(in.env.LocalBin))
+	case tool == "uv":
+		notYet("uv tool update-shell")
+	case tool == "pipx":
+		notYet("pipx ensurepath")
 	default:
-		fmt.Fprintf(in.w, "In a terminal, run it as %s\n", core.ShellWord(in.env.LocalBin))
+		fmt.Fprintf(in.w, "In a terminal, run it as %s\n", program)
 	}
 }
 

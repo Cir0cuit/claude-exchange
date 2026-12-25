@@ -341,13 +341,20 @@ func TestInstallFromPackage(t *testing.T) {
 		t.Errorf("from the cache of uvx:\n%s", out)
 	}
 	dir := newPackage(t, venv, "python3.13", "3.0.0")
+	if out := install(dir, Options{}); !strings.Contains(out, "In a terminal, run it as ") || strings.Contains(out, "uv ") {
+		t.Errorf("from a virtual environment:\n%s", out)
+	}
+	must(t, os.Remove(filepath.Join(te.stateDir, packageFile)))
+	writeFile(t, filepath.Join(venv, "uv-receipt.toml"), "[tool]\n")
 	if out := install(dir, Options{DryRun: true}); !strings.Contains(out, "updates:") || len(readPackages(te.stateDir).Folders) != 0 {
 		t.Errorf("dry run:\n%s", out)
 	}
 	if out := install(dir, Options{}); !strings.Contains(out, "uv tool update-shell") || len(readPackages(te.stateDir).Folders) != 1 {
 		t.Errorf("from a tool of uv:\n%s", out)
 	}
-	pipx := newPackage(t, filepath.Join(te.home, ".local", "share", "pipx", "venvs", "claude-exchange"), "python3.13", "3.0.0")
+	tool := filepath.Join(te.home, ".local", "share", "pipx", "venvs", "claude-exchange")
+	pipx := newPackage(t, tool, "python3.13", "3.0.0")
+	writeFile(t, filepath.Join(tool, "pipx_metadata.json"), "{}\n")
 	if out := install(pipx, Options{}); !strings.Contains(out, "pipx ensurepath") {
 		t.Errorf("from pipx:\n%s", out)
 	}

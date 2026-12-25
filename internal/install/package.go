@@ -108,6 +108,20 @@ func environment(dir string) string {
 	return ""
 }
 
+// toolOf names the tool that made the environment of the package in dir and puts
+// its command into the terminal: uv or pipx. It is "" for pip.
+func toolOf(dir string) string {
+	env := environment(dir)
+	switch {
+	case env == "":
+	case isFile(filepath.Join(env, "uv-receipt.toml")):
+		return "uv"
+	case isFile(filepath.Join(env, "pipx_metadata.json")):
+		return "pipx"
+	}
+	return ""
+}
+
 // inCache reports whether dir is in a cache, where uvx and pipx run put a
 // package that they start once. Every cache has the file CACHEDIR.TAG at its
 // top. A virtual environment has one too, wherever it is.
