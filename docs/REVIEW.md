@@ -113,8 +113,8 @@ When hosts have different versions of an item, it is one question. The list show
     + Use four spaces.
 ```
 
-You choose which version comes here, and the others are settled with that. Decline declines them all. A version that
-you did not see, or that changes later, is a new question.
+You choose which version comes here, and the others are settled with that. Decline declines them all. Your answer
+does not cover a version that you did not see or that changes later.
 
 To see what you declined or left for later, and to put an item back on the list:
 

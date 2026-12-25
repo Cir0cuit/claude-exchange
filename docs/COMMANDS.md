@@ -92,7 +92,8 @@ Records what you decided about the items of `diff`. It applies nothing.
 - `--merged`, `--declined`, `--later`: lists of ids. For an item that another host removed, `--merged` means that it is
   removed here too, and `--declined` that this host keeps it. When hosts have different versions of an item,
   `--merged ID@HOST` names the one that was brought here, and the others are settled with it; `--declined ID` covers them
-  all
+  all. Neither is recorded for an item that is new or changed since you last saw it with `diff` or `review`; the output
+  names it
 - `--note TEXT`: a reason, kept with every decision of this call
 - `--dismiss-info`: note the items *For information* as seen
 - `--kind memory` with `--rest declined` or `--rest later`: the lists hold memory notes, and this is recorded for all
