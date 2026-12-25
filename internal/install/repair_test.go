@@ -3,6 +3,7 @@ package install
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -43,6 +44,13 @@ func TestRepair(t *testing.T) {
 		return
 	}
 	denied := mirror.FailedPath{Path: refs, Folder: true, Denied: true}
+	if uid, _ := core.Owner("/"); uid != uint32(os.Getuid()) {
+		other := *env
+		other.ClaudeDir = "/"
+		if got, want := repair(&other, denied, "linux"), fmt.Sprintf("Run: sudo chown -R %d %s", uid, core.ShellQuote(refs)); !strings.HasSuffix(got, want) {
+			t.Errorf("another owner: %q, want %q", got, want)
+		}
+	}
 	if got := repair(env, denied, "linux"); !strings.Contains(got, "getfacl") {
 		t.Errorf("mode and owner are right: %q", got)
 	}

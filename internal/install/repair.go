@@ -73,7 +73,7 @@ func repair(env *core.Env, p mirror.FailedPath, goos string) string {
 	mine, ok2 := core.Owner(env.ClaudeDir)
 	switch {
 	case ok && ok2 && owner != mine:
-		return fmt.Sprintf("it belongs to another user. Run: sudo chown -R --reference=%s %s", core.ShellWord(env.ClaudeDir), word)
+		return fmt.Sprintf("it belongs to another user. Run: sudo chown -R %d %s", mine, word)
 	case st.Mode().Perm()&need != need:
 		return "its mode does not let your user read it. Run: chmod -R u+rX " + word
 	}
